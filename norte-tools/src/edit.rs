@@ -1340,7 +1340,7 @@ fn snippet(lines: &[&str], first: usize, last: usize, context: usize) -> Snippet
 /// (FR-TOOL-EDIT-4).
 fn shown_line(line: &str) -> String {
     let (text, _) = clip(line, MAX_LINE_WIDTH);
-    escape(&text)
+    escape(&text).replace('\t', "\\t")
 }
 
 fn render(outcome: &EditOutcome, hint: Option<&str>) -> Result<ToolOutput> {
@@ -1397,7 +1397,7 @@ fn describe(outcome: &EditOutcome, hint: Option<&str>) -> String {
         EditFailureReason::NoMatch => {
             let _ = writeln!(
                 text,
-                "edit {} has no exact match for its {} line(s){}; retry with what the file actually has",
+                "edit {} has no exact match for its {} line(s){}; retry using the displayed file text. Tabs in the snippets are written as `\\t`; spaces are literal.",
                 failure.edit,
                 failure.search_lines,
                 closeness(failure)
@@ -2771,6 +2771,12 @@ mod tests {
         assert!(schema.contains("It must differ from search"), "{schema}");
         assert!(EditTool::DESCRIPTION.contains("has to differ"));
         assert!(!EditTool::DESCRIPTION.contains("reported as unchanged"));
+    }
+
+    #[test]
+    fn failure_snippets_render_tabs_as_visible_escape_sequences() {
+        assert_eq!(shown_line("\tvalue = 1;"), "\\tvalue = 1;");
+        assert_eq!(shown_line("    value = 1;"), "    value = 1;");
     }
 
     #[tokio::test]

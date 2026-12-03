@@ -30,6 +30,9 @@ const MAX_ANCHORS: usize = 16;
 const REPORTED_SNIPPETS: usize = 5;
 /// Lines shown of one reported region.
 const MAX_SNIPPET_LINES: usize = 40;
+/// Extra context around repeated exact matches, where the surrounding code can
+/// tell the occurrences apart.
+const AMBIGUOUS_CONTEXT_LINES: usize = 8;
 /// Width of one reported line.
 const MAX_LINE_WIDTH: usize = 200;
 /// Character comparisons one call may spend comparing a block with the file, so
@@ -879,7 +882,11 @@ fn ambiguous(
         .collect();
     // One entry per occurrence, and never folded together: two identical lines
     // are two choices, and showing them as one says the opposite.
-    let candidates = every_snippet(&spans, &lines, limits.context_lines);
+    let candidates = every_snippet(
+        &spans,
+        &lines,
+        limits.context_lines.max(AMBIGUOUS_CONTEXT_LINES),
+    );
     EditFailure {
         edit: index,
         reason: EditFailureReason::Ambiguous,
@@ -1990,6 +1997,31 @@ mod tests {
             text.contains("    3 |") && text.contains("   13 |"),
             "{text}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_ambiguous_search_includes_context_to_distinguish_matches() {
+        let content = concat!(
+            "fn first() {\n",
+            "    before_first();\n",
+            "    paint(buf, theme);\n",
+            "}\n",
+            "fn second() {\n",
+            "    before_second();\n",
+            "    paint(buf, theme);\n",
+            "}\n",
+        );
+        let (path, request) = seeded(
+            "ambiguous-context",
+            content,
+            vec![("    paint(buf, theme);", "    paint(buf, new_theme);")],
+        );
+        let output = run(&request).await;
+        assert!(output.is_error);
+        let text = describe_failure(&output);
+        assert!(text.contains("before_first();"), "{text}");
+        assert!(text.contains("before_second();"), "{text}");
+        assert_eq!(read(&path), content);
     }
 
     #[tokio::test]

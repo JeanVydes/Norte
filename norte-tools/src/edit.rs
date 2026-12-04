@@ -49,12 +49,12 @@ pub struct EditSpec {
     #[schemars(
         description = "The text to find. It has to match exactly once; keep it to the few lines that make it unique instead of copying a large block. When nothing matches exactly, a block that differs only in whitespace still applies."
     )]
-    pub search: String,
-    /// What replaces it; it has to differ from `search`.
+    pub old: String,
+    /// What replaces it; it has to differ from `old`.
     #[schemars(
-        description = "The new text that replaces search. It must differ from search: an edit that would leave the file as it is fails. An empty string deletes the block."
+        description = "The new text that replaces old. It must differ from old: an edit that would leave the file as it is fails. An empty string deletes the block."
     )]
-    pub replace: String,
+    pub new: String,
     /// Which of several identical places to change, counting from one.
     ///
     /// Only needed when `search` matches more than once, which is the case the
@@ -70,12 +70,12 @@ pub struct EditSpec {
 }
 
 impl EditSpec {
-    /// A pair that finds `search` and puts `replace` in its place.
+    /// A pair that finds `old` and puts `new` in its place.
     #[must_use]
-    pub fn new(search: impl Into<String>, replace: impl Into<String>) -> Self {
+    pub fn new(old: impl Into<String>, new: impl Into<String>) -> Self {
         Self {
-            search: search.into(),
-            replace: replace.into(),
+            old: old.into(),
+            new: new.into(),
             occurrence: None,
         }
     }
@@ -146,6 +146,9 @@ impl EditRequest {
 pub enum EditCode {
     /// Every edit applied and the file was written.
     Applied,
+    /// Some edits applied and the file was written with them. The ones that
+    /// did not are in `failures`, each with its own reason and evidence.
+    Partial,
     /// An edit, or the request as a whole, would have left the file exactly as
     /// it was. That is never what an edit is for, so it is a failure the model
     /// is told about, not a success with nothing in it. Nothing was written.
@@ -257,11 +260,13 @@ pub struct EditOutcome {
     pub path: PathBuf,
     /// The edits that matched, in order. On a failure, the ones before it.
     pub matches: Vec<EditMatch>,
-    /// The evidence for a retry, on a failure. Absent on an
-    /// [`EditCode::Unchanged`] whose edits each changed something but together
-    /// cancelled out, where no single edit is to blame.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failure: Option<EditFailure>,
+    /// The evidence for a retry, one entry per edit that did not apply.
+    ///
+    /// Empty on [`EditCode::Applied`]. An [`EditCode::Unchanged`] whose edits
+    /// each changed something but together cancelled out has no single edit to
+    /// blame, so it carries one entry naming the request as a whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<EditFailure>,
     /// Whether the file on disk was rewritten: false on any failure, including
     /// [`EditCode::Unchanged`], so a no-op is never told to the model as a
     /// change.
@@ -357,54 +362,41 @@ impl EditTool {
         let before = read_text(&request.path, self.limits.max_file_bytes)?;
         let before_digest = Digest::of(before.as_bytes());
         let request_digest = Digest::of_json(&serde_json::to_value(request)?);
-        let (outcome, hint) = match self.apply(&before, request) {
-            Ok((content, matches)) => {
-                let changed = content != before;
-                if changed {
-                    ensure_unchanged(&request.path, &before_digest, self.limits.max_file_bytes)?;
-                    write_atomic(&request.path, content.as_bytes())?;
-                }
-                (
-                    EditOutcome {
-                        code: if changed {
-                            EditCode::Applied
-                        } else {
-                            EditCode::Unchanged
-                        },
-                        path: request.path.clone(),
-                        matches,
-                        failure: None,
-                        written: changed,
-                        total_lines: content.lines().count(),
-                        bytes: content.len(),
-                        before_digest,
-                        content_digest: Digest::of(content.as_bytes()),
-                        request_digest,
-                    },
-                    None,
-                )
+        let Attempt {
+            content,
+            matches,
+            failures,
+            hints,
+        } = self.apply(&before, request);
+        let changed = content != before;
+        if changed {
+            ensure_unchanged(&request.path, &before_digest, self.limits.max_file_bytes)?;
+            write_atomic(&request.path, content.as_bytes())?;
+        }
+        let code = if failures.is_empty() {
+            if changed {
+                EditCode::Applied
+            } else {
+                EditCode::Unchanged
             }
-            Err(Rejection {
-                applied,
-                failure,
-                hint,
-            }) => (
-                EditOutcome {
-                    code: code_of(failure.reason),
-                    path: request.path.clone(),
-                    matches: applied,
-                    failure: Some(failure),
-                    written: false,
-                    total_lines: before.lines().count(),
-                    bytes: before.len(),
-                    content_digest: before_digest,
-                    before_digest,
-                    request_digest,
-                },
-                hint,
-            ),
+        } else if matches.is_empty() {
+            code_of(failures[0].reason)
+        } else {
+            EditCode::Partial
         };
-        render(&outcome, hint.as_deref())
+        let outcome = EditOutcome {
+            code,
+            path: request.path.clone(),
+            matches,
+            failures,
+            written: changed,
+            total_lines: content.lines().count(),
+            bytes: content.len(),
+            content_digest: Digest::of(content.as_bytes()),
+            before_digest,
+            request_digest,
+        };
+        render(&outcome, &hints)
     }
 
     /// Applies every edit to an in-memory copy, or reports the first one that
@@ -414,33 +406,37 @@ impl EditTool {
     /// error: a failure carries the snippets the model reads to retry. Boxing it
     /// would put an allocation on the path of every failed edit to satisfy a
     /// size lint, and the type is bounded — a handful of snippets and a hint.
-    #[allow(clippy::result_large_err)]
-    fn apply(
-        &self,
-        before: &str,
-        request: &EditRequest,
-    ) -> std::result::Result<(String, Vec<EditMatch>), Rejection> {
+    /// Applies every edit it can, in order, and reports the ones it could not.
+    ///
+    /// One bad pair does not stop the batch: the edits after it are applied to
+    /// the text the ones before it left, and each failure comes back with its
+    /// own reason and evidence. The file is written with whatever applied, and
+    /// the report says both what was done and what was not.
+    fn apply(&self, before: &str, request: &EditRequest) -> Attempt {
         let budget = Budget::new();
         let mut content = before.to_owned();
         let mut matches = Vec::with_capacity(request.edits.len());
+        let mut failures = Vec::new();
+        let mut hints = Vec::new();
         for (index, spec) in request.edits.iter().enumerate() {
             match apply_one(&mut content, index, spec, &self.limits, &budget) {
                 Ok(entry) => matches.push(entry),
                 Err(failure) => {
-                    let hint = if failure.reason == EditFailureReason::NoMatch {
-                        escape_hint(&spec.search, &content)
-                    } else {
-                        None
-                    };
-                    return Err(Rejection {
-                        applied: matches,
-                        failure,
-                        hint,
-                    });
+                    if failure.reason == EditFailureReason::NoMatch {
+                        if let Some(hint) = escape_hint(&spec.old, &content) {
+                            hints.push((index, hint));
+                        }
+                    }
+                    failures.push(failure);
                 }
             }
         }
-        Ok((content, matches))
+        Attempt {
+            content,
+            matches,
+            failures,
+            hints,
+        }
     }
 }
 
@@ -463,13 +459,15 @@ pub fn edit_tool() -> Arc<dyn norte_core::AnyFunction> {
     Arc::new(EditTool::new().into_declaration())
 }
 
-/// The edits that did apply before one failed, with the evidence for it.
-struct Rejection {
-    applied: Vec<EditMatch>,
-    failure: EditFailure,
-    /// A retry hint that does not belong in the serialized failure, such as a
-    /// literal `\n` that probably meant a line break.
-    hint: Option<String>,
+/// What a request did: the text after every edit that applied, and the ones
+/// that did not.
+struct Attempt {
+    content: String,
+    matches: Vec<EditMatch>,
+    failures: Vec<EditFailure>,
+    /// Retry hints that do not belong in the serialized failures, such as a
+    /// literal `\n` that probably meant a line break, by edit index.
+    hints: Vec<(usize, String)>,
 }
 
 /// The engine's own result for one edit.
@@ -506,19 +504,12 @@ fn validate(request: &EditRequest, limits: &EditLimits) -> Result<()> {
         )));
     }
     for (index, spec) in request.edits.iter().enumerate() {
-        if spec.search.is_empty() {
+        if spec.old.is_empty() {
             return Err(Error::InvalidInput(format!(
                 "edit: edit {index} has an empty search block"
             )));
         }
-        if spec.search == spec.replace {
-            return Err(Error::InvalidInput(format!(
-                "edit: edit {index} has the same text in search and replace, so it would change \
-                 nothing; put the new text in replace"
-            )));
-        }
-        if spec.search.len() > limits.max_block_bytes || spec.replace.len() > limits.max_block_bytes
-        {
+        if spec.old.len() > limits.max_block_bytes || spec.new.len() > limits.max_block_bytes {
             return Err(Error::InvalidInput(format!(
                 "edit: edit {index} has a block over the limit of {} bytes",
                 limits.max_block_bytes
@@ -607,7 +598,7 @@ fn apply_one(
     limits: &EditLimits,
     budget: &Budget,
 ) -> MatchResult {
-    let offsets = occurrences(content, &spec.search);
+    let offsets = occurrences(content, &spec.old);
     let starts = line_starts(content);
     // A block that matches several times may name which one it means. That is
     // the whole answer to "two identical lines and no way to tell them apart":
@@ -618,10 +609,10 @@ fn apply_one(
                 content, index, spec, &offsets, &starts, limits,
             ));
         };
-        let end = offset + spec.search.len();
+        let end = offset + spec.old.len();
         let first = line_of(&starts, offset);
         let last = line_of(&starts, end - 1);
-        let replacement = normalize_newlines(&spec.replace, eol_at(content, offset));
+        let replacement = normalize_newlines(&spec.new, eol_at(content, offset));
         if content.get(offset..end) == Some(replacement.as_str()) {
             return Err(unchanged(content, index, spec, (first, last), None, limits));
         }
@@ -637,10 +628,10 @@ fn apply_one(
     match offsets.as_slice() {
         [] => fuzzy_apply(content, index, spec, limits, budget),
         [offset] => {
-            let end = *offset + spec.search.len();
+            let end = *offset + spec.old.len();
             let first = line_of(&starts, *offset);
             let last = line_of(&starts, end - 1);
-            let replacement = normalize_newlines(&spec.replace, eol_at(content, *offset));
+            let replacement = normalize_newlines(&spec.new, eol_at(content, *offset));
             if content.get(*offset..end) == Some(replacement.as_str()) {
                 return Err(unchanged(content, index, spec, (first, last), None, limits));
             }
@@ -675,14 +666,14 @@ fn occurrence_out_of_range(
         .map(|offset| {
             (
                 line_of(starts, *offset),
-                line_of(starts, offset + spec.search.len() - 1),
+                line_of(starts, offset + spec.old.len() - 1),
             )
         })
         .collect();
     EditFailure {
         edit: index,
         reason: EditFailureReason::NoSuchOccurrence,
-        search_lines: normalized_block(&spec.search).len(),
+        search_lines: normalized_block(&spec.old).len(),
         occurrences: offsets.len(),
         // What was asked for, not what there is: the message has to say both, or
         // it cannot say why the number is wrong.
@@ -706,15 +697,15 @@ fn fuzzy_apply(
     limits: &EditLimits,
     budget: &Budget,
 ) -> MatchResult {
-    let block = normalized_block(&spec.search);
+    let block = normalized_block(&spec.old);
     let floor = threshold(limits);
     if block.is_empty() {
-        return Err(no_match(index, &spec.search, None, Vec::new()));
+        return Err(no_match(index, &spec.old, None, Vec::new()));
     }
     let source = normalized_source(content);
     let (found, windows) = candidates(&source, &block, floor, budget);
     let Some(best) = windows.first().copied() else {
-        return Err(no_match(index, &spec.search, None, Vec::new()));
+        return Err(no_match(index, &spec.old, None, Vec::new()));
     };
     let near: Vec<Candidate> = windows
         .iter()
@@ -749,7 +740,7 @@ fn fuzzy_apply(
         });
     }
 
-    let replacement = reindent(content, &source, &best, &spec.search, &spec.replace);
+    let replacement = reindent(content, &source, &best, &spec.old, &spec.new);
     if !splice_lines(content, best.first, best.last, &replacement) {
         return Err(unchanged(
             content,
@@ -876,7 +867,7 @@ fn ambiguous(
         .map(|offset| {
             (
                 line_of(starts, *offset),
-                line_of(starts, offset + spec.search.len() - 1),
+                line_of(starts, offset + spec.old.len() - 1),
             )
         })
         .collect();
@@ -890,7 +881,7 @@ fn ambiguous(
     EditFailure {
         edit: index,
         reason: EditFailureReason::Ambiguous,
-        search_lines: normalized_block(&spec.search).len(),
+        search_lines: normalized_block(&spec.old).len(),
         occurrences: offsets.len(),
         asked_occurrence: None,
         confidence: None,
@@ -929,7 +920,7 @@ fn unchanged(
     EditFailure {
         edit: index,
         reason: EditFailureReason::Unchanged,
-        search_lines: normalized_block(&spec.search).len(),
+        search_lines: normalized_block(&spec.old).len(),
         occurrences: 1,
         asked_occurrence: None,
         confidence,
@@ -1350,50 +1341,95 @@ fn shown_line(line: &str) -> String {
     escape(&text).replace('\t', "\\t")
 }
 
-fn render(outcome: &EditOutcome, hint: Option<&str>) -> Result<ToolOutput> {
+fn render(outcome: &EditOutcome, hints: &[(usize, String)]) -> Result<ToolOutput> {
     audit(outcome);
     Ok(ToolOutput {
-        parts: vec![Part::text(describe(outcome, hint))],
+        parts: vec![Part::text(describe(outcome, hints))],
         structured: Some(serde_json::to_value(outcome)?),
         is_error: outcome.code != EditCode::Applied,
     })
 }
 
-fn describe(outcome: &EditOutcome, hint: Option<&str>) -> String {
+/// The report: what was done, what was not, and why, one line per edit.
+fn describe(outcome: &EditOutcome, hints: &[(usize, String)]) -> String {
     use std::fmt::Write as _;
 
-    if outcome.code == EditCode::Applied {
-        return applied(outcome);
-    }
     let mut text = String::new();
-
-    let Some(failure) = &outcome.failure else {
-        if outcome.code == EditCode::Unchanged {
+    let edits = outcome.matches.len() + outcome.failures.len();
+    match outcome.code {
+        EditCode::Applied => return applied(outcome),
+        EditCode::Partial => {
             let _ = writeln!(
                 text,
-                "edit failed: nothing was written to {}; the {} edit(s) each matched, but \
-                 together they leave the file exactly as it was, so the change you meant is \
-                 not in any replace",
+                "edited {}: {} of {edits} edit(s) applied and were written; the rest did not",
                 outcome.path.display(),
                 outcome.matches.len()
             );
         }
+        EditCode::Unchanged => {
+            let _ = writeln!(
+                text,
+                "edit failed: nothing was written to {}; the {} edit(s) each matched, but \
+                 together they leave the file exactly as it was, so the change you meant is \
+                 not in any new",
+                outcome.path.display(),
+                outcome.matches.len()
+            );
+        }
+        _ => {
+            let _ = writeln!(
+                text,
+                "edit failed: nothing was written to {}",
+                outcome.path.display()
+            );
+        }
+    }
+    let Some(failure) = outcome.failures.first() else {
         return text;
     };
-    let _ = writeln!(
-        text,
-        "edit failed: nothing was written to {}",
-        outcome.path.display()
-    );
-    if let Some(last) = outcome.matches.len().checked_sub(1) {
-        let _ = writeln!(
-            text,
-            "edits 0-{last} would have applied, so the lines below are the file as they would \
-             have left it; the file on disk is untouched"
-        );
-    } else {
+    if outcome.matches.is_empty() {
         let _ = writeln!(text, "the lines below are the file as it is");
     }
+    let _ = failure;
+    for failure in &outcome.failures {
+        describe_failure(&mut text, failure);
+        if let Some((_, hint)) = hints.iter().find(|(edit, _)| *edit == failure.edit) {
+            let _ = writeln!(text, "{hint}");
+        }
+        // Two candidates of an ambiguous block can render identically — two lines
+        // apart are alike in every neighbourhood a report can show — so the heading
+        // numbers them the way `occurrence` counts. Without the number the two
+        // snippets are a puzzle; with it, the answer to "which one?" is one digit.
+        let numbered = failure.reason == EditFailureReason::Ambiguous
+            && failure.confidence.is_none()
+            && failure.candidates.len() > 1;
+        for (index, candidate) in failure.candidates.iter().enumerate() {
+            let last = candidate.start_line + candidate.lines.len().saturating_sub(1);
+            if numbered {
+                let _ = writeln!(
+                    text,
+                    "occurrence {} at lines {}-{last}:",
+                    index + 1,
+                    candidate.start_line
+                );
+            } else {
+                let _ = writeln!(text, "lines {}-{last}:", candidate.start_line);
+            }
+            for (offset, line) in candidate.lines.iter().enumerate() {
+                let _ = writeln!(text, "{:>5} | {line}", candidate.start_line + offset);
+            }
+            if candidate.skipped > 0 {
+                let _ = writeln!(text, "        … {} more line(s)", candidate.skipped);
+            }
+        }
+    }
+    text
+}
+
+/// One failed edit's reason, in the model's words.
+fn describe_failure(text: &mut String, failure: &EditFailure) {
+    use std::fmt::Write as _;
+
     match failure.reason {
         EditFailureReason::Ambiguous => {
             let _ = writeln!(text, "{}", ambiguous_report(failure));
@@ -1413,45 +1449,13 @@ fn describe(outcome: &EditOutcome, hint: Option<&str>) -> String {
         EditFailureReason::Unchanged => {
             let _ = writeln!(
                 text,
-                "edit {} matched, but its replace is exactly what the file already has there, so \
-                 it would change nothing; put the new text in replace",
+                "edit {} matched, but its new text is exactly what the file already has there, so \
+                 it would change nothing; put the new text in new",
                 failure.edit
             );
         }
     }
-    if let Some(hint) = hint {
-        let _ = writeln!(text, "{hint}");
-    }
-    // Two candidates of an ambiguous block can render identically — two lines
-    // apart are alike in every neighbourhood a report can show — so the heading
-    // numbers them the way `occurrence` counts. Without the number the two
-    // snippets are a puzzle; with it, the answer to "which one?" is one digit.
-    let numbered = failure.reason == EditFailureReason::Ambiguous
-        && failure.confidence.is_none()
-        && failure.candidates.len() > 1;
-    for (index, candidate) in failure.candidates.iter().enumerate() {
-        let last = candidate.start_line + candidate.lines.len().saturating_sub(1);
-        if numbered {
-            let _ = writeln!(
-                text,
-                "occurrence {} at lines {}-{last}:",
-                index + 1,
-                candidate.start_line
-            );
-        } else {
-            let _ = writeln!(text, "lines {}-{last}:", candidate.start_line);
-        }
-        for (offset, line) in candidate.lines.iter().enumerate() {
-            let _ = writeln!(text, "{:>5} | {line}", candidate.start_line + offset);
-        }
-        if candidate.skipped > 0 {
-            let _ = writeln!(text, "        … {} more line(s)", candidate.skipped);
-        }
-    }
-    text
 }
-
-/// The report for a request that applied.
 fn applied(outcome: &EditOutcome) -> String {
     use std::fmt::Write as _;
 
@@ -1679,9 +1683,9 @@ mod tests {
             path: path.clone(),
             edits: specs
                 .into_iter()
-                .map(|(search, replace)| EditSpec {
-                    search: search.to_owned(),
-                    replace: replace.to_owned(),
+                .map(|(old, new)| EditSpec {
+                    old: old.to_owned(),
+                    new: new.to_owned(),
                     occurrence: None,
                 })
                 .collect(),
@@ -1853,7 +1857,7 @@ mod tests {
         assert!(output.is_error);
         let structured = structured(&output);
         assert_eq!(structured["code"], "no_match");
-        let confidence = structured["failure"]["confidence"]
+        let confidence = structured["failures"][0]["confidence"]
             .as_f64()
             .expect("confidence");
         assert!(
@@ -1922,9 +1926,9 @@ mod tests {
             before,
             "a failed request never touches the file"
         );
-        assert_eq!(structured["failure"]["edit"], 0);
-        assert_eq!(structured["failure"]["search_lines"], 4);
-        let confidence = structured["failure"]["confidence"]
+        assert_eq!(structured["failures"][0]["edit"], 0);
+        assert_eq!(structured["failures"][0]["search_lines"], 4);
+        let confidence = structured["failures"][0]["confidence"]
             .as_f64()
             .expect("confidence");
         assert!(confidence < 0.95, "got {confidence}");
@@ -1955,7 +1959,9 @@ mod tests {
         let structured = structured(&output);
         assert_eq!(structured["code"], "no_match");
         assert_eq!(
-            structured["failure"]["candidates"].as_array().map(Vec::len),
+            structured["failures"][0]["candidates"]
+                .as_array()
+                .map(Vec::len),
             Some(1)
         );
         let text = output.parts.first().and_then(Part::as_text).expect("text");
@@ -1976,9 +1982,11 @@ mod tests {
         assert!(output.is_error);
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        assert_eq!(structured["failure"]["occurrences"], 2);
+        assert_eq!(structured["failures"][0]["occurrences"], 2);
         assert_eq!(
-            structured["failure"]["candidates"].as_array().map(Vec::len),
+            structured["failures"][0]["candidates"]
+                .as_array()
+                .map(Vec::len),
             Some(2)
         );
         assert_eq!(read(&path), before);
@@ -2031,7 +2039,7 @@ mod tests {
         assert!(output.is_error);
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        assert_eq!(structured["failure"]["occurrences"], 2);
+        assert_eq!(structured["failures"][0]["occurrences"], 2);
         let text = describe_failure(&output);
         assert!(text.contains("matches 2 time(s)"), "{text}");
         assert!(
@@ -2100,7 +2108,7 @@ mod tests {
         let output = run(&request).await;
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        assert_eq!(structured["failure"]["occurrences"], 2);
+        assert_eq!(structured["failures"][0]["occurrences"], 2);
         let text = describe_failure(&output);
         assert!(text.contains("plausible region(s)"), "{text}");
         assert_eq!(read(&path), content, "neither block was rewritten");
@@ -2137,13 +2145,18 @@ mod tests {
         let output = run(&request).await;
         assert!(output.is_error);
         let structured = structured(&output);
-        assert_eq!(structured["failure"]["edit"], 1);
+        assert_eq!(structured["failures"][0]["edit"], 1);
         assert_eq!(
             structured["matches"].as_array().map(Vec::len),
             Some(1),
-            "the first edit matched in memory only"
+            "the first edit applied"
         );
-        assert_eq!(read(&path), before, "and was never written");
+        assert_eq!(
+            read(&path),
+            SOURCE.replace("pub port: u16,", "pub port: u32,"),
+            "and was written, while the failed edit changed nothing"
+        );
+        assert_ne!(read(&path), before);
     }
 
     #[tokio::test]
@@ -2305,8 +2318,8 @@ mod tests {
         let request = EditRequest {
             path: scratch("missing").join("absent.rs"),
             edits: vec![EditSpec {
-                search: "a".to_owned(),
-                replace: "b".to_owned(),
+                old: "a".to_owned(),
+                new: "b".to_owned(),
                 occurrence: None,
             }],
         };
@@ -2367,7 +2380,7 @@ mod tests {
                 &name,
                 serde_json::json!({
                     "path": path,
-                    "edits": [{ "search": "let a = 1;", "replace": "let a = 2;" }]
+                    "edits": [{ "old": "let a = 1;", "new": "let a = 2;" }]
                 }),
             )
             .await
@@ -2391,7 +2404,7 @@ mod tests {
                 &name,
                 serde_json::json!({
                     "path": "ignored.rs",
-                    "edits": [{ "search": "a", "replace": "b" }],
+                    "edits": [{ "old": "a", "new": "b" }],
                     "whole_file": true
                 }),
             )
@@ -2409,7 +2422,7 @@ mod tests {
         assert!(output.is_error);
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        assert_eq!(structured["failure"]["occurrences"], 2);
+        assert_eq!(structured["failures"][0]["occurrences"], 2);
         assert_eq!(read(&path), "aaa\n");
     }
 
@@ -2430,7 +2443,7 @@ mod tests {
         assert!(output.is_error);
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        let occurrences = structured["failure"]["occurrences"]
+        let occurrences = structured["failures"][0]["occurrences"]
             .as_u64()
             .expect("occurrences");
         assert!(
@@ -2635,8 +2648,8 @@ mod tests {
         );
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        assert_eq!(structured["failure"]["reason"], "no_such_occurrence");
-        assert_eq!(structured["failure"]["asked_occurrence"], 3);
+        assert_eq!(structured["failures"][0]["reason"], "no_such_occurrence");
+        assert_eq!(structured["failures"][0]["asked_occurrence"], 3);
         assert_eq!(read(&path), content, "nothing was written");
     }
 
@@ -2688,7 +2701,7 @@ mod tests {
         assert!(output.is_error, "an ambiguous block is refused");
         let structured = structured(&output);
         assert_eq!(structured["code"], "ambiguous");
-        assert_eq!(structured["failure"]["occurrences"], 2);
+        assert_eq!(structured["failures"][0]["occurrences"], 2);
         let text = output
             .parts
             .iter()
@@ -2702,16 +2715,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_identical_search_and_replace_is_invalid_input() {
+    async fn an_identical_old_and_new_is_a_reported_failure() {
         let (path, request) = seeded("noop", SOURCE, vec![("pub port: u16,", "pub port: u16,")]);
         let modified = std::fs::metadata(&path)
             .and_then(|metadata| metadata.modified())
             .expect("modified");
-        let error = EditTool::new().call(request).await.expect_err("a no-op");
-        assert!(
-            matches!(&error, Error::InvalidInput(reason) if reason.contains("edit 0") && reason.contains("same text")),
-            "{error}"
-        );
+        let output = run(&request).await;
+        assert!(output.is_error, "a no-op is a failure");
+        let structured = structured(&output);
+        assert_eq!(structured["failures"][0]["edit"], 0);
         assert_eq!(read(&path), SOURCE);
         let after = std::fs::metadata(&path)
             .and_then(|metadata| metadata.modified())
@@ -2720,9 +2732,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_no_op_in_a_batch_fails_the_whole_batch() {
-        // The case a model hits most: one real edit and one whose replace it
-        // forgot to change. Reporting both as applied hides the forgotten one.
+    async fn a_no_op_in_a_batch_is_reported_and_the_rest_applies() {
+        // The case a model hits most: one real edit and one whose new text it
+        // forgot to change. Reporting both as applied hides the forgotten one;
+        // discarding the real one punishes it.
         let (path, request) = seeded(
             "noop-batch",
             SOURCE,
@@ -2731,12 +2744,15 @@ mod tests {
                 ("println!(\"{config:?}\");", "println!(\"{config:?}\");"),
             ],
         );
-        let error = EditTool::new().call(request).await.expect_err("a no-op");
+        let output = run(&request).await;
+        assert!(output.is_error, "the no-op is reported");
+        let structured = structured(&output);
+        assert_eq!(structured["code"], "partial");
+        assert_eq!(structured["failures"][0]["edit"], 1);
         assert!(
-            matches!(&error, Error::InvalidInput(reason) if reason.contains("edit 1")),
-            "{error}"
+            read(&path).contains("pub port: u32,"),
+            "the real edit was written"
         );
-        assert_eq!(read(&path), SOURCE, "the real edit is not written either");
     }
 
     #[tokio::test]
@@ -2750,9 +2766,9 @@ mod tests {
         let structured = structured(&output);
         assert_eq!(structured["code"], "unchanged");
         assert_eq!(structured["written"], false);
-        assert_eq!(structured["failure"]["reason"], "unchanged");
-        assert_eq!(structured["failure"]["edit"], 0);
-        assert_eq!(structured["failure"]["candidates"][0]["start_line"], 1);
+        assert_eq!(structured["failures"][0]["reason"], "unchanged");
+        assert_eq!(structured["failures"][0]["edit"], 0);
+        assert_eq!(structured["failures"][0]["candidates"][0]["start_line"], 1);
         let text = output.parts.first().and_then(Part::as_text).expect("text");
         assert!(text.contains("would change nothing"), "{text}");
         assert!(!text.contains("applied"), "{text}");
@@ -2771,8 +2787,8 @@ mod tests {
         assert!(output.is_error, "a no-op is a failure");
         let structured = structured(&output);
         assert_eq!(structured["code"], "unchanged");
-        assert_eq!(structured["failure"]["reason"], "unchanged");
-        assert_eq!(structured["failure"]["confidence"], 1.0);
+        assert_eq!(structured["failures"][0]["reason"], "unchanged");
+        assert_eq!(structured["failures"][0]["confidence"], 1.0);
         assert_eq!(read(&path), content);
     }
 
@@ -2798,9 +2814,9 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_tells_the_model_that_search_and_replace_must_differ() {
+    fn the_schema_tells_the_model_that_old_and_new_must_differ() {
         let schema = serde_json::to_string(&schemars::schema_for!(EditRequest)).expect("schema");
-        assert!(schema.contains("It must differ from search"), "{schema}");
+        assert!(schema.contains("It must differ from old"), "{schema}");
         assert!(EditTool::DESCRIPTION.contains("has to differ"));
         assert!(!EditTool::DESCRIPTION.contains("reported as unchanged"));
     }
@@ -2852,8 +2868,8 @@ mod tests {
         let request = EditRequest {
             path: link.clone(),
             edits: vec![EditSpec {
-                search: "pub port: u16,".to_owned(),
-                replace: "pub port: u32,".to_owned(),
+                old: "pub port: u16,".to_owned(),
+                new: "pub port: u32,".to_owned(),
                 occurrence: None,
             }],
         };
@@ -2954,7 +2970,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failure_after_some_edits_says_which_copy_it_shows() {
+    async fn a_failure_after_some_edits_reports_what_applied() {
         let (path, request) = seeded(
             "partial",
             SOURCE,
@@ -2967,19 +2983,72 @@ mod tests {
         let output = run(&request).await;
         assert!(output.is_error);
         let structured = structured(&output);
-        assert_eq!(structured["code"], "no_match");
-        assert_eq!(structured["failure"]["edit"], 2);
+        assert_eq!(structured["code"], "partial");
+        assert_eq!(structured["failures"][0]["edit"], 2);
         assert_eq!(
             structured["matches"].as_array().map(Vec::len),
             Some(2),
-            "the edits before it are reported as applied to the copy"
+            "the edits before it applied"
         );
         let text = output.parts.first().and_then(Part::as_text).expect("text");
-        assert!(
-            text.contains("edits 0-1 would have applied"),
-            "the report says which copy it shows: {text}"
+        assert!(text.contains("2 of 3 edit(s) applied"), "{text}");
+        assert!(text.contains("edit 2 has no exact match"), "{text}");
+        let written = read(&path);
+        assert!(written.contains("use std::io;") && written.contains("pub port: u32,"));
+        assert!(!written.contains("this line is not there"));
+    }
+
+    #[tokio::test]
+    async fn one_bad_pair_does_not_stop_the_rest() {
+        // The failure that motivated this: a batch with one wrong `old` used to
+        // throw away the pairs around it. Now each pair is tried and the report
+        // says which applied and which did not.
+        let (path, request) = seeded(
+            "mixed",
+            SOURCE,
+            vec![
+                ("pub port: u16,", "pub port: u32,"),
+                ("this text is nowhere in the file", "replacement"),
+                ("use std::fmt;", "use std::io;"),
+            ],
         );
-        assert_eq!(read(&path), SOURCE, "the file on disk is untouched");
+        let output = run(&request).await;
+        assert!(
+            output.is_error,
+            "a failed pair is still reported as a failure"
+        );
+        let structured = structured(&output);
+        assert_eq!(structured["code"], "partial");
+        assert_eq!(structured["written"], true);
+        assert_eq!(structured["matches"].as_array().map(Vec::len), Some(2));
+        assert_eq!(structured["failures"].as_array().map(Vec::len), Some(1));
+        assert_eq!(structured["failures"][0]["edit"], 1);
+        assert_eq!(structured["failures"][0]["reason"], "no_match");
+        let written = read(&path);
+        assert!(written.contains("pub port: u32,"), "the first applied");
+        assert!(written.contains("use std::io;"), "and so did the third");
+        let text = describe_failure(&output);
+        assert!(text.contains("2 of 3 edit(s) applied"), "{text}");
+        assert!(text.contains("edit 1 has no exact match"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_pair_that_changes_nothing_is_reported_without_stopping() {
+        let (path, request) = seeded(
+            "noop-mixed",
+            SOURCE,
+            vec![
+                ("pub port: u16,", "pub port: u16,"),
+                ("use std::fmt;", "use std::io;"),
+            ],
+        );
+        let output = run(&request).await;
+        assert!(output.is_error);
+        let structured = structured(&output);
+        assert_eq!(structured["code"], "partial");
+        assert_eq!(structured["failures"][0]["edit"], 0);
+        assert_eq!(structured["failures"][0]["reason"], "unchanged");
+        assert!(read(&path).contains("use std::io;"));
     }
 
     /// The text of a failed result, for an assertion that has to explain itself.

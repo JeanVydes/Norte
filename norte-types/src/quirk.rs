@@ -14,7 +14,19 @@ use std::collections::BTreeSet;
 /// Each quirk must be declared by the host and supported by the selected adapter.
 /// Adapter constructors reject quirks that have no meaning for their wire.
 ///
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Quirk {
     /// The wire does not accept a request to include token usage in the stream.

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use chrono::Utc;
 use norte_core::sync::lock_or_recover;
 use norte_core::{
     BlobStore, Error, MediaAdapter, MediaKind, MediaPart, MediaSource, MimeType, ProviderError,
@@ -152,7 +153,7 @@ impl MediaAdapter for HttpMedia {
     async fn resolve(&self, mut part: MediaPart, blobs: &dyn BlobStore) -> Result<MediaPart> {
         let resolved = match &part.source {
             MediaSource::Blob(id) => Some(MediaSource::Inline(blobs.get(*id).await?)),
-            MediaSource::ProviderFile(reference) if reference.is_expired() => {
+            MediaSource::ProviderFile(reference) if reference.is_expired(Utc::now()) => {
                 let fresh = self.revive(reference, part.kind, &part.mime, blobs).await?;
                 Some(MediaSource::ProviderFile(fresh))
             }

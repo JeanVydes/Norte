@@ -112,11 +112,10 @@ pub struct ProviderFileRef {
 }
 
 impl ProviderFileRef {
-    /// Whether the reference has expired at the current time.
+    /// Whether the reference has expired at `now`.
     #[must_use]
-    pub fn is_expired(&self) -> bool {
-        self.expires_at
-            .is_some_and(|expires_at| expires_at <= Utc::now())
+    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+        self.expires_at.is_some_and(|expires_at| expires_at <= now)
     }
 }
 

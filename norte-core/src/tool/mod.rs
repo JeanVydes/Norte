@@ -3,6 +3,8 @@ pub mod registry;
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use schemars::{JsonSchema, Schema};
@@ -271,8 +273,16 @@ pub struct ToolCallInfo {
     pub arguments: Value,
 }
 
+/// What a host metadata callback answers with.
+///
+/// It is a boxed future and not a plain map because a host may have to write
+/// something before it answers (a journal row, a trace span): the engine calls
+/// it right before the executor from an async context, so the callback waits
+/// without blocking the runtime.
+pub type MetadataFuture = Pin<Box<dyn Future<Output = BTreeMap<String, Value>> + Send>>;
+
 /// The host callback behind a [`ToolMetadataProvider`].
-type MetadataFn = dyn Fn(&ToolCallInfo) -> BTreeMap<String, Value> + Send + Sync;
+type MetadataFn = dyn Fn(&ToolCallInfo) -> MetadataFuture + Send + Sync;
 
 /// Supplies [`ToolContext::metadata`] for each execution.
 ///
@@ -286,16 +296,13 @@ pub struct ToolMetadataProvider(Arc<MetadataFn>);
 impl ToolMetadataProvider {
     /// Wraps a host callback.
     #[must_use]
-    pub fn new(
-        provider: impl Fn(&ToolCallInfo) -> BTreeMap<String, Value> + Send + Sync + 'static,
-    ) -> Self {
+    pub fn new(provider: impl Fn(&ToolCallInfo) -> MetadataFuture + Send + Sync + 'static) -> Self {
         Self(Arc::new(provider))
     }
 
     /// The metadata for one call.
-    #[must_use]
-    pub fn metadata(&self, info: &ToolCallInfo) -> BTreeMap<String, Value> {
-        (self.0)(info)
+    pub async fn metadata(&self, info: &ToolCallInfo) -> BTreeMap<String, Value> {
+        (self.0)(info).await
     }
 }
 
@@ -887,6 +894,34 @@ mod tests {
         async fn call(&self, args: Args) -> Result<Output> {
             Ok(Output { content: args.path })
         }
+    }
+
+    #[tokio::test]
+    async fn the_metadata_provider_is_awaited() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let seen = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&seen);
+        let provider = ToolMetadataProvider::new(move |_info| {
+            let counter = Arc::clone(&counter);
+            Box::pin(async move {
+                // A callback that waits before answering: the point of the
+                // future is that a host may have to write something first.
+                tokio::task::yield_now().await;
+                counter.fetch_add(1, Ordering::SeqCst);
+                BTreeMap::from([("tenant".to_owned(), Value::from("one"))])
+            })
+        });
+        let info = ToolCallInfo {
+            session: SessionId::new(),
+            turn: 1,
+            call_id: CallId::new(),
+            tool: ToolName::new("read_file").expect("a valid tool name"),
+            arguments: Value::Null,
+        };
+        let metadata = provider.metadata(&info).await;
+        assert_eq!(metadata.get("tenant"), Some(&Value::from("one")));
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "the callback ran once");
     }
 
     #[test]

@@ -79,7 +79,7 @@ pub use preprocess::{MediaPayload, MediaPreprocessor};
 pub use stream::{Accumulated, StreamAccumulator, StreamEvent};
 pub use tool::registry::{FnTool, ToolRegistry};
 pub use tool::{
-    AnyFunction, Cancellation, FnDeclarator, FnExecutor, FunctionDeclaration, ProgressSink,
-    ToolArgs, ToolCallInfo, ToolContext, ToolDeclaration, ToolDeclarator, ToolMetadata,
-    ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec, ToolStream,
+    AnyFunction, Cancellation, FnDeclarator, FnExecutor, FunctionDeclaration, MetadataFuture,
+    ProgressSink, ToolArgs, ToolCallInfo, ToolContext, ToolDeclaration, ToolDeclarator,
+    ToolMetadata, ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec, ToolStream,
 };

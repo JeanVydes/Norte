@@ -12,8 +12,12 @@ use norte_core::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Endpoint, Quirk, VendorProfile};
+#[cfg(target_arch = "wasm32")]
+use norte_http::port::TransportFuture;
+use norte_http::ported::read_json;
+use norte_http::{Endpoint, HttpRequest, HttpTransport, Quirk, VendorProfile};
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::WIRE_EMBEDDINGS;
 use crate::json::opt_str;
@@ -32,8 +36,10 @@ pub struct OpenAiEmbeddings {
     reference: ModelRef,
     capabilities: EmbeddingCapabilities,
     profile: VendorProfile,
-    #[cfg(not(target_arch = "wasm32"))]
-    client: HttpClient,
+    /// The transport every call goes through: the native client here, or
+    /// whatever a wasm host installed with
+    /// [`Self::with_transport`].
+    transport: Arc<dyn HttpTransport>,
 }
 
 impl OpenAiEmbeddings {
@@ -55,15 +61,28 @@ impl OpenAiEmbeddings {
             capabilities,
             profile,
             #[cfg(not(target_arch = "wasm32"))]
-            client: HttpClient::new()?,
+            transport: Arc::new(HttpClient::new()?),
+            #[cfg(target_arch = "wasm32")]
+            transport: Arc::new(Unsupported),
         })
+    }
+
+    /// Sends through `transport` instead of the default one.
+    ///
+    /// This is how a wasm host reaches a provider: it implements
+    /// [`HttpTransport`] (the browser's `Fetch`, a `WASI` host, its own) and
+    /// passes it here. The adapter's mapping does not change.
+    #[must_use]
+    pub fn with_transport(mut self, transport: Arc<dyn HttpTransport>) -> Self {
+        self.transport = transport;
+        self
     }
 
     /// Reuses an existing HTTP client instead of building one.
     #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn with_client(mut self, client: HttpClient) -> Self {
-        self.client = client;
+        self.transport = Arc::new(client);
         self
     }
 
@@ -200,26 +219,38 @@ impl EmbeddingModel for OpenAiEmbeddings {
         &self.capabilities
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
         let body = self.request_body(&request)?;
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::Embedding)?;
-        let answer = self
-            .client
-            .send_post_json(&self.profile, &path, &body)
-            .await?;
+        // The body is a boxed `Send` stream, so the future only holds that and
+        // a boxed transport call, never a runtime-specific reader: a browser
+        // transport can put its `JavaScript` work on a local task and answer
+        // through this channel.
+        let sent = self
+            .transport
+            .send(HttpRequest::post_json(&self.profile, &path, &body));
+        let response = sent.await?;
+        let answer = read_json(response).await?;
         self.response_for(&request, &answer)
     }
+}
 
-    #[cfg(target_arch = "wasm32")]
-    async fn embed(&self, _request: EmbeddingRequest) -> Result<EmbeddingResponse> {
-        Err(Error::Capability {
-            model: self.reference.clone(),
-            feature:
-                "the shared HTTP transport on wasm32; use `request_body` with a host transport"
+/// A transport that has none, on a target where the default cannot exist: the
+/// error says what to install instead of pretending there is a network.
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+struct Unsupported;
+
+#[cfg(target_arch = "wasm32")]
+impl HttpTransport for Unsupported {
+    fn send(&self, _request: HttpRequest) -> TransportFuture<'_> {
+        Box::pin(async move {
+            Err(Error::InvalidInput(
+                "no transport on this target; install one with OpenAiEmbeddings::with_transport"
                     .to_owned(),
+            ))
         })
     }
 }

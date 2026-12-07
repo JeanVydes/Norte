@@ -88,11 +88,22 @@ impl FetchTransport {
 
 impl HttpTransport for FetchTransport {
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
-        // The response body is a boxed `Send` stream, but the `web_sys` reader
-        // behind it is not, so the future is not `Send` either: a browser host
-        // runs on one thread and the port's `Send` bound is only satisfiable
-        // where the runtime is single-threaded.
-        Box::pin(self.send_now(request))
+        // The `JavaScript` objects never leave this thread and never cross the
+        // future's boundary: the fetch runs in a local task and the future only
+        // awaits a channel, which is `Send`.
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let transport = *self;
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = sender.send(transport.send_now(request).await);
+        });
+        Box::pin(async move {
+            receiver.await.unwrap_or_else(|_| {
+                Err(Error::provider(ProviderError::new(
+                    ProviderErrorKind::Transport,
+                    "the fetch task ended without an answer",
+                )))
+            })
+        })
     }
 }
 
@@ -107,11 +118,23 @@ impl FetchTransport {
         if !(200..300).contains(&status) {
             // The error body is read under the same cap as a successful one:
             // a broken server cannot make the page buffer without end.
-            let text = match response.body() {
+            let (text, complete) = match response.body() {
                 Some(body) => read_text(body).await,
-                None => String::new(),
+                None => (String::new(), true),
             };
-            return Err(crate::status::status_error(status, &text, None));
+            let text = if complete {
+                text
+            } else {
+                format!("{text} [the error body was cut short]")
+            };
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(std::time::Duration::from_secs);
+            return Err(crate::status::status_error(status, &text, retry_after));
         }
         let body = response.body().ok_or_else(|| {
             Error::provider(ProviderError::new(
@@ -130,22 +153,33 @@ impl FetchTransport {
     }
 }
 
-/// Reads a body as text, under the shared cap.
-async fn read_text(stream: ReadableStream) -> String {
+/// Reads an error body as text, under the shared cap.
+///
+/// Returns what was read and whether it was cut short, so the error can say a
+/// body was truncated instead of pretending it ended. The status is still the
+/// answer's, not the read's: a truncated body explains a bad error message, it
+/// does not change what the provider said.
+async fn read_text(stream: ReadableStream) -> (String, bool) {
     use futures_util::StreamExt as _;
     let mut body: std::pin::Pin<Box<dyn Stream<Item = Result<Bytes>>>> =
         Box::pin(stream_of(stream));
     let mut bytes = Vec::new();
+    let mut complete = true;
     while let Some(chunk) = body.next().await {
-        let Ok(chunk) = chunk else {
-            break;
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                complete = false;
+                break;
+            }
         };
         if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
+            complete = false;
             break;
         }
         bytes.extend_from_slice(&chunk);
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    (String::from_utf8_lossy(&bytes).into_owned(), complete)
 }
 
 /// Sends a request with whichever `fetch` the host has.

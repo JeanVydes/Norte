@@ -127,6 +127,20 @@ impl PortedClient {
     }
 }
 
+/// Reads a response body as `JSON`, under the shared cap.
+///
+/// # Errors
+///
+/// Returns the stream's own error, a limit error when the body is too large, and
+/// a `JSON` error when it is not a document.
+pub async fn read_json(response: HttpResponse) -> Result<Value> {
+    let bytes = read_bounded(response).await?;
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 /// Reads a response body under [`MAX_RESPONSE_BYTES`].
 ///
 /// # Errors

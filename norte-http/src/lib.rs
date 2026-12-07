@@ -14,6 +14,10 @@ pub mod client;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod media;
 mod model_stream;
+/// The transport as a port a host implements.
+pub mod port;
+/// A transport-agnostic client built on that port.
+pub mod ported;
 /// Vendor deviations from a reference wire format.
 pub mod quirk;
 /// Secrets that never reach logs or debug output.
@@ -26,10 +30,14 @@ pub mod vendor;
 
 pub use auth::AuthScheme;
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::{HttpClient, MultipartField, is_transient};
+pub use client::{HttpClient, is_transient};
 #[cfg(not(target_arch = "wasm32"))]
 pub use media::HttpMedia;
 pub use model_stream::decode_model_stream;
+pub use port::{
+    Body, BodyStream, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport,
+    MultipartField,
+};
 pub use quirk::{Quirk, Quirks};
 pub use secret::Secret;
 pub use sse::{SseDecoder, SseEvent, SseStream};

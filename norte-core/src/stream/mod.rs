@@ -15,6 +15,7 @@ use crate::domain::part::{
 use crate::error::{Error, Result};
 
 mod accumulator;
+mod budget;
 mod fold;
 
 use crate::id::{CallId, GenerationId, ToolName};
@@ -217,5 +218,5 @@ pub enum StreamEvent {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/stream/tests.rs"]
+#[path = "../../tests/unit/stream/mod.rs"]
 mod tests;

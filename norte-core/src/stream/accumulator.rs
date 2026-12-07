@@ -24,7 +24,7 @@ pub async fn collect(model: &dyn crate::model::Model, request: ModelRequest) -> 
                 .continuity()
                 .merge(continuity.get(index).cloned(), fragment.clone())?;
             continuity.insert(*index, merged.clone());
-            accumulator.attach_continuity(*index, merged);
+            accumulator.attach_continuity(*index, merged)?;
             continue;
         }
         accumulator.apply(event)?;

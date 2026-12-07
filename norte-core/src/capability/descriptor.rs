@@ -6,6 +6,7 @@ use super::{
     ModelRef, ModelRequest, ParameterSupport, Part, Reasoning, ReasoningRequest, Result, Serialize,
     StreamingGranularity, StructuredOutputMode, ToolKind, ToolSpec,
 };
+use crate::model::ToolChoice;
 
 /// What a model can do. The host fills this in from whatever source it trusts
 /// (a JSON file, an endpoint, provider docs); the engine only asks.
@@ -118,6 +119,7 @@ impl Capabilities {
         self.check_reasoning(model, request.reasoning)?;
         self.check_generation(model, &request.params)?;
         self.check_tools(model, &request.tools)?;
+        self.check_tool_choice(model, &request.tools, request.params.tool_choice.as_ref())?;
         self.check_part_iter(model, request.messages.iter().flat_map(|msg| &msg.parts))
     }
 
@@ -193,6 +195,62 @@ impl Capabilities {
         Ok(())
     }
 
+    /// Fails when the tool choice of a turn cannot be honoured.
+    ///
+    /// These are invariants of the request, not of a wire: a wire may spell a
+    /// forced choice differently, but no wire can force a tool that was not
+    /// declared, or force one at all when it has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns a capability error for a forced choice the model does not
+    /// declare or a tool that was not declared, and an input error for
+    /// `required` with no tools at all.
+    pub fn check_tool_choice(
+        &self,
+        model: &ModelRef,
+        tools: &[ToolSpec],
+        choice: Option<&ToolChoice>,
+    ) -> Result<()> {
+        let Some(choice) = choice else {
+            return Ok(());
+        };
+        match choice {
+            ToolChoice::Tool(name) => {
+                if !tools.iter().any(|tool| tool.name == *name) {
+                    return Err(Error::Capability {
+                        model: model.clone(),
+                        feature: format!("tool choice `{name}` is not a declared tool"),
+                    });
+                }
+                if !self.supports_feature(Feature::ForcedToolChoice) {
+                    return Err(Error::Capability {
+                        model: model.clone(),
+                        feature: "forcing one tool by name".to_owned(),
+                    });
+                }
+            }
+            ToolChoice::Required => {
+                if tools.is_empty() {
+                    return Err(Error::InvalidInput(
+                        "a required tool choice needs at least one tool".to_owned(),
+                    ));
+                }
+                if !self.supports_feature(Feature::ForcedToolChoice) {
+                    return Err(Error::Capability {
+                        model: model.clone(),
+                        feature: "requiring a tool call".to_owned(),
+                    });
+                }
+            }
+            // Auto and None ask for nothing the model has to be able to do,
+            // and this enum is exhaustive: a new variant is a compile error
+            // here, not a silently allowed choice.
+            ToolChoice::Auto | ToolChoice::None => {}
+        }
+        Ok(())
+    }
+
     /// Fails when the model cannot honor a generation parameter the turn asks
     /// for. Parameter values are validated before feature support is checked.
     ///
@@ -222,6 +280,16 @@ impl Capabilities {
                 model: model.clone(),
                 feature: "structured output with a JSON schema".to_owned(),
             });
+        }
+        // The declared ceiling is a limit, not a capability: a request above it
+        // is refused here, before any wire sees the number.
+        if let (Some(max), Some(asked)) = (self.max_output, params.max_output_tokens) {
+            if asked > max {
+                return Err(Error::LimitExceeded {
+                    what: "max_output_tokens".to_owned(),
+                    limit: usize::try_from(max).unwrap_or(usize::MAX),
+                });
+            }
         }
         let Some(top) = params.logprobs else {
             return Ok(());

@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::port::{HttpRequest, HttpResponse, HttpTransport};
 use crate::sse::{SseDecoder, SseEvent, SseStream};
+use crate::vendor::VendorProfile;
 
 /// How much of a response body is read before it is refused: a hostile or
 /// broken server cannot make the client buffer without end.
@@ -40,6 +41,70 @@ impl PortedClient {
     #[must_use]
     pub fn new(transport: Arc<dyn HttpTransport>) -> Self {
         Self { transport }
+    }
+
+    /// Decodes a response that was opened elsewhere as a stream of `SSE`
+    /// events: an adapter may open the connection itself and still wants the
+    /// decoder and the metadata it attaches.
+    ///
+    /// # Errors
+    ///
+    /// The stream fails with the transport's error, once, if the body fails.
+    pub fn decode(response: HttpResponse) -> SseStream {
+        let status = response.head.status;
+        let retry_count = response.head.retry_count;
+        let provider_request_id = Arc::new(response.head.request_id.clone());
+        Box::pin(futures_util::stream::unfold(
+            Some((
+                response.body,
+                SseDecoder::new(),
+                std::collections::VecDeque::<Result<SseEvent>>::new(),
+                false,
+                provider_request_id,
+            )),
+            move |state| async move {
+                let (mut stream, mut decoder, mut pending, mut attached, request_id) = state?;
+                loop {
+                    if let Some(event) = pending.pop_front() {
+                        let mut event = match event {
+                            Ok(event) => event,
+                            Err(error) => return Some((Err(error), None)),
+                        };
+                        if !attached {
+                            event.response_status = Some(status);
+                            event.transport_retries = Some(retry_count);
+                            event.request_id.clone_from(request_id.as_ref());
+                            attached = true;
+                        }
+                        return Some((
+                            Ok(event),
+                            Some((stream, decoder, pending, attached, request_id)),
+                        ));
+                    }
+                    match stream.next().await {
+                        Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
+                        Some(Err(error)) => return Some((Err(error), None)),
+                        None => {
+                            if let Err(error) = decoder.finish() {
+                                return Some((Err(error), None));
+                            }
+                            if !attached {
+                                return Some((
+                                    Ok(SseEvent {
+                                        response_status: Some(status),
+                                        transport_retries: Some(retry_count),
+                                        request_id: request_id.as_ref().clone(),
+                                        ..SseEvent::default()
+                                    }),
+                                    None,
+                                ));
+                            }
+                            return None;
+                        }
+                    }
+                }
+            },
+        ))
     }
 
     /// The port this client sends through.
@@ -125,6 +190,60 @@ impl PortedClient {
             },
         )))
     }
+}
+
+/// Opens a stream through a transport and decodes it as `SSE` events.
+///
+/// It is the step every adapter takes before decoding its own wire, so it lives
+/// beside the port rather than in each adapter.
+///
+/// # Errors
+///
+/// Returns whatever the transport returns.
+pub async fn open_stream(
+    transport: &dyn HttpTransport,
+    profile: &VendorProfile,
+    path: &str,
+    body: &serde_json::Value,
+) -> Result<SseStream> {
+    let request = HttpRequest::post_json(profile, path, body);
+    let response = transport.send(request).await?;
+    Ok(PortedClient::decode(response))
+}
+
+/// Lists the models a vendor offers, through the profile's `models` endpoint.
+///
+/// Discovery is the one operation every wire has and none of them shapes
+/// differently: a `GET` to one path, and a page of models back. What differs is
+/// only what the vendor puts in each entry, which
+/// [`ModelInfo`](norte_core::model_catalog::ModelInfo) keeps verbatim.
+///
+/// # Errors
+///
+/// Returns a capability error when the profile declares no `models` endpoint,
+/// and whatever the transport returns.
+pub async fn list_models(
+    transport: &dyn HttpTransport,
+    profile: &VendorProfile,
+    cursor: Option<&str>,
+) -> Result<norte_core::model_catalog::ModelPage> {
+    let mut path = profile.listing_path(crate::Endpoint::Models)?;
+    if let Some(cursor) = cursor {
+        path.push_str(if path.contains('?') { "&" } else { "?" });
+        path.push_str("after_id=");
+        path.push_str(cursor);
+    }
+    let request = HttpRequest {
+        profile: profile.clone(),
+        method: crate::HttpMethod::Get,
+        path,
+        body: crate::Body::Empty,
+        accept: "application/json".to_owned(),
+        timeout: None,
+    };
+    let response = transport.send(request).await?;
+    let body = read_json(response).await?;
+    norte_core::model_catalog::ModelPage::from_value(&body)
 }
 
 /// Reads a response body as `JSON`, under the shared cap.

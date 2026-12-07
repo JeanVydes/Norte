@@ -15,7 +15,7 @@
 //! [`OpenAiResponses::new`](crate::OpenAiResponses::new) constructors.
 
 use norte_core::{Capabilities, EmbeddingCapabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
 
 use crate::chat::OpenAiChat;
 use crate::embeddings::OpenAiEmbeddings;
@@ -59,7 +59,7 @@ pub fn openai_responses(
 ) -> Result<OpenAiResponses> {
     let profile = openai_responses_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    OpenAiResponses::new(reference, profile, capabilities)
+    <OpenAiResponses as WireAdapter>::new(reference, profile, capabilities)
 }
 
 /// An `OpenAI` model over the `Chat Completions` wire.
@@ -75,7 +75,7 @@ pub fn openai_chat(
 ) -> Result<OpenAiChat> {
     let profile = openai_chat_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    OpenAiChat::new(reference, profile, capabilities)
+    <OpenAiChat as WireAdapter>::new(reference, profile, capabilities)
 }
 
 /// The `OpenAI` vendor profile for the embeddings wire, bearer authentication.
@@ -89,6 +89,8 @@ pub fn openai_embeddings_profile(api_key: impl Into<String>) -> Result<VendorPro
 
 /// An `OpenAI` embedding model over the embeddings wire.
 ///
+/// An `OpenAI` embedding model.
+///
 /// # Errors
 ///
 /// Returns an error when the model id is invalid or the default `HTTP` client
@@ -100,7 +102,7 @@ pub fn openai_embeddings(
 ) -> Result<OpenAiEmbeddings> {
     let profile = openai_embeddings_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    OpenAiEmbeddings::new(reference, profile, capabilities)
+    <OpenAiEmbeddings as WireAdapter>::new(reference, profile, capabilities)
 }
 
 fn openai_profile_on(wire: &str, api_key: impl Into<String>) -> Result<VendorProfile> {
@@ -194,6 +196,9 @@ mod tests {
 
         let chat = openai_chat("gpt-4o", "sk-test", capabilities()).expect("model");
         assert_eq!(chat.reference().model.as_str(), "gpt-4o");
-        assert_eq!(chat.profile().wire.as_str(), WIRE_CHAT);
+        assert_eq!(
+            norte_http::WireAdapter::profile(&chat).wire.as_str(),
+            WIRE_CHAT
+        );
     }
 }

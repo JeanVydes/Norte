@@ -3,7 +3,7 @@
 use norte_core::{
     Capabilities, Modality, Model, ModelRef, ProviderId, StreamingGranularity, ToolKind, WireFamily,
 };
-use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{AuthScheme, VendorProfile, WireAdapter};
 use norte_openai::{OpenAiChat, WIRE_CHAT, capabilities_from_json};
 
 const OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
@@ -24,7 +24,7 @@ fn openrouter(model_id: &str, api_key: &str) -> norte_core::Result<OpenAiChat> {
         .max_context(200_000)
         .build();
 
-    OpenAiChat::new(reference, profile, capabilities)
+    <OpenAiChat as WireAdapter>::new(reference, profile, capabilities)
 }
 
 #[test]
@@ -37,8 +37,7 @@ fn an_openrouter_model_is_an_openai_chat_profile() {
         "anthropic/claude-sonnet-4.5"
     );
 
-    let endpoint = model
-        .profile()
+    let endpoint = WireAdapter::profile(&model)
         .endpoint("chat/completions")
         .expect("endpoint");
     assert_eq!(
@@ -46,7 +45,10 @@ fn an_openrouter_model_is_an_openai_chat_profile() {
         "https://openrouter.ai/api/v1/chat/completions"
     );
 
-    let headers = model.profile().auth.headers().expect("auth headers");
+    let headers = WireAdapter::profile(&model)
+        .auth
+        .headers()
+        .expect("auth headers");
     assert_eq!(headers[0].0.as_str(), "authorization");
     assert_eq!(
         headers[0].1.to_str().expect("value"),

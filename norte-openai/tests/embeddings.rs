@@ -5,7 +5,7 @@ use norte_core::{
     EmbeddingCapabilities, EmbeddingRequest, EncodingFormat, Error, MediaKind, MediaPart,
     MediaSource, MimeType, ModelId, ModelRef, Part, ProviderId, TextPart, WireFamily,
 };
-use norte_http::VendorProfile;
+use norte_http::{VendorProfile, WireAdapter};
 use norte_openai::{OpenAiEmbeddings, WIRE_EMBEDDINGS};
 use serde_json::json;
 
@@ -37,7 +37,7 @@ fn capabilities() -> EmbeddingCapabilities {
 }
 
 fn adapter() -> norte_core::Result<OpenAiEmbeddings> {
-    OpenAiEmbeddings::new(model()?, profile()?, capabilities())
+    <OpenAiEmbeddings as WireAdapter>::new(model()?, profile()?, capabilities())
 }
 
 fn text_request(texts: &[&str]) -> norte_core::Result<EmbeddingRequest> {
@@ -89,9 +89,12 @@ fn a_capability_the_model_does_not_declare_is_a_typed_error() {
     let mut narrow = capabilities();
     narrow.supports_dimensions = false;
     narrow.encoding_formats.clear();
-    let adapter =
-        OpenAiEmbeddings::new(model().expect("model"), profile().expect("profile"), narrow)
-            .expect("adapter");
+    let adapter = <OpenAiEmbeddings as WireAdapter>::new(
+        model().expect("model"),
+        profile().expect("profile"),
+        narrow,
+    )
+    .expect("adapter");
     let error = adapter
         .request_body(&text_request(&["x"]).expect("request").with_dimensions(10))
         .expect_err("dimensions");
@@ -128,8 +131,12 @@ fn media_is_refused_because_this_wire_is_text_only() {
         norte_core::Modality::Image,
         norte_core::ModalityLimits::default(),
     );
-    let adapter = OpenAiEmbeddings::new(model().expect("model"), profile().expect("profile"), wide)
-        .expect("adapter");
+    let adapter = <OpenAiEmbeddings as WireAdapter>::new(
+        model().expect("model"),
+        profile().expect("profile"),
+        wide,
+    )
+    .expect("adapter");
     let error = adapter.request_body(&request).expect_err("text only");
     assert!(matches!(error, Error::InvalidInput(_)), "{error}");
 }
@@ -314,7 +321,7 @@ fn a_width_of_zero_is_refused() {
 fn a_model_that_does_not_declare_text_input_is_refused() {
     let mut textless = capabilities();
     textless.modalities = norte_core::ModalityCapabilities::default();
-    let adapter = OpenAiEmbeddings::new(
+    let adapter = <OpenAiEmbeddings as WireAdapter>::new(
         model().expect("model"),
         profile().expect("profile"),
         textless,

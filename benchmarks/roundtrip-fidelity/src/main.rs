@@ -206,7 +206,7 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
     )?
     .with_auth(AuthScheme::bearer("sk-test"));
     let reference = ModelRef::new(profile.provider.clone(), "gpt-5".parse()?);
-    let adapter = OpenAiResponses::new(reference.clone(), profile, caps.clone())?;
+    let adapter = <OpenAiResponses as WireAdapter>::new(reference.clone(), profile, caps.clone())?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
@@ -243,7 +243,7 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
     .with_auth(AuthScheme::header("x-api-key", "sk-test"))
     .with_header("anthropic-version", "2023-06-01");
     let reference = ModelRef::new(profile.provider.clone(), "claude-sonnet-4".parse()?);
-    let adapter = AnthropicMessages::new(reference.clone(), profile, caps.clone())?;
+    let adapter = <AnthropicMessages as WireAdapter>::new(reference.clone(), profile, caps.clone())?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
@@ -261,7 +261,7 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
     )?
     .with_auth(AuthScheme::header("x-goog-api-key", "sk-test"));
     let reference = ModelRef::new(profile.provider.clone(), "gemini-2.5-pro".parse()?);
-    let adapter = GeminiGenerate::new(reference.clone(), profile, caps)?;
+    let adapter = <GeminiGenerate as WireAdapter>::new(reference.clone(), profile, caps)?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))

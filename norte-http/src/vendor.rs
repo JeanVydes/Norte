@@ -77,6 +77,26 @@ impl VendorProfile {
         self
     }
 
+    /// The path of `endpoint`, without a model: for an operation that lists rather than addresses one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Capability`] when the profile has no path for the
+    /// operation. The error names the profile's wire, since no model was asked for.
+    pub fn listing_path(&self, endpoint: Endpoint) -> Result<String> {
+        self.endpoints
+            .get(&endpoint)
+            .map(|path| path.replace("{model}", ""))
+            .ok_or_else(|| {
+                Error::InvalidInput(format!(
+                    "the `{}` endpoint is not declared on profile {} ({})",
+                    endpoint.as_str(),
+                    self.provider,
+                    self.wire
+                ))
+            })
+    }
+
     /// The path of `endpoint` for `model`, or a capability error naming the
     /// profile when it declared none.
     ///

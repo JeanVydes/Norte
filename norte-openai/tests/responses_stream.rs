@@ -31,12 +31,12 @@ fn decode(sse: SseStream) -> norte_core::Result<norte_core::ModelStream> {
         WireFamily::new(WIRE_RESPONSES)?,
         "https://api.openai.com/v1",
     )?;
-    let adapter = norte_openai::responses::OpenAiResponses::new(
+    let adapter = <norte_openai::responses::OpenAiResponses as norte_http::WireAdapter>::new(
         reference,
         profile,
         norte_core::Capabilities::default(),
     )?;
-    Ok(adapter.decode_stream(sse))
+    Ok(norte_http::WireAdapter::decode_stream(&adapter, sse))
 }
 
 fn stream_of(data: &[&str]) -> SseStream {

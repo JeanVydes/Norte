@@ -32,7 +32,7 @@ fn capabilities() -> EmbeddingCapabilities {
 }
 
 fn adapter() -> GeminiEmbeddings {
-    GeminiEmbeddings::new(model(), profile(), capabilities()).expect("adapter")
+    <GeminiEmbeddings as WireAdapter>::new(model(), profile(), capabilities()).expect("adapter")
 }
 
 fn request(texts: &[&str]) -> EmbeddingRequest {

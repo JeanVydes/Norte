@@ -95,10 +95,12 @@ impl Route {
         let mut options = TurnOptions::default();
         options.params.max_output_tokens = Some(max_output_tokens);
         if let Some(provider) = &self.provider {
-            options.extensions.insert(
-                "openai.chat:provider".to_owned(),
-                serde_json::json!({ "only": [provider], "allow_fallbacks": false }),
-            );
+            if let Ok(key) = "openai.chat:provider".parse() {
+                options.extensions.insert(
+                    key,
+                    serde_json::json!({ "only": [provider], "allow_fallbacks": false }),
+                );
+            }
         }
         options
     }

@@ -1,22 +1,25 @@
 [package]
 name = "norte-bench-cache-hit"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
 publish = false
-description = "What the provider cache was worth across a turn, a tool call, a park and an export."
+description = "What the provider cache was worth across a turn, a tool call, a park and a reload."
 
 [dependencies]
-norte-core = { workspace = true }
-norte-harness = { workspace = true }
-norte-bench-support = { workspace = true }
-async-trait = { workspace = true }
-chrono = { workspace = true }
-schemars = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+norte-core = { path = "../../norte-core" }
+norte-http = { path = "../../norte-http" }
+norte-openai = { path = "../../norte-openai" }
+norte-bench-support = { path = "../support" }
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+schemars = "1.1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
-[lints]
-workspace = true
+# Not a workspace member: benchmarks are read and run on their own, and an
+# empty [workspace] keeps Cargo from claiming the parent one.
+[workspace]

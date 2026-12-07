@@ -55,9 +55,7 @@ impl Counters {
         for (key, value) in &usage.extension {
             *self.extension.entry(key.clone()).or_default() += value;
         }
-        for (key, value) in &usage.vendor {
-            self.vendor.insert(key.clone(), value.clone());
-        }
+        merge_vendor(&mut self.vendor, &usage.vendor);
     }
 
     /// Folds another tally in.
@@ -75,9 +73,7 @@ impl Counters {
         for (key, value) in &other.extension {
             *self.extension.entry(key.clone()).or_default() += value;
         }
-        for (key, value) in &other.vendor {
-            self.vendor.insert(key.clone(), value.clone());
-        }
+        merge_vendor(&mut self.vendor, &other.vendor);
     }
 
     /// Input plus output, as far as the provider reported them.
@@ -108,6 +104,31 @@ impl Counters {
                 self.requests,
                 self.unpriced
             )
+        }
+    }
+}
+
+/// Folds one vendor map into another: numeric counters are summed, a field
+/// only one side has is kept, and anything else (a string, a nested object) is
+/// replaced by the newer value.
+fn merge_vendor(into: &mut BTreeMap<String, Value>, from: &BTreeMap<String, Value>) {
+    for (key, value) in from {
+        match (into.get_mut(key), value) {
+            (Some(Value::Number(total)), Value::Number(part)) => {
+                if let (Some(whole), Some(add)) = (total.as_u64(), part.as_u64()) {
+                    *total = serde_json::Number::from(whole.saturating_add(add));
+                } else if let (Some(whole), Some(add)) = (total.as_f64(), part.as_f64()) {
+                    if let Some(sum) = serde_json::Number::from_f64(whole + add) {
+                        *total = sum;
+                    }
+                } else {
+                    *total = part.clone();
+                }
+            }
+            (Some(slot), _) => *slot = value.clone(),
+            (None, _) => {
+                into.insert(key.clone(), value.clone());
+            }
         }
     }
 }

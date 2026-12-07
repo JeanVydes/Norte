@@ -8,8 +8,8 @@
 //!
 //! 1. **The requests** — counted by a recording model, one per call the engine
 //!    actually made.
-//! 2. **The engine's records** — one per committed assistant message, the usage
-//!    the engine normalized out of the provider's payload.
+//! 2. **The usage records** — one per assistant reply, the usage the engine
+//!    normalized out of the provider's payload.
 //! 3. **The provider's payload** — the `vendor` map the engine keeps verbatim,
 //!    listed key by key so a counter the engine did not model is visible rather
 //!    than lost.
@@ -30,10 +30,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use norte_bench_support::report::{Align, Report};
-use norte_bench_support::{Mode, Run, captured as new_capture};
-use norte_core::{Capabilities, Message, Modality, Role, StreamingGranularity};
-use norte_harness::InMemoryStore;
-use norte_harness::{HarnessBuilder, InMemoryBlobStore};
+use norte_bench_support::{Mode, RecordingOpenAi, Run, captured as new_capture};
+use norte_core::stream::collect;
+use norte_core::{
+    Capabilities, Message, Modality, Model, ModelRequest, Role, StreamingGranularity, TurnOptions,
+};
 use serde::Serialize;
 
 const USAGE: &str = "\
@@ -181,36 +182,18 @@ async fn measure_inner(
     let adapter = route
         .openai(text_capabilities())
         .map_err(|e| e.to_string())?;
-    let probe =
-        norte_bench_support::RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
-    let engine = HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(probe))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let session = engine.create().await.map_err(|e| e.to_string())?;
-    engine
-        .append_history(session.id, vec![Message::system(system())])
-        .await
-        .map_err(|e| e.to_string())?;
+    let probe = RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
+    let mut history = vec![Message::system(system())];
 
     for turn in 0..turns {
         let prompt = PROMPTS[usize::try_from(turn).unwrap_or(0) % PROMPTS.len()];
-        engine
-            .turn(session.id)
-            .input(Message::user(prompt))
-            .options(options.clone())
-            .start()
-            .finish()
+        history.push(Message::user(prompt));
+        let reply = collect(&probe, request(&probe, &history, &options))
             .await
             .map_err(|e| e.to_string())?;
+        history.push(reply);
     }
 
-    let history = engine
-        .history(session.id)
-        .await
-        .map_err(|e| e.to_string())?;
     let mut records = Vec::new();
     let mut totals = norte_bench_support::Counters::default();
     let mut vendor_keys: Vec<String> = Vec::new();
@@ -274,6 +257,16 @@ async fn measure_inner(
         records,
         error: None,
     })
+}
+
+/// The request one turn sends: the whole conversation so far, with the turn's
+/// options overlaid on the defaults.
+fn request(model: &dyn Model, messages: &[Message], options: &TurnOptions) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), messages.to_vec());
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
 }
 
 fn text_capabilities() -> Capabilities {

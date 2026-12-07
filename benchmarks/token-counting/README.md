@@ -6,12 +6,12 @@ everything the provider sent?
 
 A host budgets from the numbers the engine commits, so a lost or duplicated usage
 record is a budget that is wrong. This benchmark runs a multi-turn conversation
-and reconciles three views:
+against the model port and reconciles three views:
 
-1. **The requests** — counted by a recording model, one per call the engine
+1. **The requests** — counted by a recording model, one per call the benchmark
    actually made.
-2. **The engine's records** — one per committed assistant message: the usage the
-   engine normalized out of the provider's payload.
+2. **The usage records** — one per assistant reply: the usage the engine
+   normalized out of the provider's payload.
 3. **The provider's payload** — the `vendor` map the engine keeps verbatim,
    listed key by key, so a counter the engine did not model is visible rather
    than lost.
@@ -38,10 +38,10 @@ cargo run -p norte-bench-token-counting -- --turns 3
 
 Options: `--turns <n>`, `--report <p>`, `--jsonl <p>`, `--help`.
 
-The pause is part of the measurement protocol. The session also carries a long,
-fixed system message: the prefix has to clear the provider's caching floor before
-the cache counters in the reconciliation mean anything. With the pause, the later
-turns should report cache reads.
+The pause is part of the measurement protocol. The conversation also carries a
+long, fixed system message: the prefix has to clear the provider's caching floor
+before the cache counters in the reconciliation mean anything. With the pause,
+the later turns should report cache reads.
 
 ## The report
 

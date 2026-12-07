@@ -15,20 +15,18 @@
 //! printing the crate it left behind, and the host then builds it on its own:
 //! `cargo test` checks the agent's work instead of taking its word for it.
 //!
-//! **Every model request the engine made is printed**, each with the usage that
-//! produced it — including the ones inside a tool loop, which a turn's outcome
-//! alone would hide: the outcome carries the last answer, while every iteration
-//! committed an assistant message of its own.
+//! **Every model request the loop made is printed**, each with the usage that
+//! produced it: a tool loop's outcome alone would hide them, because it carries
+//! the last answer while every iteration was a request of its own.
 //!
-//! A task that runs out of budget is measured too: the loop gets 32 requests
-//! rather than a chat turn's 16, and a task that fails anyway prints the
-//! requests it burned, because the provider billed every one of them.
+//! A task that runs out of budget is measured too: the loop gets 32 requests,
+//! and a task that fails anyway prints the requests it burned, because the
+//! provider billed every one of them.
 //!
-//! The engine runs no command — `read`, `write` and `edit` are the whole tool
-//! set — so nothing the model says about its own work has been tested by the
-//! time it says it. The host closes that gap: the run ends by building the crate
-//! the agent left, running its tests, and running the command line the tasks
-//! asked for, with the verdict printed beside the agent's answer.
+//! Nothing the model says about its own work has been tested by the time it says
+//! it. The host closes that gap: the run ends by building the crate the agent
+//! left, running its tests, and running the command line the tasks asked for,
+//! with the verdict printed beside the agent's answer.
 //!
 //! The money is the provider's own number, and not one this benchmark works out.
 //! `Usage` carries the token counters (input, output, reasoning, cache read,
@@ -82,12 +80,11 @@ use futures_util::StreamExt;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, RecordingOpenAi, Route, Run, captured as new_capture};
 use norte_core::{
-    CallId, Capabilities, Error as NorteError, FnExecutor, Message, Modality, Part,
-    Result as NorteResult, SessionId, StreamingGranularity, ToolArgs, ToolDeclaration, ToolKind,
-    ToolOutput, ToolRegistry, Usage,
+    Accumulated, CallId, Capabilities, Error as NorteError, FnExecutor, Message, Modality, Model, ModelRequest,
+    Part, Result as NorteResult, Role, StreamAccumulator, StreamEvent, StreamLimits,
+    StreamingGranularity, ToolArgs, ToolCallPart, ToolContext, ToolDeclaration, ToolKind,
+    ToolOutput, ToolRegistry, ToolResultPart, TurnOptions, Usage,
 };
-use norte_harness::{EngineEvent, InMemoryBlobStore, InMemoryStore, StreamDelta};
-use norte_harness::{Harness, HarnessBuilder, HarnessConfig};
 use norte_tools::{
     EditRequest, EditTool, ReadRequest, ReadTool, ShellRequest, ShellTool, WriteRequest, WriteTool,
 };
@@ -124,9 +121,9 @@ const TASKS: [&str; 3] = [
      with the code you added.",
 ];
 
-/// The requests a task may spend before the loop gives up. Higher than a chat
-/// turn's 16 on purpose: a coding task reads, edits and reads back, and a request
-/// that runs out of budget is one the provider already billed.
+/// The requests a task may spend before the loop gives up. The engine had no
+/// fixed ceiling; a coding task reads, edits and reads back, and a request that
+/// runs out of budget is one the provider already billed.
 const BUDGET: usize = 32;
 
 /// What the provider field says when the run did not pin one.
@@ -293,7 +290,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let root = scratch()?;
     seed(&root)?;
-    let engine = engine(&root, &route)?;
+    let tools = engine(&root, &route)?;
+    let adapter = route.openai(text_capabilities())?;
+    let model = RecordingOpenAi::new(adapter, new_capture(), route.pause());
 
     println!("scratch:  {}", root.display());
     println!(
@@ -315,44 +314,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut results = Vec::new();
     for (index, task) in TASKS.iter().enumerate() {
         println!("--- task {}: {task}", index + 1);
-        let session = engine.create().await?;
-        engine
-            .append_history(session.id, vec![Message::system(SYSTEM)])
-            .await?;
-
-        // The turn is a stream, and it is drained rather than finished: a turn
-        // that runs out of budget ends in an `Err`, but every request it made is
-        // already committed and already billed, so the events are read either
-        // way and only the last line says whether the agent got there.
-        let mut screen = Screen::default();
-        let mut stream = engine
-            .turn(session.id)
-            .input(Message::user(*task))
-            .options(options.clone())
-            .start();
-        while let Some(event) = stream.next().await {
-            let event = event?;
-            screen.event(&engine, session.id, &event).await?;
-        }
-        let outcome = stream.finish().await;
-
-        // The last request has no successor to bill it, so the turn settles here.
-        screen.settle(&engine, session.id).await?;
-        let tally = screen.task;
-        match outcome {
-            Ok(outcome) => println!(
-                "  turn:     {} part(s) committed, phase {:?}; the text above is what the model \
-                 said, in order, and not a summary of it",
-                outcome
-                    .message
-                    .as_ref()
-                    .map_or(0, |message| message.parts.len()),
-                outcome.session.phase
-            ),
-            Err(error) => {
-                println!("  failed:   {error} — the requests above are what it cost to find out");
-            }
-        }
+        let tally = drive(&model, &tools, &options, task).await;
         println!("  task:     {}\n", tally.line());
         ledger.add(&tally);
         results.push(tally);
@@ -370,6 +332,96 @@ async fn main() -> Result<(), Box<dyn Error>> {
     record(&mut run, &results, &verdict, &ledger);
     run.finish(report)?;
     Ok(())
+}
+
+/// One task, run to its end: the loop, what it printed, and the tally.
+///
+/// The loop is drained rather than finished: a task that runs out of budget
+/// ends without an answer, but every request it made is already billed, so the
+/// tally is kept either way and only the last line says whether the agent got
+/// there.
+async fn drive(
+    model: &RecordingOpenAi,
+    tools: &ToolRegistry,
+    options: &TurnOptions,
+    task: &str,
+) -> Task {
+    let mut history = vec![Message::system(SYSTEM), Message::user(task)];
+    let mut screen = Screen::default();
+    let mut calls = Vec::new();
+    let mut answered = false;
+    let mut failure = None;
+    for _ in 0..BUDGET {
+        let request = request(model, &history, tools.specs(), options);
+        let mut stream = match model.stream(request).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                failure = Some(error.to_string());
+                break;
+            }
+        };
+        let mut accumulator = StreamAccumulator::new(StreamLimits::default());
+        let mut streamed = None;
+        while let Some(event) = stream.next().await {
+            match event {
+                Ok(event) => {
+                    screen.consume(&event);
+                    if let Err(error) = accumulator.apply(event) {
+                        streamed = Some(error.to_string());
+                        break;
+                    }
+                }
+                Err(error) => {
+                    streamed = Some(error.to_string());
+                    break;
+                }
+            }
+        }
+        if let Some(error) = streamed {
+            failure = Some(error);
+            break;
+        }
+        let finished = match accumulator.finish() {
+            Ok(finished) => finished,
+            Err(error) => {
+                failure = Some(error.to_string());
+                break;
+            }
+        };
+        screen.settle(&finished, &mut calls);
+        let requested: Vec<ToolCallPart> = finished
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect();
+        history.push(Message::new(Role::Assistant, finished.parts));
+        if requested.is_empty() {
+            answered = true;
+            break;
+        }
+        for call in &requested {
+            let result = run_tool(tools, call).await;
+            screen.result(&result, &mut calls);
+            history.push(Message::new(Role::Tool, vec![Part::ToolResult(result)]));
+        }
+    }
+    match failure {
+        None if answered => println!(
+            "  turn:     the model answered; the text above is what it said, in order, and not a \
+             summary of it"
+        ),
+        Some(error) => {
+            println!("  failed:   {error} — the requests above are what it cost to find out");
+        }
+        None => println!(
+            "  failed:   no final answer within {BUDGET} request(s) — the requests above are what \
+             it cost to find out"
+        ),
+    }
+    screen.task
 }
 
 /// Writes every figure the run measured into the shared artifacts: one JSONL
@@ -620,156 +672,38 @@ fn collect_files(dir: &Path, into: &mut Vec<PathBuf>) {
 
 /// What the terminal shows while a turn runs.
 ///
-/// The event stream carries what the model says as it says it: reasoning, text,
-/// and each call when it starts and when it finishes. A message can hold text and
-/// a call at once, so the text is shown where it lands — it is narration, and the
-/// turn is not over while a call is pending.
+/// The stream carries what the model says as it says it: reasoning, text and the
+/// start of a call. A message can hold text and a call at once, so the text is
+/// shown where it lands: it is narration, and the turn is not over while a call
+/// is pending.
 ///
-/// What the stream does not carry is the call itself once settled, the result the
-/// tool produced, or any usage. Those are read from history at the moment they
-/// commit: the next request is about to be built out of them, which is exactly
-/// when the reader should see the bytes the model is being handed and what they
-/// cost. A result is printed and not only the call because "the agent read the
-/// file" should be something the reader watched happen, not something the benchmark
-/// asserts.
+/// What the stream does not carry is the settled call, the result the tool
+/// produced, or any usage. Those are printed when the request that produced them
+/// finishes, which is exactly when the reader should see the bytes the model is
+/// being handed and what they cost. A result is printed and not only the call
+/// because "the agent read the file" should be something the reader watched
+/// happen, not something the benchmark asserts.
 #[derive(Default)]
 struct Screen {
-    /// Requests reconstructed so far in this turn, which is the iteration.
+    /// Requests made so far in this task.
     iteration: u64,
     /// Whether a streamed line is open, so a marker starts on its own line.
     open: bool,
     /// Whether the reasoning prefix was written for the current request.
     thinking: bool,
-    /// Messages of this session already billed.
-    billed: usize,
     /// The task's tally, kept live.
     task: Task,
 }
 
 impl Screen {
-    /// Renders one event, billing the previous iteration as the next one opens.
-    async fn event(
-        &mut self,
-        engine: &Harness,
-        session: SessionId,
-        event: &EngineEvent,
-    ) -> Result<(), Box<dyn Error>> {
+    /// Renders one streamed event.
+    fn consume(&mut self, event: &StreamEvent) {
         match event {
-            EngineEvent::RequestReconstructed {
-                digest,
-                cache_boundaries,
-                tools,
-                ..
-            } => {
-                self.settle(engine, session).await?;
-                self.break_line();
-                self.iteration += 1;
-                self.thinking = false;
-                println!(
-                    "  ── iteration {} · {} exposed tool(s) · {} cache boundary(ies) · digest {}",
-                    self.iteration,
-                    tools.len(),
-                    cache_boundaries.len(),
-                    &digest.to_hex()[..8]
-                );
-            }
-            EngineEvent::StreamDelta { delta, .. } => self.delta(delta),
-            EngineEvent::ToolCallStarted { tool, .. } => {
-                self.break_line();
-                println!("  ▶ {tool} …");
-            }
-            EngineEvent::ToolCallFinished {
-                call_id,
-                tool,
-                is_error,
-                duration_ms,
-                ..
-            } => {
-                self.break_line();
-                let status = if *is_error { "failed" } else { "ok" };
-                println!("  ✓ {tool} {status} in {duration_ms} ms");
-                self.task.calls.push(Call {
-                    call_id: *call_id,
-                    name: tool.to_string(),
-                    is_error: *is_error,
-                    error: None,
-                });
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Bills every request committed since the last look, and prints it, along
-    /// with the calls and the results that came with it.
-    ///
-    /// The stream does not carry them: the wire closes a tool call at the end of
-    /// the message, so the accumulator hands it back from `finish()` instead of
-    /// emitting a completed part, and a tool result never goes through the
-    /// stream at all. History is where both land, and the moment they land is
-    /// the moment the next request is about to be built out of them — the moment
-    /// worth showing.
-    async fn settle(&mut self, engine: &Harness, session: SessionId) -> Result<(), Box<dyn Error>> {
-        let history = engine.history(session).await?;
-        for message in history.iter().skip(self.billed) {
-            if let Some(usage) = message.origin.as_ref().map(|origin| &origin.usage) {
-                let line = self.task.count(usage);
-                self.break_line();
-                println!("  $ request {}: {line}", self.task.requests);
-            }
-            for part in &message.parts {
-                match part {
-                    Part::ToolCall(call) => {
-                        self.break_line();
-                        println!(
-                            "  ⏺ {} ({})",
-                            call.name,
-                            preview(&call.arguments.to_string(), 160)
-                        );
-                    }
-                    Part::ToolResult(result) => {
-                        self.break_line();
-                        let text = result
-                            .parts
-                            .iter()
-                            .filter_map(Part::as_text)
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        if result.is_error {
-                            if let Some(call) = self
-                                .task
-                                .calls
-                                .iter_mut()
-                                .rev()
-                                .find(|call| call.call_id == result.call_id)
-                            {
-                                call.error = Some(text.clone());
-                            }
-                        }
-                        let mark = if result.is_error { "!" } else { "↳" };
-                        println!("  {mark} {}", excerpt(&text, 8, 700));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        self.billed = history.len();
-        Ok(())
-    }
-
-    /// Streams a delta: what the model says, and what it is thinking, as it
-    /// arrives. The arguments of a call are not dumped here: they are JSON, they
-    /// can be whole blocks of source, and the settled call prints them once with
-    /// a bound. A message may carry text and a call at the same time, so the
-    /// words the model says before the call are narration, not the answer — they
-    /// are shown when they land and the line is closed before the call's marker.
-    fn delta(&mut self, delta: &StreamDelta) {
-        match delta {
-            StreamDelta::Text { text, .. } | StreamDelta::Refusal { text, .. } => {
+            StreamEvent::TextDelta { text, .. } | StreamEvent::RefusalDelta { text, .. } => {
                 print!("{text}");
                 self.open = true;
             }
-            StreamDelta::Reasoning { text, .. } => {
+            StreamEvent::ReasoningDelta { text, .. } => {
                 if !self.thinking {
                     self.break_line();
                     print!("  … thinking: ");
@@ -778,9 +712,70 @@ impl Screen {
                 print!("{text}");
                 self.open = true;
             }
+            StreamEvent::ToolCallStart { name, .. } => {
+                self.break_line();
+                println!("  ▶ {name} …");
+            }
             _ => {}
         }
         let _ = io::stdout().flush();
+    }
+
+    /// Bills the request that just finished and prints its calls, in the order
+    /// the model asked for them. The arguments of a call are printed once, with
+    /// a bound: they are JSON and can be whole blocks of source.
+    fn settle(&mut self, finished: &Accumulated, calls: &mut Vec<Call>) {
+        self.break_line();
+        self.iteration += 1;
+        self.thinking = false;
+        let line = self.task.count(&finished.usage);
+        println!(
+            "  ── iteration {} · {} part(s) · $ request {}: {line}",
+            self.iteration,
+            finished.parts.len(),
+            self.task.requests
+        );
+        for part in &finished.parts {
+            if let Part::ToolCall(call) = part {
+                self.break_line();
+                println!(
+                    "  ⏺ {} ({})",
+                    call.name,
+                    preview(&call.arguments.to_string(), 160)
+                );
+                calls.push(Call {
+                    call_id: call.call_id,
+                    name: call.name.to_string(),
+                    is_error: false,
+                    error: None,
+                });
+            }
+        }
+    }
+
+    /// Prints one tool result and keeps its text on the call that asked for it:
+    /// `is_error` alone cannot tell a schema rejection from a policy denial or a
+    /// compiler error.
+    fn result(&mut self, result: &ToolResultPart, calls: &mut [Call]) {
+        self.break_line();
+        let text = result
+            .parts
+            .iter()
+            .filter_map(Part::as_text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if result.is_error {
+            if let Some(call) = calls
+                .iter_mut()
+                .rev()
+                .find(|call| call.call_id == result.call_id)
+            {
+                call.is_error = true;
+                call.error = Some(text.clone());
+            }
+        }
+        let mark = if result.is_error { "!" } else { "↳" };
+        println!("  {mark} {}", excerpt(&text, 8, 700));
     }
 
     /// Ends a streamed line, so the next marker is not glued to a token.
@@ -1618,9 +1613,12 @@ fn scratch() -> Result<PathBuf, Box<dyn Error>> {
     Ok(root)
 }
 
-/// The wiring: the four executors, confined to the scratch directory, and the
-/// model the route names.
-fn engine(root: &Path, route: &Route) -> Result<Harness, Box<dyn Error>> {
+/// The tools the loop exposes: the three file tools, confined to the scratch
+/// directory, and `cargo` behind a policy.
+///
+/// Returns a registry rather than a session, because there is no session any
+/// more: the loop in `main` is the host, and the registry is what it can call.
+fn engine(root: &Path, route: &Route) -> Result<ToolRegistry, Box<dyn Error>> {
     let mut tools = ToolRegistry::new();
     tools.register_tool_declaration(sandbox(ReadTool::new().into_declaration(), root))?;
     tools.register_tool_declaration(sandbox(WriteTool::new().into_declaration(), root))?;
@@ -1645,29 +1643,55 @@ fn engine(root: &Path, route: &Route) -> Result<Harness, Box<dyn Error>> {
             root: root.to_path_buf(),
         }),
     })?;
+    Ok(tools)
+}
 
-    let capabilities = Capabilities::builder()
+/// The capabilities this benchmark needs from a route: text in, text out,
+/// streamed, and function tools it can call.
+fn text_capabilities() -> Capabilities {
+    Capabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)
         .tool_kind(ToolKind::Function)
-        .build();
-    let adapter = route.openai(capabilities)?;
-    let probe = RecordingOpenAi::new(adapter, new_capture(), route.pause());
-    let engine = HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(probe))
-        .tools(tools)
-        // A real coding agent reads, edits and reads back over a dozen times; the
-        // default budget of 16 is a chat turn's, not a session's, and a request
-        // that runs out of budget is one the provider already billed.
-        .config(HarnessConfig {
-            max_iterations: BUDGET,
-            ..HarnessConfig::default()
-        })
-        .build()?;
-    Ok(engine)
+        .build()
+}
+
+/// One iteration's request: the whole history so far, every declared tool, and
+/// the run's options laid over the defaults.
+fn request(
+    model: &dyn Model,
+    history: &[Message],
+    tools: Vec<norte_core::ToolSpec>,
+    options: &TurnOptions,
+) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), history.to_vec());
+    request.tools = tools;
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
+}
+
+/// Runs one call and turns either outcome into the result part the next request
+/// carries: a failed tool is a result with `is_error`, not an aborted loop.
+async fn run_tool(registry: &ToolRegistry, call: &ToolCallPart) -> ToolResultPart {
+    match registry
+        .execute(
+            &ToolContext::new().with_call(call.call_id),
+            &call.name,
+            call.arguments.clone(),
+        )
+        .await
+    {
+        Ok(output) => ToolResultPart {
+            call_id: call.call_id,
+            parts: output.parts,
+            structured: output.structured,
+            is_error: output.is_error,
+        },
+        Err(error) => ToolResultPart::error(call.call_id, error.to_string()),
+    }
 }
 
 #[cfg(test)]

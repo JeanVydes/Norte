@@ -1,15 +1,16 @@
 # cache-hit
 
 What the provider's prompt cache was actually worth across a turn, a tool call,
-a park and an export — measured in the provider's own tokens, bill and wall-clock.
+a park and a reload of the conversation from JSON — measured in the provider's
+own tokens, bill and wall-clock.
 
 Two things are being watched, and they belong to different owners:
 
-- **The bytes are the library's.** Reconstruction is append-only and
-  deterministic, so every request starts with exactly the message prefix of the
-  one before it. The benchmark records the exact body the adapter sent and, for
-  each request, the number of messages shared with the request before it, whether
-  they are byte-identical, and their digest.
+- **The bytes are the host's.** The history is append-only and deterministic,
+  so every request starts with exactly the message prefix of the one before it.
+  The benchmark records the exact body the adapter sent and, for each request,
+  the number of messages shared with the request before it, whether they are
+  byte-identical, and their digest.
 - **The tokens are the provider's.** `Usage::cache_read_tokens` is what the
   provider says it read from its cache; that is the only number that proves a hit.
   An identical prefix with no cache read is the provider deciding — a short
@@ -53,11 +54,16 @@ failure.
 
 1. **The normal case** — two turns; the second re-sends the conversation.
 2. **After a tool call** — the call and its result join the prefix at the end.
-3. **After human approval** — the turn parks, and the resume re-sends what the
-   model already answered.
-4. **After export and import** — the conversation is restored into a fresh
-   engine under the same id, and asked to carry on. The transcript is new memory;
-   the bytes must not be.
+3. **After human approval** — the model asks for a tool and the host parks
+   before running it; the resume runs it on the same history and asks again,
+   re-sending the prefix the park already sent.
+4. **After a reload** — the history is serialized to JSON, a fresh adapter and
+   history are rebuilt from it, and the conversation carries on. The transcript
+   is new memory; the bytes must not be.
+
+There is no engine to park in: a park is the host stopping its loop before it
+runs a tool, and a resume is running it and sending the next request. Likewise
+there is no session export: the reload serializes the host's own history.
 
 ## The report
 
@@ -67,10 +73,10 @@ and the route:
 - **The run** — when, which model, which provider, the endpoint and the phases.
   The commit, the toolchain and the redacted environment are in the manifest.
 - **Reproduce** — the environment block for that exact run.
-- **Turns** — the wall-clock of each `finish()`.
-- **Requests** — every provider request, read from the assistant message it
-  committed, with input, output, cache read, cache write, hit rate and the
-  provider's `usage.cost`. The request inside a tool loop is counted too.
+- **Turns** — the wall-clock of each exchange.
+- **Requests** — every provider request, as it is sent, with input, output,
+  cache read, cache write, hit rate and the provider's `usage.cost`. The request
+  inside a tool loop is counted too.
 - **Prefix audit** — for every request, the messages shared with the previous
   request, whether they are byte-identical, and their digest.
 - **What this shows** — whether a live hit was reported, and on how many

@@ -1,20 +1,20 @@
-//! Export/import fidelity, at scale: many generated sessions, four wires, and
-//! a byte-for-byte comparison at every seam a host would cross.
+//! History round-trip fidelity, at scale: many generated sessions, four wires,
+//! and a byte-for-byte comparison at every seam a host would cross.
 //!
 //! The guarantee is the one that costs money when it breaks. A conversation is
-//! exported, repacked, re-imported into a fresh engine, re-exported, and then
-//! both engines reconstruct the same next turn. If any of those bytes differ,
-//! the provider sees a prefix it never cached, and the cache — the whole point
-//! of an append-only reconstruction (FR-RECON-1) — is gone.
+//! serialized, repacked, re-parsed, and then both histories reconstruct the same
+//! next turn. If any of those bytes differ, the provider sees a prefix it never
+//! cached, and the cache — the whole point of an append-only reconstruction
+//! (FR-RECON-1) — is gone.
 //!
-//! Four seams are compared for every session, on four wires:
+//! Three seams are compared for every session, on four wires:
 //!
-//! 1. **Envelope** — `export -> to_json -> from_json -> to_json` is byte-stable.
-//! 2. **Re-export** — `export -> import -> export` is byte-identical to the
-//!    first export. The session id travels, so the cache key does too.
-//! 3. **Reconstructed request** — the next turn's [`ModelRequest`], after the
-//!    import, serialises to the same bytes as the original's.
-//! 4. **Provider body** — the wire's own projection of that request is
+//! 1. **History** — `to_json -> from_json -> to_json` is byte-stable, and both
+//!    `sha256` digests are recorded.
+//! 2. **Reconstructed request** — the next turn's [`ModelRequest`], built from
+//!    the original history and from the restored one, serialises to the same
+//!    bytes.
+//! 3. **Provider body** — the wire's own projection of that request is
 //!    identical, byte for byte, and the exact `sha256` of both is recorded.
 //!
 //! What is generated is deliberately varied, and deliberately seeded: turns
@@ -31,25 +31,23 @@
 
 use std::error::Error;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Instant;
 
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, Run};
 use norte_core::{
-    CacheClass, CallId, Message, Model, ModelRef, ModelRequest, Part, Role, TextPart, ToolCallPart,
-    ToolResultPart,
+    CacheClass, CallId, Digest, Message, Model, ModelRef, ModelRequest, Part, ProviderId, Role,
+    TextPart, ToolCallPart, ToolName, ToolResultPart, WireFamily,
 };
-use norte_harness::Conversation;
-use norte_harness::{Harness, HarnessBuilder};
-use norte_testing::{InMemoryBlobStore, InMemoryStore, ProbeModel, text_capabilities};
+use norte_http::{AuthScheme, VendorProfile};
+use norte_openai::{OpenAiChat, WIRE_CHAT};
+use norte_testing::text_capabilities;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 const USAGE: &str = "\
-norte-bench-roundtrip-fidelity — export/import byte-identity at scale
+norte-bench-roundtrip-fidelity — history round-trip byte-identity at scale
 
 USAGE:
     norte-bench-roundtrip-fidelity [OPTIONS]
@@ -65,20 +63,20 @@ Offline: no provider is called. Four wires are exercised:
 openai-responses, openai-chat, anthropic-messages, gemini-generate.
 ";
 
-/// One wire, its adapter, and how to project a reconstructed request onto the
-/// exact body that wire would send.
+/// One wire, its model reference, and how to project a reconstructed request
+/// onto the exact body that wire would send.
 struct Wire {
     name: &'static str,
-    adapter: Arc<dyn Model>,
+    reference: ModelRef,
     body_of: BodyOf,
 }
 
 /// The projection from a reconstructed request to a wire's provider body.
 type BodyOf = Box<dyn Fn(&ModelRequest) -> norte_core::Result<Value>>;
 
-/// The record of one session: every seam, its verdict, and both digests.
+/// The record of one session: every seam, its verdict, and the digests.
 ///
-/// Four verdicts is four seams, one per column of the report; a state machine
+/// Three verdicts is three seams, one per column of the report; a state machine
 /// would hide which seam failed, which is the whole point.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Serialize)]
@@ -86,13 +84,13 @@ struct CaseRecord {
     wire: String,
     case: u64,
     messages: usize,
-    envelope_bytes: usize,
-    json_identical: bool,
-    reexport_identical: bool,
+    history_bytes: usize,
+    history_identical: bool,
     request_identical: bool,
     body_identical: bool,
-    envelope_digest: String,
+    history_digest: String,
     restored_digest: String,
+    body_digest: String,
     micros: u64,
     error: Option<String>,
 }
@@ -101,8 +99,7 @@ impl CaseRecord {
     /// The one predicate that says the session crossed every seam unchanged.
     fn passed(&self) -> bool {
         self.error.is_none()
-            && self.json_identical
-            && self.reexport_identical
+            && self.history_identical
             && self.request_identical
             && self.body_identical
     }
@@ -155,8 +152,7 @@ impl Rng {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     let Some(mut run) = Run::start(
         "roundtrip-fidelity",
         USAGE,
@@ -176,7 +172,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     for wire in &wires {
         for case in 0..cases {
             let messages = generate(&mut rng, case);
-            let record = measure(wire, case, messages).await;
+            let record = measure(wire, case, &messages);
             run.record("case", &record);
             records.push(record);
         }
@@ -192,55 +188,63 @@ async fn main() -> Result<(), Box<dyn Error>> {
 ///
 /// # Errors
 ///
-/// Returns an error when a preset cannot be built (an invalid model id or a
-/// default `HTTP` client that will not construct).
+/// Returns an error when a wire cannot be built (an invalid model id, wire
+/// family or base `URL`, or a default `HTTP` client that will not construct).
 fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
     let caps = text_capabilities();
     let mut wires = Vec::new();
 
     let adapter = norte_openai::presets::openai("gpt-5", "sk-test", caps.clone())?;
+    let reference = adapter.reference().clone();
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
     };
     wires.push(Wire {
         name: "openai-responses",
-        adapter: Arc::new(adapter),
+        reference,
         body_of,
     });
 
-    let profile = norte_openai::presets::openai_profile("sk-test")?;
+    let profile = VendorProfile::new(
+        ProviderId::new("openai")?,
+        WireFamily::new(WIRE_CHAT)?,
+        "https://api.openai.com/v1",
+    )?
+    .with_auth(AuthScheme::bearer("sk-test"));
     let reference = ModelRef::new(profile.provider.clone(), "gpt-5".parse()?);
-    let adapter = norte_openai::OpenAiChat::new(reference, profile, caps.clone())?;
+    let adapter = OpenAiChat::new(reference.clone(), profile, caps.clone())?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
     };
     wires.push(Wire {
         name: "openai-chat",
-        adapter: Arc::new(adapter),
+        reference,
         body_of,
     });
 
     let adapter = norte_anthropic::presets::anthropic("claude-sonnet-4", "sk-test", caps.clone())?;
+    let reference = adapter.reference().clone();
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
     };
     wires.push(Wire {
         name: "anthropic-messages",
-        adapter: Arc::new(adapter),
+        reference,
         body_of,
     });
 
     let adapter = norte_gemini::presets::gemini("gemini-2.5-pro", "sk-test", caps)?;
+    let reference = adapter.reference().clone();
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
     };
     wires.push(Wire {
         name: "gemini-generate",
-        adapter: Arc::new(adapter),
+        reference,
         body_of,
     });
 
@@ -271,7 +275,7 @@ fn generate(rng: &mut Rng, _case: u64) -> Vec<Message> {
                     Part::Text(TextPart::new("Let me look.")),
                     Part::ToolCall(ToolCallPart {
                         call_id,
-                        name: "lookup".to_owned(),
+                        name: ToolName::new("lookup").expect("a valid tool name"),
                         arguments: json!({ "query": rng.word() }),
                         continuity: None,
                     }),
@@ -291,20 +295,11 @@ fn generate(rng: &mut Rng, _case: u64) -> Vec<Message> {
     messages
 }
 
-fn engine(model: Arc<dyn Model>, store: Arc<InMemoryStore>) -> Harness {
-    HarnessBuilder::new()
-        .store(store)
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(model)
-        .build()
-        .expect("engine")
-}
-
 /// Measures one session end to end, turning any error into a recorded failure
 /// rather than aborting the run.
-async fn measure(wire: &Wire, case: u64, messages: Vec<Message>) -> CaseRecord {
+fn measure(wire: &Wire, case: u64, messages: &[Message]) -> CaseRecord {
     let count = messages.len();
-    match measure_inner(wire, messages).await {
+    match measure_inner(wire, messages) {
         Ok(mut record) => {
             record.case = case;
             record.messages = count;
@@ -314,77 +309,29 @@ async fn measure(wire: &Wire, case: u64, messages: Vec<Message>) -> CaseRecord {
             wire: wire.name.to_owned(),
             case,
             messages: count,
-            envelope_bytes: 0,
-            json_identical: false,
-            reexport_identical: false,
+            history_bytes: 0,
+            history_identical: false,
             request_identical: false,
             body_identical: false,
-            envelope_digest: String::new(),
+            history_digest: String::new(),
             restored_digest: String::new(),
+            body_digest: String::new(),
             micros: 0,
             error: Some(error),
         },
     }
 }
 
-async fn measure_inner(wire: &Wire, messages: Vec<Message>) -> Result<CaseRecord, String> {
+fn measure_inner(wire: &Wire, messages: &[Message]) -> Result<CaseRecord, String> {
     let started = Instant::now();
 
-    let probe_a = Arc::new(ProbeModel::new(Arc::clone(&wire.adapter)));
-    let engine_a = engine(
-        probe_a.clone() as Arc<dyn Model>,
-        Arc::new(InMemoryStore::new()),
-    );
-    let session = engine_a.create().await.map_err(|e| e.to_string())?;
-    engine_a
-        .append_history(session.id, messages)
-        .await
-        .map_err(|e| e.to_string())?;
-    let conversation = engine_a
-        .export(session.id)
-        .await
-        .map_err(|e| e.to_string())?;
-    let json = conversation.to_json().map_err(|e| e.to_string())?;
-    let repacked = Conversation::from_json(&json)
-        .map_err(|e| e.to_string())?
-        .to_json()
-        .map_err(|e| e.to_string())?;
-    let json_identical = json == repacked;
+    let json = serde_json::to_string(messages).map_err(|e| e.to_string())?;
+    let restored: Vec<Message> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let repacked = serde_json::to_string(&restored).map_err(|e| e.to_string())?;
+    let history_identical = json == repacked;
 
-    let probe_b = Arc::new(ProbeModel::new(Arc::clone(&wire.adapter)));
-    let engine_b = engine(
-        probe_b.clone() as Arc<dyn Model>,
-        Arc::new(InMemoryStore::new()),
-    );
-    let imported = engine_b
-        .import(Conversation::from_json(&json).map_err(|e| e.to_string())?)
-        .await
-        .map_err(|e| e.to_string())?;
-    let restored = engine_b
-        .export(imported.id)
-        .await
-        .map_err(|e| e.to_string())?
-        .to_json()
-        .map_err(|e| e.to_string())?;
-    let reexport_identical = json == restored;
-
-    engine_a
-        .send(session.id, Message::user("and now?"))
-        .finish()
-        .await
-        .map_err(|e| e.to_string())?;
-    engine_b
-        .send(imported.id, Message::user("and now?"))
-        .finish()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let request_a = probe_a
-        .last_request()
-        .ok_or_else(|| "engine a reconstructed no request".to_owned())?;
-    let request_b = probe_b
-        .last_request()
-        .ok_or_else(|| "engine b reconstructed no request".to_owned())?;
+    let request_a = ModelRequest::new(wire.reference.clone(), messages.to_vec());
+    let request_b = ModelRequest::new(wire.reference.clone(), restored.clone());
     let request_identical = bytes(&request_a)? == bytes(&request_b)?;
 
     let body_a = (wire.body_of)(&request_a).map_err(|e| e.to_string())?;
@@ -396,13 +343,13 @@ async fn measure_inner(wire: &Wire, messages: Vec<Message>) -> Result<CaseRecord
         wire: wire.name.to_owned(),
         case: 0,
         messages: 0,
-        envelope_bytes: json.len(),
-        json_identical,
-        reexport_identical,
+        history_bytes: json.len(),
+        history_identical,
         request_identical,
         body_identical,
-        envelope_digest: digest(json.as_bytes()),
-        restored_digest: digest(restored.as_bytes()),
+        history_digest: digest(messages)?,
+        restored_digest: digest(&restored)?,
+        body_digest: Digest::of_json(&body_a).to_string(),
         micros: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
         error: None,
     })
@@ -412,25 +359,24 @@ fn bytes(request: &ModelRequest) -> Result<String, String> {
     serde_json::to_string(request).map_err(|e| e.to_string())
 }
 
-fn digest(text: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text);
-    format!("{:x}", hasher.finalize())
+/// The `sha256` of the history's canonical JSON text.
+fn digest(messages: &[Message]) -> Result<String, String> {
+    let value = serde_json::to_value(messages).map_err(|e| e.to_string())?;
+    Ok(Digest::of_json(&value).to_string())
 }
 
-const CSV_HEADERS: [&str; 12] = [
+const CSV_HEADERS: [&str; 11] = [
     "wire",
     "case",
     "messages",
-    "envelope_bytes",
-    "json_identical",
-    "reexport_identical",
+    "history_bytes",
+    "history_identical",
     "request_identical",
     "body_identical",
-    "envelope_digest",
+    "history_digest",
     "restored_digest",
+    "body_digest",
     "micros",
-    "error",
 ];
 
 fn csv_rows(records: &[CaseRecord]) -> Vec<Vec<String>> {
@@ -441,15 +387,14 @@ fn csv_rows(records: &[CaseRecord]) -> Vec<Vec<String>> {
                 record.wire.clone(),
                 record.case.to_string(),
                 record.messages.to_string(),
-                record.envelope_bytes.to_string(),
-                record.json_identical.to_string(),
-                record.reexport_identical.to_string(),
+                record.history_bytes.to_string(),
+                record.history_identical.to_string(),
                 record.request_identical.to_string(),
                 record.body_identical.to_string(),
-                record.envelope_digest.clone(),
+                record.history_digest.clone(),
                 record.restored_digest.clone(),
+                record.body_digest.clone(),
                 record.micros.to_string(),
-                record.error.clone().unwrap_or_default(),
             ]
         })
         .collect()
@@ -462,19 +407,18 @@ struct Aggregate {
     passed: u64,
     bytes: u64,
     micros: u64,
-    json_ok: u64,
+    history_ok: u64,
     request_ok: u64,
     body_ok: u64,
 }
 
 #[allow(clippy::too_many_lines)]
 fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Report {
-    let mut report = Report::new("Export/import fidelity");
+    let mut report = Report::new("History round-trip fidelity");
     report.paragraph(
-        "Every session is exported, repacked, imported into a fresh engine and re-exported; \
-         both engines then reconstruct the same next turn. Every seam below must be \
-         byte-for-byte identical, or the provider cache key moves and a cache miss is billed \
-         (FR-EXP-1, FR-EXP-2, FR-EXP-6, FR-RECON-12).",
+        "Every session is serialized, repacked, re-parsed, and both histories then reconstruct \
+         the same next turn. Every seam below must be byte-for-byte identical, or the provider \
+         cache key moves and a cache miss is billed (FR-RECON-1, FR-RECON-12).",
     );
     report.section("Run");
     report.kv(&[
@@ -492,9 +436,9 @@ fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Repo
         for record in records.iter().filter(|record| record.wire == wire.name) {
             aggregate.cases += 1;
             aggregate.passed += u64::from(record.passed());
-            aggregate.bytes += u64::try_from(record.envelope_bytes).unwrap_or(0);
+            aggregate.bytes += u64::try_from(record.history_bytes).unwrap_or(0);
             aggregate.micros += record.micros;
-            aggregate.json_ok += u64::from(record.json_identical);
+            aggregate.history_ok += u64::from(record.history_identical);
             aggregate.request_ok += u64::from(record.request_identical);
             aggregate.body_ok += u64::from(record.body_identical);
         }
@@ -511,7 +455,7 @@ fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Repo
                 a.passed.to_string(),
                 (a.cases - a.passed).to_string(),
                 average_bytes.to_string(),
-                format!("{}/{}", a.json_ok, a.cases),
+                format!("{}/{}", a.history_ok, a.cases),
                 format!("{}/{}", a.request_ok, a.cases),
                 format!("{}/{}", a.body_ok, a.cases),
                 average_micros.to_string(),
@@ -525,7 +469,7 @@ fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Repo
             "passed",
             "failed",
             "avg bytes",
-            "envelope",
+            "history",
             "request",
             "body",
             "avg µs",
@@ -563,8 +507,7 @@ fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Repo
                 vec![
                     record.wire.clone(),
                     record.case.to_string(),
-                    verdict(record.json_identical),
-                    verdict(record.reexport_identical),
+                    verdict(record.history_identical),
                     verdict(record.request_identical),
                     verdict(record.body_identical),
                     record
@@ -575,19 +518,10 @@ fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Repo
             })
             .collect();
         report.table(
-            &[
-                "wire",
-                "case",
-                "envelope",
-                "re-export",
-                "request",
-                "body",
-                "detail",
-            ],
+            &["wire", "case", "history", "request", "body", "detail"],
             &[
                 Align::Left,
                 Align::Right,
-                Align::Left,
                 Align::Left,
                 Align::Left,
                 Align::Left,
@@ -598,7 +532,7 @@ fn render(wires: &[Wire], records: &[CaseRecord], seed: u64, cases: u64) -> Repo
     }
     report.section("Artifacts");
     report.paragraph(
-        "Beside this report: a JSONL trail, one record per session with both `sha256` digests, \
+        "Beside this report: a JSONL trail, one record per session with the `sha256` digests, \
          and a CSV of the same table for a spreadsheet.",
     );
     report
@@ -616,14 +550,14 @@ fn verdict(ok: bool) -> String {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn every_wire_round_trips_a_handful_of_sessions() {
+    #[test]
+    fn every_wire_round_trips_a_handful_of_sessions() {
         let wires = wires().expect("wires");
         let mut rng = Rng::new(7);
         for wire in &wires {
             for case in 0..5 {
                 let messages = generate(&mut rng, case);
-                let record = measure(wire, case, messages).await;
+                let record = measure(wire, case, &messages);
                 assert!(record.passed(), "{} case {case}: {record:?}", wire.name);
             }
         }

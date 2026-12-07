@@ -1,34 +1,35 @@
 //! The provider cache, measured: what survives a turn, a tool call, a park and
-//! an export — and what each request cost and took.
+//! a reload of the conversation from JSON — and what each request cost and took.
 //!
 //! Two different things are being watched, and they belong to different owners.
-//! The **bytes** are the library's: reconstruction is append-only and
-//! deterministic (FR-RECON-1, FR-RECON-2), so every request starts with exactly
-//! the message prefix of the one before it, and a request that grows only at the
-//! end is a request whose prefix a provider may still hold. The **tokens** are
-//! the provider's: it reports what it actually read from its cache in
-//! `Usage::cache_read_tokens`, and that is the only number that says a cache hit
-//! really happened.
+//! The **bytes** are the host's: the history is append-only, so every request
+//! starts with exactly the message prefix of the one before it, and a request
+//! that grows only at the end is a request whose prefix a provider may still
+//! hold. The **tokens** are the provider's: it reports what it actually read from
+//! its cache in `Usage::cache_read_tokens`, and that is the only number that says
+//! a cache hit really happened.
 //!
 //! So every phase prints both: the usage the provider reported, and a digest of
 //! the message prefix shared with the previous request — the attribution. A
-//! cache read that is not explained by an identical prefix would be a bug in the
-//! library; an identical prefix with no cache read is the provider deciding
-//! (a short prefix, an expired entry, a model that does not cache at all).
+//! cache read that is not explained by an identical prefix would be a host bug;
+//! an identical prefix with no cache read is the provider deciding (a short
+//! prefix, an expired entry, a model that does not cache at all).
 //!
 //! The four phases are the four things a host worries about:
 //!
 //! 1. the normal case — the next turn re-sends the conversation;
 //! 2. after a tool call — the tool exchange joined the prefix;
-//! 3. after human approval — the turn parked, and the resume re-sends what the
-//!    model already answered;
-//! 4. after an export and an import into a fresh engine — the transcript is new
-//!    memory, the bytes must not be.
+//! 3. after human approval — the model asked for a tool, the host parked
+//!    *before* running it, and the resume ran it and asked again on the same
+//!    history;
+//! 4. after a reload — the history is serialized to JSON and a fresh adapter and
+//!    history are rebuilt from it: the transcript is new memory, the bytes must
+//!    not be.
 //!
-//! Every request is reported from the committed history, so the intermediate
-//! request inside a tool loop is counted too. The turn's wall-clock is measured
-//! around `finish()`, and the bill is the `usage.cost` the provider itself
-//! reported; no price table lives here.
+//! Every request is reported as it is sent, so the intermediate request inside a
+//! tool loop is counted too. The wall-clock is measured around each exchange,
+//! and the bill is the `usage.cost` the provider itself reported; no price table
+//! lives here.
 //!
 //! ```sh
 //! OPENROUTER_API_KEY=sk-or-... \
@@ -46,7 +47,7 @@
 //! `BENCH_MODEL` names, and a free model's provider reports cache usage only
 //! when it keeps a cache and says so. `BENCH_MODEL=openai/gpt-6-luna` runs the
 //! identical recipe against a provider that reports it, so the two halves — the
-//! bytes, which the library controls, and the tokens, which it does not — can be
+//! bytes, which the host controls, and the tokens, which it does not — can be
 //! watched next to each other.
 //!
 //! `BENCH_PROVIDER=OpenInference` pins the upstream provider. Without it
@@ -60,27 +61,26 @@
 use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use futures_util::StreamExt as _;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{
     Captured, Mode, RecordingOpenAi, RequestRecord, Route, Run, captured as new_capture, duration,
     money_opt, tokens,
 };
 use norte_core::{
-    Capabilities, Digest, FnExecutor, Message, Modality, Role, SessionId, StreamingGranularity,
-    ToolKind, ToolRegistry, TurnOptions, Usage,
+    Capabilities, Digest, FnExecutor, Message, Modality, Model, ModelRequest, Role,
+    StreamAccumulator, StreamLimits, StreamingGranularity, ToolCallPart, ToolContext, ToolKind,
+    ToolRegistry, ToolResultPart, ToolSpec, TurnOptions, Usage,
 };
-use norte_harness::InMemoryStore;
-use norte_harness::{Harness, HarnessBuilder, InMemoryBlobStore};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const USAGE: &str = "\
-cache-hit — what survives a turn, a tool call, a park and an export, live
+cache-hit — what survives a turn, a tool call, a park and a reload, live
 
 USAGE:
     norte-bench-cache-hit [OPTIONS]
@@ -94,6 +94,12 @@ Live: needs a key and a route in the environment.
   OPENROUTER_API_KEY (or BENCH_KEY_ENV), BENCH_ENDPOINT, BENCH_MODEL, BENCH_PROVIDER,
   BENCH_PAUSE_MS.
 ";
+
+/// Room for a tool call plus its one-sentence answer.
+const OUTPUT_BUDGET: u64 = 512;
+
+/// A loop that keeps calling tools is a bug, not a measurement.
+const MAX_REQUESTS: usize = 8;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -111,15 +117,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("the cache-hit benchmark is live and needs a route")?
         .clone();
     let started = Utc::now();
+    let options = route.turn_options(OUTPUT_BUDGET);
 
-    let (engine, captured) = new_engine(&route)?;
-    let session = engine.create().await?;
-    engine
-        .append_history(session.id, vec![Message::system(manual())])
-        .await?;
-    let mut seen = engine.history(session.id).await?.len();
+    let captured = new_capture();
+    let model = RecordingOpenAi::new(
+        route.openai(tool_capabilities())?,
+        captured.clone(),
+        route.pause(),
+    );
     let mut bench = Bench::default();
-    let options = route.turn_options(512);
+    let mut session = Session {
+        model,
+        captured,
+        registry: tools()?,
+        history: vec![Message::system(manual())],
+        options,
+    };
 
     println!(
         "--- route: {}",
@@ -130,25 +143,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
 
     println!("--- 1. the normal case");
-    normal(
-        &engine, session.id, &captured, &mut bench, &mut seen, &options,
-    )
-    .await?;
+    normal(&mut session, &mut bench).await?;
 
     println!("\n--- 2. after a tool call");
-    after_tool(
-        &engine, session.id, &captured, &mut bench, &mut seen, &options,
-    )
-    .await?;
+    after_tool(&mut session, &mut bench).await?;
 
     println!("\n--- 3. after human approval");
-    after_approval(
-        &engine, session.id, &captured, &mut bench, &mut seen, &options,
-    )
-    .await?;
+    after_approval(&mut session, &mut bench).await?;
 
-    println!("\n--- 4. after an export and an import into a fresh engine");
-    after_export(&engine, &captured, session.id, &mut bench, &options, &route).await?;
+    println!("\n--- 4. after a reload from JSON");
+    after_reload(&route, &mut session, &mut bench).await?;
 
     let closing = bench.closing();
     println!("\n--- what this shows\n{closing}");
@@ -170,244 +174,293 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// ── the phases ──────────────────────────────────────────────────────────────
+
+/// One process's side of the run: the model, the record of what it sent, the
+/// tools, the history it grows and the options every request carries.
+struct Session {
+    model: RecordingOpenAi,
+    captured: Captured,
+    registry: ToolRegistry,
+    history: Vec<Message>,
+    options: TurnOptions,
+}
+
+/// One user turn: the phase and label it is reported under, and the ask.
+struct Prompt {
+    phase: &'static str,
+    label: &'static str,
+    text: &'static str,
+}
+
 /// The normal case: the next turn re-sends the conversation, and that is all.
-async fn normal(
-    engine: &Harness,
-    session: SessionId,
-    captured: &Captured,
-    bench: &mut Bench,
-    seen: &mut usize,
-    options: &TurnOptions,
-) -> Result<(), Box<dyn Error>> {
-    let started = Instant::now();
-    let _ = engine
-        .turn(session)
-        .input(Message::user(ASK_A))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn(
-        "1. normal",
-        "turn 1 (nothing to reuse yet)",
-        started.elapsed(),
-    );
-    bench
-        .collect(
-            engine,
-            session,
-            seen,
-            "1. normal",
-            "turn 1 (nothing to reuse yet)",
-        )
-        .await?;
-
-    let started = Instant::now();
-    let _ = engine
-        .turn(session)
-        .input(Message::user(ASK_B))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn(
-        "1. normal",
-        "turn 2 (the conversation again)",
-        started.elapsed(),
-    );
-    bench
-        .collect(
-            engine,
-            session,
-            seen,
-            "1. normal",
-            "turn 2 (the conversation again)",
-        )
-        .await?;
-
-    bench.audit("1. normal", captured, None);
+async fn normal(session: &mut Session, bench: &mut Bench) -> Result<(), Box<dyn Error>> {
+    exchange(
+        session,
+        bench,
+        Prompt {
+            phase: "1. normal",
+            label: "turn 1 (nothing to reuse yet)",
+            text: ASK_A,
+        },
+    )
+    .await?;
+    exchange(
+        session,
+        bench,
+        Prompt {
+            phase: "1. normal",
+            label: "turn 2 (the conversation again)",
+            text: ASK_B,
+        },
+    )
+    .await?;
+    bench.audit("1. normal", &session.captured, None);
     Ok(())
 }
 
 /// After a tool call: the call and its result join the prefix, at the end.
-async fn after_tool(
-    engine: &Harness,
-    session: SessionId,
-    captured: &Captured,
-    bench: &mut Bench,
-    seen: &mut usize,
-    options: &TurnOptions,
-) -> Result<(), Box<dyn Error>> {
-    let started = Instant::now();
-    let _ = engine
-        .turn(session)
-        .input(Message::user(COUNT_WORDS))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn("2. tool", "the turn that calls the tool", started.elapsed());
-    bench
-        .collect(
-            engine,
-            session,
-            seen,
-            "2. tool",
-            "the turn that calls the tool",
-        )
-        .await?;
-
-    let started = Instant::now();
-    let _ = engine
-        .turn(session)
-        .input(Message::user("How many was that?"))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn("2. tool", "the turn after the result", started.elapsed());
-    bench
-        .collect(
-            engine,
-            session,
-            seen,
-            "2. tool",
-            "the turn after the result",
-        )
-        .await?;
-
-    bench.audit("2. tool", captured, None);
+async fn after_tool(session: &mut Session, bench: &mut Bench) -> Result<(), Box<dyn Error>> {
+    exchange(
+        session,
+        bench,
+        Prompt {
+            phase: "2. tool",
+            label: "the turn that calls the tool",
+            text: COUNT_WORDS,
+        },
+    )
+    .await?;
+    exchange(
+        session,
+        bench,
+        Prompt {
+            phase: "2. tool",
+            label: "the turn after the result",
+            text: "How many was that?",
+        },
+    )
+    .await?;
+    bench.audit("2. tool", &session.captured, None);
     Ok(())
 }
 
-/// After approval: the parked turn is not rebuilt when it resumes — the resume
-/// re-sends the same prefix the park already sent.
-async fn after_approval(
-    engine: &Harness,
-    session: SessionId,
-    captured: &Captured,
-    bench: &mut Bench,
-    seen: &mut usize,
-    options: &TurnOptions,
-) -> Result<(), Box<dyn Error>> {
-    let started = Instant::now();
-    let outcome = engine
-        .turn(session)
-        .input(Message::user(DEPLOY))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn("3. approval", "the turn that parks", started.elapsed());
-    bench
-        .collect(engine, session, seen, "3. approval", "the turn that parks")
-        .await?;
-    println!("phase: {:?}", outcome.session.phase);
+/// After approval: the model asks for a tool, the host parks before running it
+/// (there is no engine to park in), and the resume runs it on the same history
+/// and asks again. The resume is not a new request: it re-sends the prefix the
+/// park already sent.
+async fn after_approval(session: &mut Session, bench: &mut Bench) -> Result<(), Box<dyn Error>> {
+    session.history.push(Message::user(DEPLOY));
+    let park = Prompt {
+        phase: "3. approval",
+        label: "the turn that parks",
+        text: DEPLOY,
+    };
+    let parked = ask(session, bench, &park).await?;
+    let calls: Vec<ToolCallPart> = parked.tool_calls().into_iter().cloned().collect();
+    println!(
+        "parked: {} tool call(s) requested, none run yet",
+        calls.len()
+    );
 
     let started = Instant::now();
-    let _ = engine.resume(session).finish().await?;
+    let results = run_calls(&session.registry, &calls).await?;
+    session.history.push(Message::tool(results));
     bench.turn(
         "3. approval",
         "the resume (not a new request: the parked one)",
         started.elapsed(),
     );
-    bench
-        .collect(
-            engine,
-            session,
-            seen,
-            "3. approval",
-            "the resume (not a new request: the parked one)",
-        )
-        .await?;
-
-    let started = Instant::now();
-    let _ = engine
-        .turn(session)
-        .input(Message::user("What did the deploy return?"))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn(
-        "3. approval",
-        "the turn after the approval",
-        started.elapsed(),
-    );
-    bench
-        .collect(
-            engine,
-            session,
-            seen,
-            "3. approval",
-            "the turn after the approval",
-        )
-        .await?;
-
-    bench.audit("3. approval", captured, None);
+    exchange(
+        session,
+        bench,
+        Prompt {
+            phase: "3. approval",
+            label: "the turn after the approval",
+            text: "What did the deploy return?",
+        },
+    )
+    .await?;
+    bench.audit("3. approval", &session.captured, None);
     Ok(())
 }
 
-/// After an export: the conversation is imported into a fresh engine and asked
-/// to carry on — the transcript is new memory, the bytes must not be.
-async fn after_export(
-    engine: &Harness,
-    captured: &Captured,
-    session: SessionId,
-    bench: &mut Bench,
-    options: &TurnOptions,
+/// After a reload: the history is serialized to JSON and rebuilt into a fresh
+/// adapter and a fresh history, which then carries on. The transcript is new
+/// memory; the bytes must not be.
+async fn after_reload(
     route: &Route,
+    session: &mut Session,
+    bench: &mut Bench,
 ) -> Result<(), Box<dyn Error>> {
-    let conversation = engine.export(session).await?;
+    let json = serde_json::to_string(&session.history)?;
     println!(
-        "envelope: session {} · {} message(s) · {} bytes of JSON",
-        conversation.session,
-        conversation.messages.len(),
-        conversation.to_json()?.len()
+        "envelope: {} message(s) · {} bytes of JSON",
+        session.history.len(),
+        json.len()
     );
-    let (elsewhere, requests) = new_engine(route)?;
-    let restored = elsewhere.import(conversation).await?;
+    let restored: Vec<Message> = serde_json::from_str(&json)?;
     println!(
-        "restored session: {} ({})",
-        restored.id,
-        if restored.id == session {
-            "the same id"
+        "restored history: {} message(s) ({})",
+        restored.len(),
+        if restored == session.history {
+            "the same"
         } else {
-            "A DIFFERENT ID"
+            "DIFFERENT"
         }
     );
 
-    let mut restored_seen = elsewhere.history(restored.id).await?.len();
-    let started = Instant::now();
-    let _ = elsewhere
-        .turn(restored.id)
-        .input(Message::user("In one line: what have we done so far?"))
-        .options(options.clone())
-        .start()
-        .finish()
-        .await?;
-    bench.turn(
-        "4. export",
-        "the first turn of the new process",
-        started.elapsed(),
+    let requests = new_capture();
+    let elsewhere = RecordingOpenAi::new(
+        route.openai(tool_capabilities())?,
+        requests.clone(),
+        route.pause(),
     );
-    bench
-        .collect(
-            &elsewhere,
-            restored.id,
-            &mut restored_seen,
-            "4. export",
-            "the first turn of the new process",
-        )
-        .await?;
+    let mut reloaded = Session {
+        model: elsewhere,
+        captured: requests.clone(),
+        registry: tools()?,
+        history: restored,
+        options: session.options.clone(),
+    };
+    exchange(
+        &mut reloaded,
+        bench,
+        Prompt {
+            phase: "4. reload",
+            label: "the first turn of the new process",
+            text: "In one line: what have we done so far?",
+        },
+    )
+    .await?;
 
-    bench.audit("4. export", &requests, Some(captured));
+    bench.audit("4. reload", &requests, Some(&session.captured));
     Ok(())
+}
+
+// ── driving the model ──────────────────────────────────────────────────────
+
+/// One user turn that may take several requests: ask, run whatever tools the
+/// model calls, ask again, until it answers or the cap is reached.
+async fn exchange(
+    session: &mut Session,
+    bench: &mut Bench,
+    prompt: Prompt,
+) -> Result<(), Box<dyn Error>> {
+    session.history.push(Message::user(prompt.text));
+    let started = Instant::now();
+    ask(session, bench, &prompt).await?;
+    bench.turn(prompt.phase, prompt.label, started.elapsed());
+    Ok(())
+}
+
+/// Asks until the model answers without calling a tool, running each call.
+async fn ask(
+    session: &mut Session,
+    bench: &mut Bench,
+    prompt: &Prompt,
+) -> Result<Message, Box<dyn Error>> {
+    let mut seen = session
+        .captured
+        .lock()
+        .expect("the probe lock is never held across an await")
+        .len();
+    for _ in 0..MAX_REQUESTS {
+        let request = request(
+            &session.model,
+            &session.history,
+            session.registry.specs(),
+            &session.options,
+        );
+        let mut stream = session.model.stream(request).await?;
+        let mut accumulator = StreamAccumulator::new(StreamLimits::default());
+        while let Some(event) = stream.next().await {
+            accumulator.apply(event?)?;
+        }
+        let finished = accumulator.finish()?;
+        let message = Message::new(Role::Assistant, finished.parts);
+        let usage = finished.usage;
+        session.history.push(message.clone());
+
+        let sent = {
+            let all = session
+                .captured
+                .lock()
+                .expect("the probe lock is never held across an await");
+            let slice = all[seen..].to_vec();
+            seen = all.len();
+            slice
+        };
+        bench.report(prompt.phase, prompt.label, &sent, &usage);
+
+        let calls = message.tool_calls();
+        if calls.is_empty() {
+            return Ok(message);
+        }
+        let calls: Vec<ToolCallPart> = calls.into_iter().cloned().collect();
+        let results = run_calls(&session.registry, &calls).await?;
+        session.history.push(Message::tool(results));
+    }
+    Err(format!("the loop made no final answer within {MAX_REQUESTS} requests").into())
+}
+
+/// Runs every call and appends one tool message carrying all the results, the
+/// way the host does: a failed tool is an error result, not an aborted turn.
+async fn run_calls(
+    registry: &ToolRegistry,
+    calls: &[ToolCallPart],
+) -> Result<Vec<ToolResultPart>, Box<dyn Error>> {
+    let mut results = Vec::new();
+    for call in calls {
+        let result = match registry
+            .execute(
+                &ToolContext::new().with_call(call.call_id),
+                &call.name,
+                call.arguments.clone(),
+            )
+            .await
+        {
+            Ok(output) => ToolResultPart {
+                call_id: call.call_id,
+                parts: output.parts,
+                structured: output.structured,
+                is_error: output.is_error,
+            },
+            Err(error) => ToolResultPart::error(call.call_id, error.to_string()),
+        };
+        results.push(result);
+    }
+    Ok(results)
+}
+
+/// The request one iteration sends: the whole history so far, every declared
+/// tool, and the run's options laid over the defaults.
+fn request(
+    model: &dyn Model,
+    history: &[Message],
+    tools: Vec<ToolSpec>,
+    options: &TurnOptions,
+) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), history.to_vec());
+    request.tools = tools;
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
+}
+
+fn tool_capabilities() -> Capabilities {
+    Capabilities::builder()
+        .input(Modality::Text)
+        .output(Modality::Text)
+        .streaming(StreamingGranularity::Delta)
+        .tool_kind(ToolKind::Function)
+        .build()
 }
 
 // ── the measurement ─────────────────────────────────────────────────────────
 
-/// One turn's wall-clock, and the phase it belongs to.
+/// One exchange's wall-clock, and the phase it belongs to.
 #[derive(Serialize)]
 struct TurnRow {
     phase: &'static str,
@@ -415,7 +468,7 @@ struct TurnRow {
     elapsed: Duration,
 }
 
-/// One provider request, read from the assistant message it committed.
+/// One provider request, as the provider reported it.
 #[derive(Serialize)]
 struct RequestRow {
     phase: &'static str,
@@ -455,25 +508,16 @@ impl Bench {
         });
     }
 
-    /// Reads the assistant messages committed since the last call, so every
-    /// provider request is counted — including the one inside a tool loop.
-    async fn collect(
+    /// Records the requests sent since the last call, each with the usage the
+    /// provider reported for it.
+    fn report(
         &mut self,
-        engine: &Harness,
-        session: SessionId,
-        seen: &mut usize,
         phase: &'static str,
         turn: &'static str,
-    ) -> Result<(), Box<dyn Error>> {
-        let history = engine.history(session).await?;
-        for message in history.iter().skip(*seen) {
-            if message.role != Role::Assistant {
-                continue;
-            }
-            let Some(origin) = &message.origin else {
-                continue;
-            };
-            let usage = &origin.usage;
+        sent: &[RequestRecord],
+        usage: &Usage,
+    ) {
+        for record in sent {
             let row = RequestRow {
                 phase,
                 turn,
@@ -485,7 +529,8 @@ impl Bench {
             };
             let number = self.requests.len() + 1;
             println!(
-                "  request {number} · input {} · output {} · cache read {} · cache write {} · {}",
+                "  request {number} · input {} · output {} · cache read {} · cache write \
+                 {} · {}",
                 tokens(row.input),
                 tokens(row.output),
                 tokens(row.cache_read),
@@ -495,20 +540,23 @@ impl Bench {
                     |cost| format!("${cost:.6}")
                 )
             );
+            println!(
+                "    sent: {} message(s), {} bytes ({})",
+                record.messages,
+                record.bytes,
+                record.digest.chars().take(16).collect::<String>()
+            );
             self.requests.push(row);
         }
-        *seen = history.len();
-        Ok(())
     }
 
     /// The bytes, request by request: the message prefix shared with the request
-    /// before it, and its digest. This is the half of a cache hit the library
-    /// owns.
+    /// before it, and its digest. This is the half of a cache hit the host owns.
     ///
-    /// `before` seeds the comparison with another engine's calls, so the first
-    /// request of a process that imported a conversation is compared against the
-    /// last request of the process that exported it — which is the whole point of
-    /// the last phase.
+    /// `before` seeds the comparison with another adapter's calls, so the first
+    /// request of a process that reloaded a conversation is compared against the
+    /// last request of the process that wrote it out — which is the whole point
+    /// of the last phase.
     fn audit(&mut self, phase: &'static str, captured: &Captured, before: Option<&Captured>) {
         let mut lines: Vec<(String, RequestRecord)> = Vec::new();
         if let Some(before) = before {
@@ -517,7 +565,7 @@ impl Bench {
                 .expect("the probe lock is never held across an await")
                 .clone();
             if let Some(last) = requests.last() {
-                lines.push(("the other engine's last request".to_owned(), last.clone()));
+                lines.push(("the other adapter's last request".to_owned(), last.clone()));
             }
         }
         for (index, request) in captured
@@ -575,7 +623,7 @@ impl Bench {
             .collect();
         if hits.is_empty() {
             return "the provider reported no cache read on any request, so no live hit is proven \
-                    here. The prefixes above are still byte-identical, which is what the library \
+                    here. The prefixes above are still byte-identical, which is what the host \
                     promises and the provider's side of the bargain; a provider that does not \
                     report cache usage (or a prefix under its floor) cannot show one."
                 .to_owned();
@@ -585,7 +633,7 @@ impl Bench {
             "the provider reported {tokens} cached token(s) across {} request(s), each one on a \
              request whose shared prefix the audit above shows byte-identical to the request \
              before it — including the resume after the approval and the first turn after the \
-             import.",
+             reload.",
             hits.len()
         )
     }
@@ -645,7 +693,7 @@ const AUDIT_HEADERS: &[&str] = &[
 fn render_report(bench: &Bench, closing: &str, route: &Route, started: DateTime<Utc>) -> Report {
     let mut report = Report::new("cache-hit");
     report.paragraph(
-        "What survives a turn, a tool call, a park and an export, in the provider's own numbers.",
+        "What survives a turn, a tool call, a park and a reload, in the provider's own numbers.",
     );
 
     report.section("The run");
@@ -667,7 +715,7 @@ fn render_report(bench: &Bench, closing: &str, route: &Route, started: DateTime<
             "pause",
             format!("{} ms before each request", route.pause_ms),
         ),
-        ("phases", "normal, tool, approval, export".to_owned()),
+        ("phases", "normal, tool, approval, reload".to_owned()),
     ]);
 
     report.section("Reproduce");
@@ -961,35 +1009,13 @@ const DEPLOY: &str = "Deploy the service checkout to staging.";
 
 // ── the wiring ──────────────────────────────────────────────────────────────
 
-/// A fresh engine — its own store, its own probe — over the same model, with
-/// both tools declared from the start: changing the exposed set between turns
+/// Both tools, declared from the start: changing the exposed set between turns
 /// would change the request for reasons that have nothing to do with caching.
-fn new_engine(route: &Route) -> Result<(Harness, Captured), Box<dyn Error>> {
+fn tools() -> Result<ToolRegistry, Box<dyn Error>> {
     let mut tools = ToolRegistry::new();
     tools.register_declarator(&WordCount)?;
     tools.register_declarator(&Deploy)?;
-    let captured = new_capture();
-    let model = RecordingOpenAi::new(
-        route.openai(tool_capabilities())?,
-        Arc::clone(&captured),
-        route.pause(),
-    );
-    let engine = HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(model))
-        .tools(tools)
-        .build()?;
-    Ok((engine, captured))
-}
-
-fn tool_capabilities() -> Capabilities {
-    Capabilities::builder()
-        .input(Modality::Text)
-        .output(Modality::Text)
-        .streaming(StreamingGranularity::Delta)
-        .tool_kind(ToolKind::Function)
-        .build()
+    Ok(tools)
 }
 
 #[cfg(test)]

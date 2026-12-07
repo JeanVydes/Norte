@@ -32,20 +32,17 @@
 use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, Run};
+use norte_core::stream::collect;
 use norte_core::{
     Capabilities, ContinuityAdapter, Error as NorteError, FinishReason, Message, Model, ModelId,
-    ModelRef, ModelRequest, ModelStream, ProviderError, ProviderErrorKind, ProviderId, SessionId,
-    StreamEvent,
+    ModelRef, ModelRequest, ModelStream, ProviderError, ProviderErrorKind, ProviderId, StreamEvent,
 };
-use norte_harness::{Harness, HarnessBuilder};
-use norte_harness::{InMemoryBlobStore, InMemoryStore};
 use norte_http::is_transient;
 use norte_testing::{OpaqueContinuity, text_capabilities};
 use serde::Serialize;
@@ -443,9 +440,9 @@ async fn run_scenario(scenario: &Scenario, rounds: u64) -> ScenarioRecord {
     }
 }
 
-/// Runs one round against a fresh engine.
+/// Runs one round against a fresh model.
 async fn one_round(scenario: &Scenario) -> Round {
-    let model = Arc::new(FlakyModel::new(
+    let model = FlakyModel::new(
         scenario
             .plan
             .iter()
@@ -455,15 +452,9 @@ async fn one_round(scenario: &Scenario) -> Round {
                 retry_after: failure.retry_after,
             })
             .collect(),
-    ));
-    let engine = engine(Arc::clone(&model));
-    let session = engine
-        .create()
-        .await
-        .expect("the offline store always creates a session");
+    );
     let (trace, error) = run_with_policy(
-        &engine,
-        session.id,
+        &model,
         Message::user("Reply with the single word: ok."),
         &scenario.policy,
     )
@@ -484,18 +475,20 @@ async fn one_round(scenario: &Scenario) -> Round {
 }
 
 /// The host policy, exactly as a caller would write it: classify, wait as the
-/// provider asked (or back off), resume the same session, and stop at the cap.
+/// provider asked (or back off), resend the same request, and stop at the cap.
+///
+/// There is no session to resume: the request is the same value every attempt,
+/// which is the property the run checks by hashing it.
 async fn run_with_policy(
-    engine: &Harness,
-    session: SessionId,
+    model: &FlakyModel,
     message: Message,
     policy: &Policy,
 ) -> (Vec<Attempt>, Option<String>) {
-    let mut stream = engine.send(session, message);
+    let request = ModelRequest::new(model.reference.clone(), vec![message]);
     let mut attempt = 1_u32;
     let mut trace = Vec::new();
     loop {
-        match stream.finish().await {
+        match collect(model, request.clone()).await {
             Ok(_) => {
                 trace.push(Attempt {
                     index: attempt,
@@ -533,7 +526,6 @@ async fn run_with_policy(
                     });
                     tokio::time::sleep(wait.min(SIMULATED_SLEEP)).await;
                     attempt += 1;
-                    stream = engine.resume(session);
                 } else {
                     trace.push(Attempt {
                         index: attempt,
@@ -550,15 +542,6 @@ async fn run_with_policy(
             }
         }
     }
-}
-
-fn engine(model: Arc<FlakyModel>) -> Harness {
-    HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(model as Arc<dyn Model>)
-        .build()
-        .expect("the offline engine always builds")
 }
 
 /// The host's own choice when the provider did not say how long to wait:

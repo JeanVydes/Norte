@@ -44,9 +44,10 @@ use norte_bench_support::{
     Counters, Mode, RecordingOpenAi, Route, Run, as_f64, captured as new_capture, cost_of,
     duration as fmt_duration, money_opt, percent,
 };
-use norte_core::{Capabilities, Digest, Message, Modality, StreamingGranularity, TurnOptions};
-use norte_harness::InMemoryStore;
-use norte_harness::{HarnessBuilder, InMemoryBlobStore};
+use norte_core::stream::collect;
+use norte_core::{
+    Capabilities, Digest, Message, Modality, Model, ModelRequest, StreamingGranularity, TurnOptions,
+};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -256,18 +257,8 @@ async fn run_arm(
         .openai(text_capabilities())
         .map_err(|error| error.to_string())?;
     let model = RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
-    let engine = HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(model))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let session = engine.create().await.map_err(|error| error.to_string())?;
     let context_messages = context.len();
-    engine
-        .append_history(session.id, context)
-        .await
-        .map_err(|error| error.to_string())?;
+    let mut history = context;
 
     let mut arm = Arm {
         name,
@@ -279,17 +270,14 @@ async fn run_arm(
     let mut seen = 0_usize;
     let mut previous: Option<Vec<Value>> = None;
     for (step, prompt) in [("cold", QUESTION), ("warm", FOLLOW_UP)] {
+        history.push(Message::user(prompt));
         let started = Instant::now();
-        let outcome = engine
-            .turn(session.id)
-            .input(Message::user(prompt))
-            .options(options.clone())
-            .start()
-            .finish()
+        let message = collect(&model, request(&model, &history, options))
             .await
             .map_err(|error| error.to_string())?;
         let elapsed = started.elapsed();
         arm.elapsed += elapsed;
+        history.push(message.clone());
 
         let sent = {
             let all = captured
@@ -316,22 +304,11 @@ async fn run_arm(
         };
         previous = Some(messages);
 
-        let history = engine
-            .history(session.id)
-            .await
-            .map_err(|error| error.to_string())?;
-        let usage = history
-            .iter()
-            .rev()
-            .find_map(|message| message.origin.as_ref().map(|origin| &origin.usage));
+        let usage = message.origin.as_ref().map(|origin| &origin.usage);
         if let Some(usage) = usage {
             arm.counters.add(usage);
         }
-        let answer = outcome
-            .message
-            .as_ref()
-            .map(Message::text)
-            .unwrap_or_default();
+        let answer = message.text();
         let answer = (!answer.trim().is_empty()).then_some(answer);
         arm.requests.push(RequestRow {
             arm: name,
@@ -361,6 +338,16 @@ fn text_capabilities() -> Capabilities {
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)
         .build()
+}
+
+/// The request one step sends: the history so far, with the route's turn options
+/// overlaid on the defaults.
+fn request(model: &dyn Model, history: &[Message], options: &TurnOptions) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), history.to_vec());
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
 }
 
 /// The context, as the provider's projection lists it: the message array of the

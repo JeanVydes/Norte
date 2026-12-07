@@ -1,6 +1,6 @@
 //! What a tool loop actually costs, and what widens it.
 //!
-//! A tool turn is not one request. The model asks for a tool, the engine runs
+//! A tool turn is not one request. The model asks for a tool, the host runs
 //! it, and the model is asked again with the result — the loop below sees as
 //! many provider requests as the conversation takes, each one carrying the whole
 //! transcript plus the declared tool schemas. This benchmark pins the ask and
@@ -22,17 +22,16 @@
 
 use std::error::Error;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Instant;
 
+use futures_util::StreamExt as _;
 use norte_bench_support::report::{Align, Report};
-use norte_bench_support::{Mode, Run, captured as new_capture};
+use norte_bench_support::{Mode, RecordingOpenAi, Run, captured as new_capture};
 use norte_core::{
-    Capabilities, FnExecutor, Message, Modality, Part, Role, StreamingGranularity, TextPart,
-    ToolKind, ToolRegistry, Usage,
+    Capabilities, FnExecutor, Message, Modality, Model, ModelRequest, Part, Role,
+    StreamAccumulator, StreamLimits, StreamingGranularity, TextPart, ToolCallPart, ToolContext,
+    ToolKind, ToolRegistry, ToolResultPart, ToolSpec, TurnOptions,
 };
-use norte_harness::InMemoryStore;
-use norte_harness::{HarnessBuilder, InMemoryBlobStore};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -246,7 +245,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 async fn run_config(
     route: &norte_bench_support::Route,
     config: &Config,
-    options: norte_core::TurnOptions,
+    options: TurnOptions,
     rounds: u64,
 ) -> ConfigRecord {
     let mut micros = Vec::new();
@@ -280,6 +279,9 @@ async fn run_config(
                 tool_calls += round_result.tool_calls;
                 tool_errors += round_result.tool_errors;
                 detail.extend(round_result.detail);
+                if round_result.error.is_some() {
+                    error = round_result.error;
+                }
             }
             Err(message) => error = Some(message),
         }
@@ -324,58 +326,67 @@ struct RoundResult {
     cache_read_tokens: u64,
     cost: f64,
     detail: Vec<RequestRow>,
+    error: Option<String>,
 }
+
+/// A tool loop that keeps asking forever is a bug, not a measurement; the cap
+/// bounds one round so a model that never stops calling tools still terminates.
+const MAX_REQUESTS: usize = 8;
 
 async fn one_round(
     route: &norte_bench_support::Route,
     config: &Config,
-    options: norte_core::TurnOptions,
+    options: TurnOptions,
     round: u64,
 ) -> Result<RoundResult, String> {
     let captured = new_capture();
     let adapter = route
         .openai(text_capabilities())
         .map_err(|e| e.to_string())?;
-    let probe =
-        norte_bench_support::RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
-    let engine = HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(probe))
-        .tools(toolset(config.extras).map_err(|e| e.to_string())?)
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let session = engine.create().await.map_err(|e| e.to_string())?;
-    if config.prior > 0 {
-        engine
-            .append_history(session.id, prior_turns(config.prior))
-            .await
-            .map_err(|e| e.to_string())?;
-    }
+    let model = RecordingOpenAi::new(adapter, captured.clone(), route.pause());
+    let registry = toolset(config.extras).map_err(|e| e.to_string())?;
+    let mut history = prior_turns(config.prior);
+    history.push(Message::user(PROMPT));
 
     let started = Instant::now();
-    engine
-        .turn(session.id)
-        .input(Message::user(PROMPT))
-        .options(options)
-        .start()
-        .finish()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut usages = Vec::new();
+    let mut tool_calls = 0_u64;
+    let mut tool_errors = 0_u64;
+    let mut answered = false;
+    for _ in 0..MAX_REQUESTS {
+        let request = request(&model, &history, registry.specs(), &options);
+        let mut stream = model.stream(request).await.map_err(|e| e.to_string())?;
+        let mut accumulator = StreamAccumulator::new(StreamLimits::default());
+        while let Some(event) = stream.next().await {
+            accumulator
+                .apply(event.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        }
+        let finished = accumulator.finish().map_err(|e| e.to_string())?;
+        usages.push(finished.usage);
+        let calls: Vec<ToolCallPart> = finished
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect();
+        history.push(Message::new(Role::Assistant, finished.parts));
+        if calls.is_empty() {
+            answered = true;
+            break;
+        }
+        for call in &calls {
+            tool_calls += 1;
+            let result = run_tool(&registry, call).await;
+            if result.is_error {
+                tool_errors += 1;
+            }
+            history.push(Message::new(Role::Tool, vec![Part::ToolResult(result)]));
+        }
+    }
     let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-
-    let history = engine
-        .history(session.id)
-        .await
-        .map_err(|e| e.to_string())?;
-    let (tool_calls, tool_errors) = count_tools(&history);
-    let usages: Vec<Usage> = history
-        .iter()
-        .filter(|message| message.role == Role::Assistant)
-        .filter_map(|message| message.origin.as_ref())
-        .map(|origin| origin.usage.clone())
-        .collect();
 
     let records = captured
         .lock()
@@ -428,7 +439,47 @@ async fn one_round(
         cache_read_tokens: totals.cache_read,
         cost: totals.cost,
         detail,
+        error: (!answered).then(|| {
+            format!("the loop made no final answer within {MAX_REQUESTS} requests")
+        }),
     })
+}
+
+/// The request one iteration sends: the whole history so far, every declared
+/// tool, and the run's options laid over the defaults.
+fn request(
+    model: &dyn Model,
+    history: &[Message],
+    tools: Vec<ToolSpec>,
+    options: &TurnOptions,
+) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), history.to_vec());
+    request.tools = tools;
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
+}
+
+/// Runs one call and turns either outcome into the result part the next request
+/// carries: a failed tool is a result with `is_error`, not an aborted loop.
+async fn run_tool(registry: &ToolRegistry, call: &ToolCallPart) -> ToolResultPart {
+    match registry
+        .execute(
+            &ToolContext::new().with_call(call.call_id),
+            &call.name,
+            call.arguments.clone(),
+        )
+        .await
+    {
+        Ok(output) => ToolResultPart {
+            call_id: call.call_id,
+            parts: output.parts,
+            structured: output.structured,
+            is_error: output.is_error,
+        },
+        Err(error) => ToolResultPart::error(call.call_id, error.to_string()),
+    }
 }
 
 /// Prior question-and-answer turns, so the transcript the tool turn carries is
@@ -447,21 +498,6 @@ fn prior_turns(count: usize) -> Vec<Message> {
         ));
     }
     messages
-}
-
-fn count_tools(history: &[Message]) -> (u64, u64) {
-    let mut calls = 0_u64;
-    let mut errors = 0_u64;
-    for message in history {
-        for part in &message.parts {
-            match part {
-                Part::ToolCall(_) => calls += 1,
-                Part::ToolResult(result) if result.is_error => errors += 1,
-                _ => {}
-            }
-        }
-    }
-    (calls, errors)
 }
 
 fn text_capabilities() -> Capabilities {

@@ -1,25 +1,24 @@
 [package]
 name = "norte-bench-roundtrip-fidelity"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
 publish = false
-description = "Export/import over many generated sessions, byte-for-byte, across four wires."
+description = "History round-trip over many generated sessions, byte-for-byte, across four wires."
 
 [dependencies]
-norte-core = { workspace = true }
-norte-harness = { workspace = true }
-norte-openai = { workspace = true }
-norte-anthropic = { workspace = true }
-norte-gemini = { workspace = true }
-norte-testing = { workspace = true }
-norte-bench-support = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-uuid = { workspace = true }
+norte-core = { path = "../../norte-core" }
+norte-http = { path = "../../norte-http" }
+norte-openai = { path = "../../norte-openai" }
+norte-anthropic = { path = "../../norte-anthropic" }
+norte-gemini = { path = "../../norte-gemini" }
+norte-testing = { path = "../../norte-testing" }
+norte-bench-support = { path = "../support" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = "1"
 
-[lints]
-workspace = true
+# Not a workspace member: benchmarks are read and run on their own, and an
+# empty [workspace] keeps Cargo from claiming the parent one.
+[workspace]

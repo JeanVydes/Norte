@@ -1,14 +1,14 @@
 //! Time to first token and turn time, measured twice on the same ask: once by
-//! watching the stream, once by calling `finish()` and looking only at the end.
+//! watching the stream, once by collecting it and looking only at the end.
 //!
-//! The two numbers are different questions. `finish()` drains the same events —
-//! it is not a second request — but a host that never looks at an event cannot
-//! see the first one arrive, so it has no time-to-first-token at all. This
-//! benchmark runs both against a live provider and reports the distribution, so
-//! the cost of *not* streaming is a number, not an assumption.
+//! The two numbers are different questions. Collecting drains the same events
+//! streamed above it is not a second request but a host that never looks at an
+//! event cannot see the first one arrive, so it has no time-to-first-token at
+//! all. This benchmark runs both against a live provider and reports the
+//! distribution, so the cost of *not* streaming is a number, not an assumption.
 //!
-//! Every delta is classified as it arrives — text, reasoning, or something else
-//! — because a model that spends its whole budget thinking has a first token and
+//! Every delta is classified as it arrives text, reasoning, or something else
+//! because a model that spends its whole budget thinking has a first token and
 //! no answer, and that is a latency fact worth seeing rather than hiding. Two
 //! timestamps are recorded: the first delta of any kind, and the first answer
 //! text delta. The second one is the TTFT a caller who waits for words feels.
@@ -22,16 +22,15 @@
 
 use std::error::Error;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt as _;
 use norte_bench_support::report::{Align, Report};
-use norte_bench_support::{Mode, Run, captured as new_capture};
-use norte_core::{Capabilities, Message, Modality, Role, StreamingGranularity, Usage};
-use norte_harness::{EngineEvent, StreamDelta};
-use norte_harness::{Harness, HarnessBuilder};
-use norte_harness::{InMemoryBlobStore, InMemoryStore};
+use norte_bench_support::{Mode, RecordingOpenAi, Run, captured as new_capture};
+use norte_core::stream::collect;
+use norte_core::{
+    Capabilities, Message, Modality, Model, ModelRequest, StreamEvent, StreamingGranularity, Usage,
+};
 use serde::Serialize;
 
 const DEFAULT_PROMPT: &str = "Write a four-line haiku about latency.";
@@ -41,7 +40,7 @@ const DEFAULT_PROMPT: &str = "Write a four-line haiku about latency.";
 const OUTPUT_BUDGET: u64 = 2_048;
 
 const USAGE: &str = "\
-norte-bench-latency — time to first token and turn time, live
+norte-bench-latency time to first token and turn time, live
 
 USAGE:
     norte-bench-latency [OPTIONS]
@@ -103,15 +102,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .clone();
     let options = route.turn_options(OUTPUT_BUDGET);
 
+    // One adapter for the whole run: the pause is taken by the recording model
+    // before each request, and the provider cache is shared by both modes.
+    let adapter = route.openai(text_capabilities())?;
+    let model = RecordingOpenAi::new(adapter, new_capture(), route.pause());
+
     let mut records = Vec::new();
     for round in 0..rounds {
-        let engine = build_engine(&route)?;
-        records.push(
-            measure_streaming(&engine, &prompt, options.clone(), round, route.pause()).await?,
-        );
-        let engine = build_engine(&route)?;
-        records
-            .push(measure_buffered(&engine, &prompt, options.clone(), round, route.pause()).await?);
+        records.push(measure_streaming(&model, &prompt, &options, round).await?);
+        records.push(measure_buffered(&model, &prompt, &options, round).await?);
     }
 
     let report = render(&route, &records, &prompt, rounds);
@@ -123,18 +122,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn build_engine(route: &norte_bench_support::Route) -> Result<Harness, Box<dyn Error>> {
-    let adapter = route.openai(text_capabilities())?;
-    // The pause is taken by the benchmark, before the clock starts, so it does
-    // not land in either latency figure.
-    let probe = norte_bench_support::RecordingOpenAi::new(adapter, new_capture(), Duration::ZERO);
-    Ok(HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(probe))
-        .build()?)
-}
-
 fn text_capabilities() -> Capabilities {
     Capabilities::builder()
         .input(Modality::Text)
@@ -143,47 +130,52 @@ fn text_capabilities() -> Capabilities {
         .build()
 }
 
+/// The request one round sends: the same ask every time, so the provider's
+/// prefix cache can serve the rounds after the first.
+fn request(model: &dyn Model, prompt: &str, options: &norte_core::TurnOptions) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), vec![Message::user(prompt)]);
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
+}
+
 /// Consumes the stream event by event, so the first delta has a timestamp.
 async fn measure_streaming(
-    engine: &Harness,
+    model: &RecordingOpenAi,
     prompt: &str,
-    options: norte_core::TurnOptions,
+    options: &norte_core::TurnOptions,
     round: u64,
-    pause: Duration,
 ) -> Result<Round, Box<dyn Error>> {
-    let session = engine.create().await?;
-    if !pause.is_zero() {
-        tokio::time::sleep(pause).await;
-    }
     let started = Instant::now();
-    let mut stream = engine
-        .turn(session.id)
-        .input(Message::user(prompt))
-        .options(options)
-        .start();
+    let mut stream = model.stream(request(model, prompt, options)).await?;
     let mut first_delta: Option<f64> = None;
     let mut ttft_text: Option<f64> = None;
     let mut text_deltas = 0_u64;
     let mut reasoning_deltas = 0_u64;
     let mut other_deltas = 0_u64;
     let mut bytes = 0_u64;
+    let mut usage = Usage::default();
     while let Some(event) = stream.next().await {
-        if let EngineEvent::StreamDelta { delta, .. } = event? {
-            first_delta.get_or_insert_with(|| millis(started.elapsed()));
-            match delta {
-                StreamDelta::Text { text, .. } => {
-                    ttft_text.get_or_insert_with(|| millis(started.elapsed()));
-                    text_deltas += 1;
-                    bytes += u64::try_from(text.len()).unwrap_or(0);
-                }
-                StreamDelta::Reasoning { .. } => reasoning_deltas += 1,
-                _ => other_deltas += 1,
+        match event? {
+            StreamEvent::TextDelta { text, .. } => {
+                first_delta.get_or_insert_with(|| millis(started.elapsed()));
+                ttft_text.get_or_insert_with(|| millis(started.elapsed()));
+                text_deltas += 1;
+                bytes += u64::try_from(text.len()).unwrap_or(0);
+            }
+            StreamEvent::ReasoningDelta { .. } => {
+                first_delta.get_or_insert_with(|| millis(started.elapsed()));
+                reasoning_deltas += 1;
+            }
+            StreamEvent::Usage(reported) => usage = reported,
+            _ => {
+                first_delta.get_or_insert_with(|| millis(started.elapsed()));
+                other_deltas += 1;
             }
         }
     }
-    stream.finish().await?;
     let total = started.elapsed();
-    let usage = usage(engine, session.id).await;
     Ok(assemble(
         "streaming",
         round,
@@ -200,28 +192,21 @@ async fn measure_streaming(
     ))
 }
 
-/// Calls `finish()` and never looks at an event.
+/// Collects the stream and never looks at an event.
 async fn measure_buffered(
-    engine: &Harness,
+    model: &RecordingOpenAi,
     prompt: &str,
-    options: norte_core::TurnOptions,
+    options: &norte_core::TurnOptions,
     round: u64,
-    pause: Duration,
 ) -> Result<Round, Box<dyn Error>> {
-    let session = engine.create().await?;
-    if !pause.is_zero() {
-        tokio::time::sleep(pause).await;
-    }
     let started = Instant::now();
-    engine
-        .turn(session.id)
-        .input(Message::user(prompt))
-        .options(options)
-        .start()
-        .finish()
-        .await?;
+    let message = collect(model, request(model, prompt, options)).await?;
     let total = started.elapsed();
-    let usage = usage(engine, session.id).await;
+    let usage = message
+        .origin
+        .as_ref()
+        .map(|origin| origin.usage.clone())
+        .unwrap_or_default();
     Ok(assemble(
         "buffered",
         round,
@@ -275,23 +260,6 @@ fn assemble(mode: &str, round: u64, counts: &Counts, usage: &Usage) -> Round {
         tokens_per_second,
         cost: norte_bench_support::cost_of(usage),
     }
-}
-
-/// The usage the provider reported for the turn just committed.
-async fn usage(engine: &Harness, session: norte_core::SessionId) -> Usage {
-    engine
-        .history(session)
-        .await
-        .ok()
-        .and_then(|history| {
-            history
-                .iter()
-                .rev()
-                .find(|message| message.role == Role::Assistant)
-                .and_then(|message| message.origin.clone())
-                .map(|origin| origin.usage)
-        })
-        .unwrap_or_default()
 }
 
 fn millis(elapsed: Duration) -> f64 {
@@ -395,10 +363,9 @@ fn render(
 ) -> Report {
     let mut report = Report::new("Latency");
     report.paragraph(
-        "One ask, measured twice: watching the stream (time to first token) and calling \
-         `finish()` without reading an event (turn time). `finish()` is not a second \
-         request — it drains the same stream — but a host that does not read events has \
-         no TTFT to report.",
+        "One ask, measured twice: watching the stream (time to first token) and collecting it \
+         without reading an event (turn time). Collecting is not a second request it drains the \
+         same stream but a host that does not read events has no TTFT to report.",
     );
     report.section("Run");
     report.kv(&[

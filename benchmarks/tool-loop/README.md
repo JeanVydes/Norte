@@ -2,7 +2,7 @@
 
 What a tool loop costs, and what widens it.
 
-A tool turn is not one request. The model asks for a tool, the engine runs it,
+A tool turn is not one request. The model asks for a tool, the host runs it,
 and the model is asked again with the result — so a turn is as many provider
 requests as the conversation takes, and every request carries the whole
 transcript plus every declared tool schema. This benchmark pins the ask and

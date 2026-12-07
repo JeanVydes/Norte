@@ -1,19 +1,20 @@
 [package]
 name = "norte-bench-token-counting"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
 publish = false
 description = "The provider's counters against the engine's accounting: one usage per request, nothing dropped."
 
 [dependencies]
-norte-core = { workspace = true }
-norte-harness = { workspace = true }
-norte-bench-support = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+norte-core = { path = "../../norte-core" }
+norte-http = { path = "../../norte-http" }
+norte-openai = { path = "../../norte-openai" }
+norte-bench-support = { path = "../support" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
-[lints]
-workspace = true
+# Not a workspace member: benchmarks are read and run on their own, and an
+# empty [workspace] keeps Cargo from claiming the parent one.
+[workspace]

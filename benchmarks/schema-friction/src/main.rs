@@ -29,14 +29,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use futures_util::StreamExt as _;
 use norte_bench_support::report::{Align, Report};
-use norte_bench_support::{Mode, Run, captured as new_capture};
+use norte_bench_support::{Counters, Mode, RecordingOpenAi, Run, captured as new_capture};
 use norte_core::{
-    Capabilities, FnExecutor, Message, Modality, Part, Role, StreamingGranularity, ToolKind,
-    ToolRegistry,
+    Capabilities, FnExecutor, Message, Modality, Model, ModelRequest, Part, Role,
+    StreamAccumulator, StreamLimits, StreamingGranularity, ToolCallPart, ToolContext, ToolKind,
+    ToolRegistry, ToolResultPart,
 };
-use norte_harness::InMemoryStore;
-use norte_harness::{HarnessBuilder, InMemoryBlobStore};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -214,6 +214,11 @@ fn nested_tools() -> Result<ToolRegistry, Box<dyn Error>> {
 /// Enough room for a reasoning model to choose the tool and produce its call.
 const OUTPUT_BUDGET: u64 = 1_024;
 
+/// The most requests one round may take. A rejected call is answered with a
+/// tool error and another request, so this is what bounds a model that keeps
+/// retrying; the engine itself has no fixed ceiling.
+const MAX_REQUESTS: u64 = 8;
+
 fn tagged_tools() -> Result<ToolRegistry, Box<dyn Error>> {
     let mut tools = ToolRegistry::new();
     tools.register_declarator(&RunCommand)?;
@@ -324,7 +329,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let mut records = Vec::new();
     for scenario in scenarios() {
-        let record = run_scenario(&route, &scenario, options.clone(), rounds).await;
+        let record = run_scenario(&route, &scenario, &options, rounds).await;
         run.record("schema", &record);
         records.push(record);
     }
@@ -339,13 +344,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 async fn run_scenario(
     route: &norte_bench_support::Route,
     scenario: &Scenario,
-    options: norte_core::TurnOptions,
+    options: &norte_core::TurnOptions,
     rounds: u64,
 ) -> SchemaRecord {
     let mut detail = Vec::new();
     let mut error = None;
     for round in 0..rounds {
-        match one_round(route, scenario, options.clone(), round).await {
+        match one_round(route, scenario, options, round).await {
             Ok(round) => detail.push(round),
             Err(message) => error = Some(message),
         }
@@ -383,38 +388,59 @@ async fn run_scenario(
 async fn one_round(
     route: &norte_bench_support::Route,
     scenario: &Scenario,
-    options: norte_core::TurnOptions,
+    options: &norte_core::TurnOptions,
     round: u64,
 ) -> Result<Round, String> {
     let captured = new_capture();
     let adapter = route
         .openai(text_capabilities())
         .map_err(|e| e.to_string())?;
-    let probe =
+    let model =
         norte_bench_support::RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
-    let engine = HarnessBuilder::new()
-        .store(Arc::new(InMemoryStore::new()))
-        .blobs(Arc::new(InMemoryBlobStore::new()))
-        .model(Arc::new(probe))
-        .tools((scenario.build)().map_err(|e| e.to_string())?)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let tools = (scenario.build)().map_err(|e| e.to_string())?;
 
-    let session = engine.create().await.map_err(|e| e.to_string())?;
     let started = Instant::now();
-    engine
-        .turn(session.id)
-        .input(Message::user(scenario.prompt))
-        .options(options)
-        .start()
-        .finish()
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut history = vec![Message::user(scenario.prompt)];
+    let mut totals = Counters::default();
+    let mut taken = 0_u64;
+    loop {
+        let answer = ask(&model, request(&model, &history, &tools, options)).await?;
+        taken += 1;
+        totals.add(&answer.usage);
+        let calls: Vec<ToolCallPart> = answer
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::ToolCall(call) => Some(call.clone()),
+                _ => None,
+            })
+            .collect();
+        history.push(Message::new(Role::Assistant, answer.parts));
+        if calls.is_empty() || taken >= MAX_REQUESTS {
+            break;
+        }
+        let mut results = Vec::with_capacity(calls.len());
+        for call in calls {
+            let context = ToolContext::new().with_call(call.call_id);
+            let output = tools
+                .execute(&context, &call.name, call.arguments.clone())
+                .await;
+            results.push(match output {
+                Ok(output) => ToolResultPart {
+                    call_id: call.call_id,
+                    parts: output.parts,
+                    structured: output.structured,
+                    is_error: output.is_error,
+                },
+                Err(error) => ToolResultPart::error(call.call_id, error.to_string()),
+            });
+        }
+        history.push(Message::new(
+            Role::Tool,
+            results.into_iter().map(Part::ToolResult).collect(),
+        ));
+    }
     let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-    let history = engine
-        .history(session.id)
-        .await
-        .map_err(|e| e.to_string())?;
     let (calls, rejected, accepted) = count_calls(&history);
     let rejections = rejection_texts(&history);
     let answered = history
@@ -422,14 +448,6 @@ async fn one_round(
         .rev()
         .find(|message| message.role == Role::Assistant)
         .is_some_and(has_text);
-    let mut totals = norte_bench_support::Counters::default();
-    for message in &history {
-        if message.role == Role::Assistant {
-            if let Some(origin) = &message.origin {
-                totals.add(&origin.usage);
-            }
-        }
-    }
     let requests = captured
         .lock()
         .expect("the probe lock is never held across an await")
@@ -449,6 +467,37 @@ async fn one_round(
         micros,
         rejections,
     })
+}
+
+/// The request one step sends: the history so far, every declared tool, and the
+/// turn's options overlaid on the defaults.
+fn request(
+    model: &dyn Model,
+    history: &[Message],
+    tools: &ToolRegistry,
+    options: &norte_core::TurnOptions,
+) -> ModelRequest {
+    let mut request = ModelRequest::new(model.reference().clone(), history.to_vec());
+    request.tools = tools.specs();
+    request.params = options.params.over(&request.params);
+    request.reasoning = options.reasoning.unwrap_or(request.reasoning);
+    request.extensions = options.extensions.clone();
+    request
+}
+
+/// One streamed request, folded into its final parts and usage.
+async fn ask(
+    model: &RecordingOpenAi,
+    request: ModelRequest,
+) -> Result<norte_core::stream::Accumulated, String> {
+    let mut stream = model.stream(request).await.map_err(|e| e.to_string())?;
+    let mut accumulator = StreamAccumulator::new(StreamLimits::default());
+    while let Some(event) = stream.next().await {
+        accumulator
+            .apply(event.map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    }
+    accumulator.finish().map_err(|e| e.to_string())
 }
 
 fn count_calls(history: &[Message]) -> (u64, u64, u64) {

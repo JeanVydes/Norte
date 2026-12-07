@@ -149,6 +149,42 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
+  wasm:
+    name: Wasm Targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown, wasm32-wasip2
+      - uses: Swatinem/rust-cache@v2
+      - name: Check every wasm target
+        run: |
+          cargo check --workspace --lib --target wasm32-unknown-unknown
+          cargo check -p norte-http --target wasm32-wasip2 --features wasi-http
+
+  browser:
+    name: Browser Transport (real browser)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: nanasess/setup-chromedriver@v2
+      - name: Install the wasm test runner
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli
+      - name: Run the tests in Chrome
+        run: |
+          export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
+          export WASM_BINDGEN_TEST_TIMEOUT=120
+          cargo test -p norte-http --target wasm32-unknown-unknown
+
   docs:
     name: Documentation
     runs-on: ubuntu-latest
@@ -218,6 +254,8 @@ jobs:
       - fmt
       - clippy
       - msrv
+      - wasm
+      - browser
       - generated-docs
       - file-length
       - deny
@@ -233,6 +271,8 @@ jobs:
           if [[ "${{ needs.fmt.result }}" != "success" ]] || \
              [[ "${{ needs.clippy.result }}" != "success" ]] || \
              [[ "${{ needs.msrv.result }}" != "success" ]] || \
+             [[ "${{ needs.wasm.result }}" != "success" ]] || \
+             [[ "${{ needs.browser.result }}" != "success" ]] || \
              [[ "${{ needs.deps.result }}" != "success" ]] || \
              [[ "${{ needs.generated-docs.result }}" != "success" ]] || \
              [[ "${{ needs.file-length.result }}" != "success" ]] || \

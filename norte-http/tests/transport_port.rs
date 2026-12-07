@@ -5,6 +5,8 @@
 //! of the client (`JSON` decoding, `SSE` decoding, the body cap) works without
 //! a socket, a runtime or `reqwest`.
 
+#![cfg(not(target_family = "wasm"))]
+
 use std::pin::Pin;
 use std::sync::Arc;
 

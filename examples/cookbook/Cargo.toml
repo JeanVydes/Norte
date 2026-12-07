@@ -5,15 +5,13 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT"
 publish = false
-description = "Small, runnable recipes for Norte: the core alone at the root."
+description = "Small, runnable recipes for Norte: the facade alone at the root."
 
 [dependencies]
-norte-core = { path = "../../norte-core" }
-norte-http = { path = "../../norte-http" }
-norte-openai = { path = "../../norte-openai" }
-norte-tools = { path = "../../norte-tools" }
-# The recipes drive the ports directly, so a scripted model is the honest stand-in.
-norte-testing = { path = "../../norte-testing" }
+# One dependency: the facade. It re-exports the core at its root and each
+# provider under its own module, so a recipe never names a crate directly.
+# `testing` brings the scripted model the offline recipes drive.
+norte = { path = "../../norte", features = ["openai", "testing"] }
 async-trait = "0.1"
 base64 = "0.22"
 chrono = "0.4"

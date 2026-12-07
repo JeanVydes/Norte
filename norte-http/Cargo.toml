@@ -23,13 +23,29 @@ bytes = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }
 async-trait = { workspace = true }
-tokio = { workspace = true }
-tokio-util = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 
+# Split by target: on wasm32 there is no socket to read, and tokio's `process`
+# feature pulls in `mio`, which does not build there. The transport uses
+# `time` for its deadlines and `sync` for nothing else; `reqwest` is left out
+# entirely, so a wasm host wires its own HTTP client.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
+
+# Mio has no wasm backend, so the socket-backed tests are built for native
+# targets only; the pure SSE and vendor tests run everywhere.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+reqwest = { workspace = true }
+
 
 [lints]
 workspace = true

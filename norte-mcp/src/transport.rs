@@ -7,15 +7,20 @@
 //! needs a different channel (a socket, a browser bridge) can implement it
 //! without touching the client or the server.
 
-use std::ffi::OsStr;
-use std::process::Stdio;
-
 use async_trait::async_trait;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
+use std::ffi::OsStr;
+#[cfg(not(target_arch = "wasm32"))]
+use std::process::Stdio;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::task::JoinHandle;
+use tokio::sync::Mutex;
 
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
@@ -59,6 +64,7 @@ pub trait Transport: Send + Sync + 'static {
 ///
 /// Returns [`McpError::Io`] on a read failure and a `JSON` or protocol error when
 /// the frame is not a valid `JSON-RPC` message.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn read_framed<R>(reader: &mut R) -> McpResult<Option<Message>>
 where
     R: AsyncBufRead + Unpin,
@@ -83,6 +89,7 @@ where
 /// # Errors
 ///
 /// Returns an error when the message cannot be encoded or the write fails.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn write_framed<W>(writer: &mut W, message: &Message) -> McpResult<()>
 where
     W: AsyncWrite + Unpin,
@@ -139,6 +146,7 @@ impl Transport for ChannelTransport {
 /// Framing is newline-delimited `JSON`, as MCP prescribes for stdio. The child is
 /// killed on drop, and its stderr is drained to the `tracing` log so a chatty
 /// server never blocks on a full pipe.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct StdioTransport {
     child: Mutex<Child>,
     stdin: Mutex<ChildStdin>,
@@ -146,6 +154,7 @@ pub struct StdioTransport {
     stderr_task: Option<JoinHandle<()>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl StdioTransport {
     /// Spawns `program` with `args`, wiring its standard streams.
     ///
@@ -200,6 +209,7 @@ impl StdioTransport {
 }
 
 #[async_trait]
+#[cfg(not(target_arch = "wasm32"))]
 impl Transport for StdioTransport {
     async fn send(&self, message: Message) -> McpResult<()> {
         let mut stdin = self.stdin.lock().await;
@@ -221,6 +231,7 @@ impl Transport for StdioTransport {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for StdioTransport {
     fn drop(&mut self) {
         if let Some(task) = self.stderr_task.take() {
@@ -229,6 +240,7 @@ impl Drop for StdioTransport {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn drain_stderr(stderr: ChildStderr) {
     let mut reader = BufReader::new(stderr);
     let mut line = String::new();

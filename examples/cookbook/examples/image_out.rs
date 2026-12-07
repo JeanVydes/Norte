@@ -20,12 +20,12 @@ use std::error::Error;
 use std::fs;
 
 use futures_util::StreamExt;
-use norte_core::{
+use norte::{
     Capabilities, MediaSource, Message, Modality, Model, ModelRef, ModelRequest, Part,
     StreamAccumulator, StreamEvent, StreamLimits, StreamingGranularity, WireFamily,
 };
-use norte_http::{AuthScheme, VendorProfile};
-use norte_openai::{OpenAiChat, WIRE_CHAT};
+use norte::http::{AuthScheme, VendorProfile};
+use norte::openai::{OpenAiChat, WIRE_CHAT};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {

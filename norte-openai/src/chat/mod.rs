@@ -8,13 +8,16 @@ pub use stream::FuzzChat;
 use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result, WireFamily,
 };
-use norte_http::{HttpClient, Quirk, VendorProfile};
+#[cfg(not(target_arch = "wasm32"))]
+use norte_http::HttpClient;
+use norte_http::{Quirk, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_CHAT;
 use crate::continuity::OpenAiContinuity;
 
 /// Path appended to the vendor base `URL`.
+#[cfg(not(target_arch = "wasm32"))]
 const PATH: &str = "chat/completions";
 
 /// The vendor key under which a streamed audio id is preserved in a media
@@ -31,6 +34,7 @@ pub struct OpenAiChat {
     reference: ModelRef,
     capabilities: Capabilities,
     profile: VendorProfile,
+    #[cfg(not(target_arch = "wasm32"))]
     client: HttpClient,
     continuity: OpenAiContinuity,
 }
@@ -55,11 +59,13 @@ impl OpenAiChat {
             reference,
             capabilities,
             profile,
+            #[cfg(not(target_arch = "wasm32"))]
             client: HttpClient::new()?,
         })
     }
 
     /// Reuses an existing HTTP client instead of building one.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn with_client(mut self, client: HttpClient) -> Self {
         self.client = client;
@@ -70,6 +76,15 @@ impl OpenAiChat {
     #[must_use]
     pub fn profile(&self) -> &VendorProfile {
         &self.profile
+    }
+
+    /// Maps an opened vendor [`norte_http::SseStream`] into neutral events.
+    ///
+    /// The decoding half of [`stream`](Model::stream), available on every
+    /// target: a wasm host that opened the stream with its own HTTP client
+    /// feeds it here, and a native host gets exactly what `stream` returns.
+    pub fn decode_stream(&self, sse: norte_http::SseStream) -> ModelStream {
+        stream::map(sse, self.continuity.clone())
     }
 
     /// The exact JSON body this adapter would `POST` for `request`.
@@ -125,9 +140,46 @@ impl Model for OpenAiChat {
         &self.continuity
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
         let body = self.request_body(&request)?;
         let sse = self.client.send_sse(&self.profile, PATH, &body).await?;
-        Ok(stream::map(sse, self.continuity.clone()))
+        Ok(self.decode_stream(sse))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn stream(&self, _request: ModelRequest) -> Result<ModelStream> {
+        Err(norte_core::Error::Capability {
+            model: self.reference.clone(),
+            feature: "the shared HTTP transport on wasm32; use `request_and_decode` with a host transport"
+                .to_owned(),
+        })
+    }
+
+}
+
+impl OpenAiChat {
+    /// Opens the vendor stream's neutral events: the body this adapter would
+    /// `POST`, and the decoder that maps an opened [`norte_http::SseStream`]
+    /// into [`StreamEvent`](norte_core::StreamEvent)s.
+    ///
+    /// It is the two halves [`stream`](Model::stream) is made of, exposed for a
+    /// host that opens the stream itself (a wasm host with its own HTTP client)
+    /// or that wants to audit the body without sending it:
+    /// ```ignore
+    /// let (body, decode) = model.request_and_decode(&request)?;
+    /// let sse = my_transport.stream(&profile, PATH, &body).await?;
+    /// let events = decode(sse);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error when the request cannot be expressed on this wire.
+    pub fn request_and_decode(
+        &self,
+        request: &ModelRequest,
+    ) -> Result<(Value, impl FnOnce(norte_http::SseStream) -> ModelStream)> {
+        let body = self.request_body(request)?;
+        Ok((body, move |sse| self.decode_stream(sse)))
     }
 }

@@ -16,11 +16,11 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte_cookbook::weather_tool;
-use norte_core::{
+use norte::{
     CallId, Message, Model, ModelRequest, Part, Role, StreamAccumulator, StreamLimits,
     ToolRegistry, ToolResultPart,
 };
-use norte_testing::ScriptedModel;
+use norte::testing::ScriptedModel;
 use serde_json::json;
 
 /// One model round trip over `history`, executing every tool call it asks
@@ -54,7 +54,7 @@ async fn run_turn(
     history.push(answer.clone());
     for call in &calls {
         let output =
-            weather_tool::execute(registry, &call.name, call.call_id, &call.arguments).await?;
+            weather_tool::execute(registry, call.name.as_str(), call.call_id, &call.arguments).await?;
         history.push(Message::new(
             Role::Tool,
             vec![Part::ToolResult(ToolResultPart {
@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Question 1 takes two requests (tool call, then the answer).
     // Question 2 takes one. Three scripted turns, in order.
-    let model = ScriptedModel::new(norte_testing::model("test/scripted"))
+    let model = ScriptedModel::new(norte::testing::model("test/scripted"))
         .turn_tool_call(CallId::new(), "weather", &json!({ "city": "Lisbon" }))
         .turn_text("It is 22 degrees and clear in Lisbon.")
         .turn_text("And 18 in Porto, cloudy.");

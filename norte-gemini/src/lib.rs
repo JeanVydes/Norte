@@ -4,6 +4,7 @@
 /// Continuity interpreted by the Gemini adapter.
 pub mod continuity;
 /// The Files API, as a [`norte_core::ProviderFiles`] port.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 /// The generateContent surface.
 pub mod generate;
@@ -12,11 +13,13 @@ pub mod json;
 pub mod presets;
 
 pub use continuity::GeminiContinuity;
+#[cfg(not(target_arch = "wasm32"))]
 pub use files::GeminiFiles;
 pub use generate::GeminiGenerate;
 
 /// The vendor-shared `HTTP` media port, re-exported for callers that wire the
 /// `Gemini` adapter.
+#[cfg(not(target_arch = "wasm32"))]
 pub use norte_http::HttpMedia as GeminiMedia;
 
 /// Wire family name of the `generateContent` API.

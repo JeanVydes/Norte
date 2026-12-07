@@ -10,18 +10,18 @@
 //! OPENROUTER_API_KEY=sk-or-... \
 //! COOKBOOK_ENDPOINT=https://openrouter.ai/api/v1 \
 //! COOKBOOK_MODEL=deepseek/deepseek-v4.1-flash-1017 \
-//!   cargo run -p norte-cookbook --example direct_turn
+//!   cargo run -p norte-cookbook --example turn
 //! ```
 
 use std::error::Error;
 
 use futures_util::StreamExt;
-use norte_core::{
+use norte::{
     Capabilities, Message, Modality, Model, ModelRef, ModelRequest, ProviderId, Role,
     StreamAccumulator, StreamEvent, StreamLimits, StreamingGranularity, WireFamily,
 };
-use norte_http::{AuthScheme, VendorProfile};
-use norte_openai::{OpenAiChat, WIRE_CHAT};
+use norte::http::{AuthScheme, VendorProfile};
+use norte::openai::{OpenAiChat, WIRE_CHAT};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {

@@ -26,6 +26,8 @@ host-supplied data and wire mapping."]
 pub mod client;
 pub mod convert;
 pub mod error;
+/// The Streamable HTTP transport.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod http;
 pub mod jsonrpc;
 pub mod protocol;
@@ -35,6 +37,7 @@ pub mod transport;
 
 pub use client::{ClientOptions, McpClient};
 pub use error::{McpError, McpResult};
+#[cfg(not(target_arch = "wasm32"))]
 pub use http::HttpTransport;
 pub use jsonrpc::{Message, Notification, Request, RequestId, Response, RpcError};
 pub use protocol::{
@@ -45,4 +48,6 @@ pub use protocol::{
 };
 pub use server::McpServer;
 pub use tool::RemoteTool;
-pub use transport::{ChannelTransport, StdioTransport, Transport};
+pub use transport::{ChannelTransport, Transport};
+#[cfg(not(target_arch = "wasm32"))]
+pub use transport::StdioTransport;

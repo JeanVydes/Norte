@@ -95,6 +95,7 @@ impl McpClient {
     ///
     /// Returns a transport error when the process cannot be spawned and whatever
     /// [`McpClient::connect`] would return.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn connect_stdio(
         program: impl AsRef<std::ffi::OsStr>,
         args: &[String],

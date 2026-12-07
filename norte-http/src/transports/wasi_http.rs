@@ -137,6 +137,12 @@ impl WasiHttpTransport {
                 .and_then(|value| String::from_utf8(value.clone()).ok())
                 .filter(|value| !value.is_empty())
         });
+        let retry_after = headers
+            .get("retry-after")
+            .first()
+            .and_then(|value| String::from_utf8(value.clone()).ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(std::time::Duration::from_secs);
         let incoming = response
             .consume()
             .map_err(|()| transport("the host refused to consume the response"))?;
@@ -151,7 +157,7 @@ impl WasiHttpTransport {
             // built, so the caller sees what the provider said.
             let bytes = read_all(incoming).await.unwrap_or_default();
             let text = String::from_utf8_lossy(&bytes).into_owned();
-            return Err(crate::status::status_error(status, &text, None));
+            return Err(crate::status::status_error(status, &text, retry_after));
         }
         Ok(HttpResponse {
             head,
@@ -162,10 +168,11 @@ impl WasiHttpTransport {
 
 impl HttpTransport for WasiHttpTransport {
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
-        Box::pin(async move {
-            let sent = self.send_blocking(request);
-            sent.await
-        })
+        // The wait parks the thread, but the response is a plain value and the
+        // body is a boxed `Send` stream, so the future carries nothing the
+        // runtime cannot move.
+        let transport = *self;
+        Box::pin(async move { transport.send_blocking(request).await })
     }
 }
 
@@ -261,7 +268,7 @@ fn stream_error(error: StreamError) -> Error {
 /// Reads a response body to its end, under the shared cap.
 async fn read_all(incoming: IncomingBody) -> Result<Vec<u8>> {
     use futures_util::StreamExt as _;
-    let mut body: Pin<Box<dyn futures_core::Stream<Item = Result<Bytes>>>> =
+    let mut body: Pin<Box<dyn futures_core::Stream<Item = Result<Bytes>> + Send>> =
         Box::pin(read_incoming(incoming));
     let mut bytes = Vec::new();
     while let Some(chunk) = body.next().await {

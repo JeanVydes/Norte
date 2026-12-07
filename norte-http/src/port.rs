@@ -160,14 +160,10 @@ impl std::fmt::Debug for HttpResponse {
 
 /// The future a transport returns for one request.
 ///
-/// It is `Send` on a threaded runtime, and not on a single-threaded one: a
-/// browser's `JavaScript` objects are not `Send`, so a `Fetch` transport cannot
-/// promise it, while a native one can. The alias is what lets both exist under
-/// one trait without an unsound `unsafe impl Send`.
-#[cfg(target_family = "wasm")]
-pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + 'a>>;
-/// The future a transport returns for one request.
-#[cfg(not(target_family = "wasm"))]
+/// It is always `Send`: a transport that talks to a single-threaded runtime
+/// (a browser's `fetch`) keeps its `JavaScript` objects on a task of that
+/// thread and answers through a channel, which is `Send`. Promising it is what
+/// keeps an adapter's own futures `Send` on every target.
 pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
 
 /// Sends one request and answers with the response head and a streaming body.

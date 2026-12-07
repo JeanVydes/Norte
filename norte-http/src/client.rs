@@ -303,7 +303,7 @@ impl HttpClient {
                     Some(delay) => {
                         tracing::debug!(retries, delay = ?delay, "retrying HTTP connection");
                         tokio::time::sleep(delay).await;
-                        retries += 1;
+                        retries = retries.saturating_add(1);
                     }
                     None => {
                         return Err(match error {
@@ -355,19 +355,62 @@ async fn send(builder: RequestBuilder) -> Result<Response> {
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .and_then(parse_retry_after);
-    let text = response.text().await.unwrap_or_default();
+    let text =
+        String::from_utf8_lossy(&read_bounded(response).await.unwrap_or_default()).into_owned();
     Err(status_error(status, &text, retry_after))
 }
 
 async fn read_json(response: Response) -> Result<Value> {
-    let bytes = response.bytes().await.map_err(|error| transport(&error))?;
+    let bytes = read_bounded(response).await?;
     if bytes.is_empty() {
         return Ok(Value::Null);
     }
     serde_json::from_slice(&bytes).map_err(Error::from)
 }
 
+/// How much of a response body is read before it is refused: a hostile or
+/// broken server cannot make the client buffer without end.
+pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads a response body under [`MAX_RESPONSE_BYTES`].
+///
+/// # Errors
+///
+/// Returns a transport error when the body cannot be read, and a limit error
+/// when it is larger than the cap.
+async fn read_bounded(response: Response) -> Result<Vec<u8>> {
+    let mut body = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.chunk().await.map_err(|error| transport(&error))? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(Error::LimitExceeded {
+                what: "response body".to_owned(),
+                limit: MAX_RESPONSE_BYTES,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// The headers a provider names its request with, in the order they are tried.
+/// `OpenAI` (and the routers that copy it) use `x-request-id`, `Anthropic`
+/// `request-id`, and `Google` `x-goog-request-id`.
+const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
+
+/// The provider's request id, whichever of its usual headers carries it.
+fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    REQUEST_ID_HEADERS.iter().find_map(|name| {
+        headers
+            .get(*name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+    })
+}
+
 fn decode_sse(response: Response, status: u16, retry_count: u32) -> SseStream {
+    let provider_request_id = std::sync::Arc::new(request_id(response.headers()));
     Box::pin(futures_util::stream::unfold(
         Some((
             response.bytes_stream(),
@@ -375,49 +418,58 @@ fn decode_sse(response: Response, status: u16, retry_count: u32) -> SseStream {
             std::collections::VecDeque::<Result<SseEvent>>::new(),
             false,
         )),
-        move |state| async move {
-            let (mut stream, mut decoder, mut pending, mut attached_metadata) = state?;
-            loop {
-                if let Some(event) = pending.pop_front() {
-                    if event.is_err() {
-                        let event =
-                            event.map_err(|error| response_error(error, status, retry_count));
-                        return Some((event, None));
-                    }
-                    let mut event = event.expect("checked event");
-                    if !attached_metadata {
-                        event.response_status = Some(status);
-                        event.transport_retries = Some(retry_count);
-                        attached_metadata = true;
-                    }
-                    return Some((
-                        Ok(event),
-                        Some((stream, decoder, pending, attached_metadata)),
-                    ));
-                }
-                match stream.next().await {
-                    Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
-                    Some(Err(error)) => {
+        move |state| {
+            let provider_request_id = std::sync::Arc::clone(&provider_request_id);
+            async move {
+                let (mut stream, mut decoder, mut pending, mut attached_metadata) = state?;
+                loop {
+                    if let Some(event) = pending.pop_front() {
+                        let mut event = match event {
+                            Ok(event) => event,
+                            Err(error) => {
+                                let event = response_error(error, status, retry_count);
+                                return Some((Err(event), None));
+                            }
+                        };
+                        if !attached_metadata {
+                            event.response_status = Some(status);
+                            event.transport_retries = Some(retry_count);
+                            event.request_id.clone_from(provider_request_id.as_ref());
+                            attached_metadata = true;
+                        }
                         return Some((
-                            Err(response_error(transport(&error), status, retry_count)),
-                            None,
+                            Ok(event),
+                            Some((stream, decoder, pending, attached_metadata)),
                         ));
                     }
-                    None => {
-                        if let Err(error) = decoder.finish() {
-                            return Some((Err(response_error(error, status, retry_count)), None));
-                        }
-                        if !attached_metadata {
+                    match stream.next().await {
+                        Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
+                        Some(Err(error)) => {
                             return Some((
-                                Ok(SseEvent {
-                                    response_status: Some(status),
-                                    transport_retries: Some(retry_count),
-                                    ..SseEvent::default()
-                                }),
+                                Err(response_error(transport(&error), status, retry_count)),
                                 None,
                             ));
                         }
-                        return None;
+                        None => {
+                            if let Err(error) = decoder.finish() {
+                                return Some((
+                                    Err(response_error(error, status, retry_count)),
+                                    None,
+                                ));
+                            }
+                            if !attached_metadata {
+                                return Some((
+                                    Ok(SseEvent {
+                                        response_status: Some(status),
+                                        transport_retries: Some(retry_count),
+                                        request_id: provider_request_id.as_ref().clone(),
+                                        ..SseEvent::default()
+                                    }),
+                                    None,
+                                ));
+                            }
+                            return None;
+                        }
                     }
                 }
             }
@@ -575,190 +627,9 @@ fn error_message(body: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "client_tests.rs"]
-mod transport_tests;
+#[path = "../tests/unit/client_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn statuses_map_to_the_common_taxonomy() {
-        assert_eq!(kind_of(401), ProviderErrorKind::Authentication);
-        assert_eq!(kind_of(403), ProviderErrorKind::Permission);
-        assert_eq!(kind_of(404), ProviderErrorKind::NotFound);
-        assert_eq!(kind_of(429), ProviderErrorKind::RateLimited);
-        assert_eq!(kind_of(500), ProviderErrorKind::ServerError);
-        assert_eq!(kind_of(503), ProviderErrorKind::ServerError);
-        assert_eq!(kind_of(529), ProviderErrorKind::ModelOverloaded);
-        assert_eq!(kind_of(400), ProviderErrorKind::InvalidRequest);
-    }
-
-    #[test]
-    fn vendor_error_body_is_preserved() {
-        let body = r#"{"error":{"type":"rate_limit_error","message":"slow down"}}"#;
-        let error = status_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            body,
-            Some(Duration::from_secs(3)),
-        );
-        let Error::Provider(provider) = error else {
-            panic!("expected a provider error");
-        };
-        assert_eq!(provider.code.as_deref(), Some("rate_limit_error"));
-        assert_eq!(provider.message, "slow down");
-        assert_eq!(provider.retry_after, Some(Duration::from_secs(3)));
-        assert_eq!(provider.status, Some(429));
-    }
-
-    #[test]
-    fn a_retry_info_body_supplies_the_delay_without_a_header() {
-        let body = r#"{
-            "error": {
-                "code": 429,
-                "message": "quota exceeded",
-                "status": "RESOURCE_EXHAUSTED",
-                "details": [
-                    {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "RATE_LIMIT_EXCEEDED"},
-                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "19.104108766s"}
-                ]
-            }
-        }"#;
-        let error = status_error(StatusCode::TOO_MANY_REQUESTS, body, None);
-        assert_eq!(
-            error.retry_after(),
-            Some(Duration::from_secs_f64(19.104_108_766))
-        );
-
-        let with_header = status_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            body,
-            Some(Duration::from_secs(3)),
-        );
-        assert_eq!(with_header.retry_after(), Some(Duration::from_secs(3)));
-    }
-
-    #[test]
-    fn transient_kinds_are_the_ones_a_host_may_retry() {
-        assert!(is_transient(&status_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "",
-            None
-        )));
-        assert!(is_transient(&status_error(
-            StatusCode::BAD_GATEWAY,
-            "",
-            None
-        )));
-        assert!(!is_transient(&status_error(
-            StatusCode::UNAUTHORIZED,
-            "",
-            None
-        )));
-        assert!(!is_transient(&Error::InvalidInput("x".to_owned())));
-    }
-
-    #[test]
-    fn exhausted_quota_is_not_transient_but_a_rate_limit_is() {
-        let quota = status_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            r#"{"error":{"type":"insufficient_quota","message":"out of quota"}}"#,
-            None,
-        );
-        assert_eq!(
-            quota.provider_kind(),
-            Some(ProviderErrorKind::QuotaExceeded)
-        );
-        assert!(!is_transient(&quota));
-
-        let rate = status_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            r#"{"error":{"type":"rate_limit_exceeded","message":"slow down"}}"#,
-            None,
-        );
-        assert_eq!(rate.provider_kind(), Some(ProviderErrorKind::RateLimited));
-        assert!(is_transient(&rate));
-    }
-
-    #[test]
-    fn only_a_connection_that_never_reached_the_provider_is_retried() {
-        let client = HttpClient::new().expect("client");
-
-        let connect = transport_error("connect");
-        assert!(never_reached_provider(&connect));
-        assert_eq!(
-            client.backoff(0, &connect),
-            Some(Duration::from_millis(500))
-        );
-        assert_eq!(client.backoff(3, &connect), None, "the policy is exhausted");
-
-        let timeout = transport_error("timeout");
-        assert!(!never_reached_provider(&timeout));
-        assert_eq!(
-            client.backoff(0, &timeout),
-            None,
-            "the request may be running"
-        );
-
-        let rate_limit = status_error(StatusCode::TOO_MANY_REQUESTS, "", None);
-        assert_eq!(client.backoff(0, &rate_limit), None, "the host owns it");
-    }
-
-    #[test]
-    fn a_policy_without_retries_never_backs_off() {
-        let client = HttpClient::with_policy(TransportPolicy::without_retries()).expect("client");
-        assert_eq!(client.backoff(0, &transport_error("connect")), None);
-        assert_eq!(
-            client.policy().stream_idle_timeout,
-            TransportPolicy::default().stream_idle_timeout,
-            "no retries is not no timeouts"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_silent_stream_fails_instead_of_hanging() {
-        let stream: SseStream = Box::pin(futures_util::stream::pending());
-        let mut guarded = guard_idle(stream, Some(Duration::from_millis(10)));
-
-        let error = guarded
-            .next()
-            .await
-            .expect("an item")
-            .expect_err("the idle timeout fires");
-        assert_eq!(error.provider_kind(), Some(ProviderErrorKind::Transport));
-        assert!(!never_reached_provider(&error), "a stall is not retried");
-        assert!(guarded.next().await.is_none(), "and the stream ends there");
-    }
-
-    #[tokio::test]
-    async fn a_stream_that_keeps_sending_is_left_alone() {
-        let event = SseEvent {
-            event: Some("message".to_owned()),
-            data: "{}".to_owned(),
-            ..SseEvent::default()
-        };
-        let stream: SseStream = Box::pin(futures_util::stream::iter([Ok(event.clone())]));
-        let mut guarded = guard_idle(stream, Some(Duration::from_millis(10)));
-
-        let received = guarded.next().await.expect("an item").expect("no failure");
-        assert_eq!(received, event);
-        assert!(guarded.next().await.is_none());
-    }
-
-    fn transport_error(stage: &str) -> Error {
-        Error::provider(
-            ProviderError::new(ProviderErrorKind::Transport, "boom")
-                .with_extension(STAGE, Value::from(stage)),
-        )
-    }
-
-    fn kind_of(status: u16) -> ProviderErrorKind {
-        let error = status_error(StatusCode::from_u16(status).expect("status"), "", None);
-        error.provider_kind().expect("provider kind")
-    }
-
-    #[test]
-    fn client_builds() {
-        assert!(HttpClient::new().is_ok());
-    }
-}
+#[path = "../tests/unit/client/transport_tests.rs"]
+mod transport_tests;

@@ -8,18 +8,13 @@ use norte_openai::{OpenAiChat, WIRE_CHAT, capabilities_from_json};
 
 const OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 
-fn openrouter(model_id: &str, api_key: &str) -> OpenAiChat {
-    let provider = ProviderId::new("openrouter").expect("provider id");
-    let reference = ModelRef::new(provider.clone(), model_id.parse().expect("model id"));
-    let profile = VendorProfile::new(
-        provider,
-        WireFamily::new(WIRE_CHAT).expect("wire family"),
-        OPENROUTER_BASE,
-    )
-    .expect("profile")
-    .with_auth(AuthScheme::bearer(api_key))
-    .with_header("HTTP-Referer", "https://github.com/JeanVydes/Norte")
-    .with_header("X-Title", "Norte");
+fn openrouter(model_id: &str, api_key: &str) -> norte_core::Result<OpenAiChat> {
+    let provider = ProviderId::new("openrouter")?;
+    let reference = ModelRef::new(provider.clone(), model_id.parse()?);
+    let profile = VendorProfile::new(provider, WireFamily::new(WIRE_CHAT)?, OPENROUTER_BASE)?
+        .with_auth(AuthScheme::bearer(api_key))
+        .with_header("HTTP-Referer", "https://github.com/JeanVydes/Norte")
+        .with_header("X-Title", "Norte");
 
     let capabilities = Capabilities::builder()
         .input(Modality::Text)
@@ -29,12 +24,12 @@ fn openrouter(model_id: &str, api_key: &str) -> OpenAiChat {
         .max_context(200_000)
         .build();
 
-    OpenAiChat::new(reference, profile, capabilities).expect("model")
+    OpenAiChat::new(reference, profile, capabilities)
 }
 
 #[test]
 fn an_openrouter_model_is_an_openai_chat_profile() {
-    let model = openrouter("anthropic/claude-sonnet-4.5", "sk-or-v1-test");
+    let model = openrouter("anthropic/claude-sonnet-4.5", "sk-or-v1-test").expect("model");
 
     assert_eq!(model.reference().provider.as_str(), "openrouter");
     assert_eq!(

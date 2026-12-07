@@ -20,7 +20,7 @@ pub fn parse_retry_after(value: &str) -> Option<Duration> {
     }
     let target = parse_http_date(value)?;
     let now = chrono::Utc::now();
-    let delta = target - now;
+    let delta = target.signed_duration_since(now);
     if delta <= chrono::Duration::zero() {
         Some(Duration::ZERO)
     } else {
@@ -120,7 +120,7 @@ impl TransportPolicy {
             return None;
         }
         let factor = 1u32.checked_shl(retries.min(16)).unwrap_or(u32::MAX);
-        Some((self.base * factor).min(self.max))
+        Some(self.base.saturating_mul(factor).min(self.max))
     }
 }
 

@@ -19,7 +19,7 @@ pub(crate) fn char_window(line: &str, begin: usize, width: usize) -> (String, bo
             break;
         }
         window.push(ch);
-        taken += 1;
+        taken = taken.saturating_add(1);
     }
     (window, trailing)
 }
@@ -46,7 +46,7 @@ pub(crate) fn escape(text: &str) -> String {
     {
         return text.to_owned();
     }
-    let mut escaped = String::with_capacity(text.len() + 8);
+    let mut escaped = String::with_capacity(text.len().saturating_add(8));
     for ch in text.chars() {
         match ch {
             '\t' => escaped.push('\t'),

@@ -28,21 +28,21 @@ pub(in crate::browser) async fn navigate(
             limits.command_timeout(),
         )
         .await?;
-    if let Some(error) = response["errorText"].as_str() {
+    if let Some(error) = response.get("errorText").and_then(Value::as_str) {
         return Err(tool_fail_code(
             format!("navigation to {url} failed: {error}"),
             BrowserErrorCode::Navigation,
         ));
     }
     let mut load_note = "";
-    if let Some(loader_id) = response["loaderId"].as_str() {
+    if let Some(loader_id) = response.get("loaderId").and_then(Value::as_str) {
         let loader = loader_id.to_owned();
         let load_result = wait_for_event(
             &mut events,
             "Page.lifecycleEvent",
             |params: &Value| {
-                params["loaderId"].as_str() == Some(loader.as_str())
-                    && params["name"].as_str() == Some("load")
+                params.get("loaderId").and_then(Value::as_str) == Some(loader.as_str())
+                    && params.get("name").and_then(Value::as_str) == Some("load")
             },
             limits.load_timeout(),
         )

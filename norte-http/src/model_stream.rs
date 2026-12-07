@@ -35,6 +35,8 @@ pub fn decode_model_stream(
                             http_status: event.response_status,
                             retry_count: event.transport_retries,
                             resolved_model: None,
+                            provider_request_id: event.request_id.clone(),
+                            provider_response_id: None,
                         });
                     }
                     if has_transport_metadata && event.data.is_empty() {
@@ -197,6 +199,8 @@ mod tests {
                 http_status: Some(200),
                 retry_count: Some(2),
                 resolved_model: None,
+                provider_request_id: None,
+                provider_response_id: None,
             }
         );
         assert_eq!(

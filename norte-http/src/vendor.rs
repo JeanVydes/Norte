@@ -120,12 +120,17 @@ impl VendorProfile {
     /// Returns [`Error::InvalidInput`] when the joined `URL` is invalid.
     pub fn endpoint(&self, path: &str) -> Result<Url> {
         let mut base = self.base_url.clone();
-        if !base.path().ends_with('/') {
-            let with_slash = format!("{}/", base.path());
-            base.set_path(&with_slash);
+        // The base path is a prefix, not a directory: `v1` and `v1/` have to
+        // join `chat` the same way, or an endpoint loses a segment.
+        let mut segments = base.path_segments_mut().map_err(|()| {
+            Error::InvalidInput("endpoint: the base URL cannot be a base".to_owned())
+        })?;
+        segments.pop_if_empty();
+        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+            segments.push(segment);
         }
-        base.join(path.trim_start_matches('/'))
-            .map_err(|error| Error::InvalidInput(format!("endpoint: {error}")))
+        drop(segments);
+        Ok(base)
     }
 }
 

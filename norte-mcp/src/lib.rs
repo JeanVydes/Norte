@@ -48,6 +48,6 @@ pub use protocol::{
 };
 pub use server::McpServer;
 pub use tool::RemoteTool;
-pub use transport::{ChannelTransport, Transport};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::StdioTransport;
+pub use transport::{ChannelTransport, Transport};

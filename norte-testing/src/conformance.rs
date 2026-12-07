@@ -1,7 +1,78 @@
 use norte_core::{
     ContinuityFragment, ContinuityScope, ContinuitySemantics, EmbeddingInput, EmbeddingModel,
-    EmbeddingRequest, Model, ModelRef, Part, ReplayDecision, TextPart,
+    EmbeddingRequest, Error, Model, ModelRef, Part, ReplayDecision, TextPart,
 };
+
+/// The failure a conformance check reports: the first thing the model did that
+/// its contract forbids, with what was expected.
+#[derive(Debug, thiserror::Error)]
+pub enum Violation {
+    /// The model reported a different reference than the one it was built with.
+    #[error("the model reports {found}, not the reference it was built with ({expected})")]
+    Reference {
+        /// The reference the contract expects.
+        expected: ModelRef,
+        /// The one the model reports.
+        found: ModelRef,
+    },
+    /// The model declares no input modality, so it accepts nothing.
+    #[error("the model accepts no input modality")]
+    NoInput,
+    /// The model declares no output modality, so it produces nothing.
+    #[error("the model produces no output modality")]
+    NoOutput,
+    /// Building a token from the same wire state twice gave two tokens.
+    #[error("building a token from the same wire state is not deterministic")]
+    TokenNotDeterministic,
+    /// A token built for this model is not replayed for it.
+    #[error("a token built for this model is {0:?}, not replayed")]
+    NotReplayed(ReplayDecision),
+    /// Merging the same fragment twice gave two tokens.
+    #[error("merging the same fragment is not deterministic")]
+    MergeNotDeterministic,
+    /// A merged fragment is not in the merged payload.
+    #[error("the merged payload does not end with the fragment")]
+    MergeLostTheFragment,
+    /// The embedding model answered fewer vectors than it was given inputs.
+    #[error("the model answered {found} vector(s) for {expected} input(s)")]
+    WrongVectorCount {
+        /// The number of inputs.
+        expected: usize,
+        /// The number of vectors.
+        found: usize,
+    },
+    /// The vectors are not the input positions, in order.
+    #[error("the vector indices are {0:?}, not the input positions in order")]
+    IndicesNotPositions(Vec<u32>),
+    /// A vector is empty.
+    #[error("a vector is empty")]
+    EmptyVector,
+    /// The vectors do not all have the same width.
+    #[error("the vectors are not all the same width")]
+    RaggedWidths,
+    /// A vector does not have the width the model declares.
+    #[error("a vector is {found} wide, not the declared {expected}")]
+    WrongWidth {
+        /// The declared width.
+        expected: u32,
+        /// The vector's.
+        found: usize,
+    },
+    /// The model answered a different provider than it was built for.
+    #[error("the answer names provider {found}, not {expected}")]
+    WrongProvider {
+        /// The expected provider.
+        expected: String,
+        /// The answer's.
+        found: String,
+    },
+    /// The same request gave two answers.
+    #[error("the same request did not give the same answer")]
+    NotDeterministic,
+    /// The model itself failed.
+    #[error(transparent)]
+    Failed(#[from] Error),
+}
 
 /// Runs the [`Model`] contract every adapter must satisfy (FR-TEST-1).
 ///
@@ -9,39 +80,38 @@ use norte_core::{
 /// the determinism of its [`norte_core::ContinuityAdapter`], so it can run
 /// in the hermetic test suite against every wire.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when the model violates the contract.
-pub fn model_conformance(model: &dyn Model, expected: &ModelRef) {
-    assert_eq!(
-        model.reference(),
-        expected,
-        "the model must report the reference it was built with"
-    );
+/// Returns the first [`Violation`] of the contract, or the model's own failure.
+pub fn model_conformance(
+    model: &dyn Model,
+    expected: &ModelRef,
+) -> std::result::Result<(), Violation> {
+    if model.reference() != expected {
+        return Err(Violation::Reference {
+            expected: expected.clone(),
+            found: model.reference().clone(),
+        });
+    }
 
     let capabilities = model.capabilities();
-    assert!(
-        !capabilities.modalities.input.is_empty(),
-        "a model must accept at least one input modality"
-    );
-    assert!(
-        !capabilities.modalities.output.is_empty(),
-        "a model must produce at least one output modality"
-    );
+    if capabilities.modalities.input.is_empty() {
+        return Err(Violation::NoInput);
+    }
+    if capabilities.modalities.output.is_empty() {
+        return Err(Violation::NoOutput);
+    }
 
     let continuity = model.continuity();
     let wire = serde_json::json!({ "opaque": "state" });
-    let token = continuity.build(&wire).expect("build a continuity token");
-    assert_eq!(
-        token,
-        continuity.build(&wire).expect("build a continuity token"),
-        "building a token from the same wire state must be deterministic"
-    );
-    assert_eq!(
-        continuity.replay(expected, &[], &token),
-        ReplayDecision::Replay,
-        "a token built for this model must replay for it"
-    );
+    let token = continuity.build(&wire)?;
+    if token != continuity.build(&wire)? {
+        return Err(Violation::TokenNotDeterministic);
+    }
+    let decision = continuity.replay(expected, &[], &token);
+    if decision != ReplayDecision::Replay {
+        return Err(Violation::NotReplayed(decision));
+    }
 
     let fragment = ContinuityFragment::new(
         token.family.clone(),
@@ -50,17 +120,14 @@ pub fn model_conformance(model: &dyn Model, expected: &ModelRef) {
         ContinuitySemantics::Append,
         b"tail".to_vec(),
     );
-    let merged = continuity
-        .merge(Some(token.clone()), fragment.clone())
-        .expect("merge a fragment");
-    assert_eq!(
-        merged,
-        continuity
-            .merge(Some(token), fragment)
-            .expect("merge a fragment"),
-        "merging the same fragment must be deterministic"
-    );
-    assert!(merged.payload().ends_with(b"tail"));
+    let merged = continuity.merge(Some(token.clone()), fragment.clone())?;
+    if merged != continuity.merge(Some(token), fragment)? {
+        return Err(Violation::MergeNotDeterministic);
+    }
+    if !merged.payload().ends_with(b"tail") {
+        return Err(Violation::MergeLostTheFragment);
+    }
+    Ok(())
 }
 
 /// Runs the [`EmbeddingModel`] contract every embedding adapter must satisfy.
@@ -70,56 +137,74 @@ pub fn model_conformance(model: &dyn Model, expected: &ModelRef) {
 /// and that the vectors come back ordered by them however the vendor sent
 /// them.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when the model violates the contract.
-pub async fn embedding_conformance(model: &dyn EmbeddingModel, expected: &ModelRef) {
-    assert_eq!(
-        model.reference(),
-        expected,
-        "the model must report the reference it was built with"
-    );
+/// Returns the first [`Violation`] of the contract, or the model's own failure.
+pub async fn embedding_conformance(
+    model: &dyn EmbeddingModel,
+    expected: &ModelRef,
+) -> std::result::Result<(), Violation> {
+    if model.reference() != expected {
+        return Err(Violation::Reference {
+            expected: expected.clone(),
+            found: model.reference().clone(),
+        });
+    }
     let capabilities = model.capabilities();
-    assert!(
-        !capabilities.modalities.input.is_empty(),
-        "an embedding model must accept at least one input modality"
-    );
+    if capabilities.modalities.input.is_empty() {
+        return Err(Violation::NoInput);
+    }
 
     let inputs: Vec<EmbeddingInput> = ["first", "second", "third"]
         .into_iter()
         .map(|text| vec![Part::Text(TextPart::new(text))])
         .collect();
     let request = EmbeddingRequest::new(expected.clone(), inputs);
-    let answer = model.embed(request.clone()).await.expect("embed the inputs");
+    let answer = model.embed(request.clone()).await?;
 
-    assert_eq!(
-        answer.embeddings.len(),
-        3,
-        "one vector per input, no more and no fewer"
-    );
+    if answer.embeddings.len() != 3 {
+        return Err(Violation::WrongVectorCount {
+            expected: 3,
+            found: answer.embeddings.len(),
+        });
+    }
     let indices: Vec<u32> = answer.embeddings.iter().map(|entry| entry.index).collect();
-    assert_eq!(
-        indices,
-        vec![0, 1, 2],
-        "the indices are the input positions, in order"
-    );
-    assert!(
-        answer.embeddings.iter().all(|entry| !entry.vector.is_empty()),
-        "an empty vector is not an embedding"
-    );
+    if indices != [0, 1, 2] {
+        return Err(Violation::IndicesNotPositions(indices));
+    }
+    if answer
+        .embeddings
+        .iter()
+        .any(|entry| entry.vector.is_empty())
+    {
+        return Err(Violation::EmptyVector);
+    }
     let widths: std::collections::BTreeSet<usize> = answer
         .embeddings
         .iter()
         .map(|entry| entry.vector.len())
         .collect();
-    assert_eq!(widths.len(), 1, "every vector has the same width");
-    if let Some(fixed) = capabilities.dimensions {
-        assert_eq!(widths.iter().next().copied(), Some(fixed as usize));
+    if widths.len() != 1 {
+        return Err(Violation::RaggedWidths);
     }
-    assert_eq!(answer.model.provider, expected.provider);
+    if let (Some(fixed), Some(width)) = (capabilities.dimensions, widths.iter().next()) {
+        if usize::try_from(fixed).ok() != Some(*width) {
+            return Err(Violation::WrongWidth {
+                expected: fixed,
+                found: *width,
+            });
+        }
+    }
+    if answer.model.provider != expected.provider {
+        return Err(Violation::WrongProvider {
+            expected: expected.provider.to_string(),
+            found: answer.model.provider.to_string(),
+        });
+    }
 
-    // The same request is the same answer, index for index: a stable prefix is
-    // what a provider cache and a test both depend on.
-    let again = model.embed(request).await.expect("embed again");
-    assert_eq!(again.embeddings, answer.embeddings, "embedding must be deterministic");
+    let again = model.embed(request).await?;
+    if again.embeddings != answer.embeddings {
+        return Err(Violation::NotDeterministic);
+    }
+    Ok(())
 }

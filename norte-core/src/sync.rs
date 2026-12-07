@@ -11,5 +11,5 @@ pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-#[path = "sync_tests.rs"]
+#[path = "../tests/unit/sync_tests.rs"]
 mod tests;

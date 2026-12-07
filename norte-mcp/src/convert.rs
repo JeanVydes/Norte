@@ -16,7 +16,7 @@ use norte_core::{
 };
 
 use crate::error::{McpError, McpResult};
-use crate::protocol::{CallToolResult, ContentBlock, ResourceContents};
+use crate::protocol::{CallToolResult, ContentBlock, ContentKind, ResourceContents};
 
 /// Converts a `tools/call` result into the core tool envelope.
 ///
@@ -58,18 +58,18 @@ pub(crate) fn output_to_result(output: ToolOutput) -> CallToolResult {
 /// Returns a protocol error for a malformed known block and a base64 error when
 /// an inline payload cannot be decoded.
 pub(crate) fn content_to_part(block: ContentBlock) -> McpResult<Option<Part>> {
-    match block.kind.as_str() {
-        "text" => Ok(Some(Part::Text(TextPart::new(
+    match block.kind {
+        ContentKind::Text => Ok(Some(Part::Text(TextPart::new(
             block.text.unwrap_or_default(),
         )))),
-        "image" => Ok(Some(Part::Media(base64_media(MediaKind::Image, &block)?))),
-        "audio" => Ok(Some(Part::Media(base64_media(MediaKind::Audio, &block)?))),
-        "resource" => match block.resource {
+        ContentKind::Image => Ok(Some(Part::Media(base64_media(MediaKind::Image, &block)?))),
+        ContentKind::Audio => Ok(Some(Part::Media(base64_media(MediaKind::Audio, &block)?))),
+        ContentKind::Resource => match block.resource {
             Some(contents) => Ok(Some(resource_to_part(contents)?)),
             None => Ok(None),
         },
-        "resource_link" => Ok(Some(resource_link_to_part(&block))),
-        _ => Ok(Some(Part::Extension(ExtensionPart {
+        ContentKind::ResourceLink => Ok(Some(resource_link_to_part(&block))),
+        ContentKind::Other(_) => Ok(Some(Part::Extension(ExtensionPart {
             namespace: "mcp".to_owned(),
             data: serde_json::to_value(&block)?,
         }))),
@@ -212,8 +212,8 @@ mod tests {
         }
         let back = output_to_result(output);
         assert_eq!(back.content.len(), 2);
-        assert_eq!(back.content[0].kind, "text");
-        assert_eq!(back.content[1].kind, "image");
+        assert_eq!(back.content[0].kind, ContentKind::Text);
+        assert_eq!(back.content[1].kind, ContentKind::Image);
     }
 
     #[test]

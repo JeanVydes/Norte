@@ -1,5 +1,6 @@
 mod request;
 mod stream;
+mod types;
 
 #[cfg(feature = "fuzz")]
 #[doc(hidden)]
@@ -11,7 +12,7 @@ use norte_core::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Quirk, VendorProfile};
+use norte_http::{Quirk, Quirks, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_RESPONSES;
@@ -97,6 +98,21 @@ impl OpenAiResponses {
     /// cache keys are omitted for `NoPromptCacheKey`; explicit cache-key
     /// extensions are rejected instead.
     pub fn request_body(&self, request: &ModelRequest) -> Result<Value> {
+        self.request_body_with_quirks(request, self.profile.quirks())
+    }
+
+    /// The exact JSON body for `request`, with `quirks` applied as if the
+    /// profile declared them. `request_body` is this with the profile's own.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error when a part cannot be expressed on this wire, or a
+    /// capability error when a field the quirks forbid was requested.
+    pub fn request_body_with_quirks(
+        &self,
+        request: &ModelRequest,
+        quirks: &Quirks,
+    ) -> Result<Value> {
         self.capabilities.check_request(&self.reference, request)?;
         if matches!(request.reasoning, norte_core::ReasoningRequest::Budget(_)) {
             return Err(norte_core::Error::Capability {
@@ -124,12 +140,7 @@ impl OpenAiResponses {
                 SupportedParam::MaxOutputTokens,
             ],
         )?;
-        request::build_with_quirks(
-            &self.reference,
-            &self.continuity,
-            self.profile.quirks(),
-            request,
-        )
+        request::build_with_quirks(&self.reference, &self.continuity, quirks, request)
     }
 }
 
@@ -162,7 +173,6 @@ impl Model for OpenAiResponses {
                 .to_owned(),
         })
     }
-
 }
 
 impl OpenAiResponses {

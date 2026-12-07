@@ -76,7 +76,7 @@ pub use media_adapter::{MediaAdapter, ProviderFiles};
 pub use media_image::{ImageOutput, ImagePreprocessor};
 pub use model::{
     ContinuityAdapter, GenerationParams, MAX_TOP_LOGPROBS, Model, ModelRequest, ModelStream,
-    PARTIAL_TOOLS_KEY, SESSION_EXTENSION, StreamLimits, TURN_OPTIONS_KEY, TurnOptions,
+    PARTIAL_TOOLS_KEY, SESSION_EXTENSION, StreamLimits, TURN_OPTIONS_KEY, ToolChoice, TurnOptions,
     splice_vendor_extensions,
 };
 pub use norte_macros::tool;

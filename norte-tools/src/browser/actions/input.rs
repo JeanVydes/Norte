@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use norte_core::{Error, Result};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::super::cdp::CdpSession;
@@ -101,11 +101,20 @@ pub(in crate::browser) async fn press_key(
     }
     let mut down = key_event(key);
     if matches!(key, BrowserKey::Enter | BrowserKey::Space) {
-        down["text"] = json!(if key == BrowserKey::Enter { "\r" } else { " " });
+        if let Value::Object(fields) = &mut down {
+            fields.insert(
+                "text".to_owned(),
+                json!(if key == BrowserKey::Enter { "\r" } else { " " }),
+            );
+        }
     }
-    down["type"] = json!("keyDown");
+    if let Value::Object(fields) = &mut down {
+        fields.insert("type".to_owned(), json!("keyDown"));
+    }
     let mut up = key_event(key);
-    up["type"] = json!("keyUp");
+    if let Value::Object(fields) = &mut up {
+        fields.insert("type".to_owned(), json!("keyUp"));
+    }
     session
         .send("Input.dispatchKeyEvent", down, timeout)
         .await?;

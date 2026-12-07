@@ -148,5 +148,5 @@ pub fn browser_tool() -> Arc<dyn AnyFunction> {
 }
 
 #[cfg(test)]
-#[path = "tool_tests.rs"]
+#[path = "../../tests/unit/browser/tool_tests.rs"]
 mod tests;

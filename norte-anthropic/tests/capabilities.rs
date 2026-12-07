@@ -7,19 +7,18 @@ use norte_core::{
 };
 use norte_http::{Quirk, VendorProfile};
 
-fn adapter(capabilities: Capabilities) -> (AnthropicMessages, ModelRef) {
-    let model = ModelRef::new("example".parse().unwrap(), "model".parse().unwrap());
+fn adapter(capabilities: Capabilities) -> norte_core::Result<(AnthropicMessages, ModelRef)> {
+    let model = ModelRef::new("example".parse()?, "model".parse()?);
     let profile = VendorProfile::new(
         model.provider.clone(),
-        WIRE_MESSAGES.parse().unwrap(),
+        WIRE_MESSAGES.parse()?,
         "https://example.invalid",
-    )
-    .unwrap()
+    )?
     .with_quirk(Quirk::NoPromptCacheBreakpoints);
-    (
-        AnthropicMessages::new(model.clone(), profile, capabilities).unwrap(),
+    Ok((
+        AnthropicMessages::new(model.clone(), profile, capabilities)?,
         model,
-    )
+    ))
 }
 
 #[test]
@@ -36,7 +35,8 @@ fn complete_declarations_reject_unsupported_parameters_before_encoding() {
         generation.support(SupportedParam::Seed),
         ParameterSupport::Unsupported
     );
-    let (adapter, model) = adapter(Capabilities::builder().generation(generation).build());
+    let (adapter, model) =
+        adapter(Capabilities::builder().generation(generation).build()).expect("adapter");
     let mut request = ModelRequest::new(model, vec![Message::user("hello")]);
     request.params.temperature = Some(0.5);
     assert!(
@@ -50,7 +50,8 @@ fn model_support_does_not_make_an_unmapped_wire_parameter_sendable() {
         supported: [SupportedParam::Seed].into(),
         complete: true,
     };
-    let (adapter, model) = adapter(Capabilities::builder().generation(generation).build());
+    let (adapter, model) =
+        adapter(Capabilities::builder().generation(generation).build()).expect("adapter");
     let mut request = ModelRequest::new(model, vec![Message::user("hello")]);
     request.params.seed = Some(42);
     assert!(
@@ -67,7 +68,7 @@ fn partial_declarations_keep_unknown_sampling_and_quirks_omit_automatic_markers(
         caps.generation.support(SupportedParam::Temperature),
         ParameterSupport::Unknown
     );
-    let (adapter, model) = adapter(caps);
+    let (adapter, model) = adapter(caps).expect("adapter");
     let mut request = ModelRequest::new(
         model,
         vec![Message::system("rules"), Message::user("hello")],
@@ -76,12 +77,14 @@ fn partial_declarations_keep_unknown_sampling_and_quirks_omit_automatic_markers(
     request.params.temperature = Some(0.5);
     request.params.output_schema =
         Some(serde_json::json!({"type":"object","additionalProperties":false}));
-    let body = adapter.request_body(&request).unwrap();
+    let body = adapter.request_body(&request).expect("body");
     assert!(body["system"][0].get("cache_control").is_none());
     assert_eq!(body["temperature"], 0.5);
     assert_eq!(body["output_config"]["format"]["type"], "json_schema");
     request.extensions.insert(
-        format!("{WIRE_MESSAGES}:cache_control").parse().unwrap(),
+        format!("{WIRE_MESSAGES}:cache_control")
+            .parse()
+            .expect("key"),
         serde_json::json!({"type":"ephemeral"}),
     );
     assert!(

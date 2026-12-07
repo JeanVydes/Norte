@@ -5,17 +5,17 @@
 // filesystem, no process and no TCP socket. The text handling and the
 // request/limit types stay available everywhere.
 #[cfg(not(target_arch = "wasm32"))]
-mod fs;
-#[cfg(not(target_arch = "wasm32"))]
-mod text;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod edit;
 #[cfg(not(target_arch = "wasm32"))]
+mod fs;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod read;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shell;
+#[cfg(not(target_arch = "wasm32"))]
+mod text;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod write;
 
@@ -36,8 +36,8 @@ pub use read::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use shell::{
-    PlainShellRenderer, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest,
-    ShellTool, shell_tool,
+    CommandRunner, LocalRunner, PlainShellRenderer, ShellCode, ShellLimits, ShellOutput,
+    ShellRenderer, ShellRequest, ShellTool, Spawned, Terminator, shell_tool,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use write::{WriteCode, WriteOutput, WriteRequest, WriteTool, write_tool};

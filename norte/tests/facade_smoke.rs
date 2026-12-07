@@ -56,9 +56,8 @@ mod tests {
             .input(Modality::Text)
             .output(Modality::Text)
             .build();
-        let model =
-            norte::presets::openai_responses("gpt-5", "sk-test", capabilities.clone())
-                .expect("a model");
+        let model = norte::presets::openai_responses("gpt-5", "sk-test", capabilities.clone())
+            .expect("a model");
         let model: &dyn Model = &model;
         assert_eq!(model.reference().to_string(), "openai/gpt-5");
         assert_eq!(model.capabilities(), &capabilities);

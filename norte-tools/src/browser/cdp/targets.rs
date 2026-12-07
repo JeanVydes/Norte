@@ -105,8 +105,12 @@ pub(in crate::browser) fn encode_query(value: &str) -> String {
             encoded.push(char::from(byte));
         } else {
             encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 0x0F)]));
+            let high = usize::from(byte >> 4);
+            let low = usize::from(byte & 0x0F);
+            if let (Some(high), Some(low)) = (HEX.get(high), HEX.get(low)) {
+                encoded.push(char::from(*high));
+                encoded.push(char::from(*low));
+            }
         }
     }
     encoded
@@ -136,12 +140,14 @@ pub(in crate::browser) async fn open_tab(
         .json()
         .await
         .map_err(|error| tool_fail(format!("Invalid new tab response: {error}")))?;
+    let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
     Ok(Tab {
-        id: value["id"].as_str().unwrap_or_default().to_owned(),
-        title: value["title"].as_str().unwrap_or_default().to_owned(),
-        url: value["url"].as_str().unwrap_or_default().to_owned(),
-        ws_url: value["webSocketDebuggerUrl"]
-            .as_str()
+        id: field("id").to_owned(),
+        title: field("title").to_owned(),
+        url: field("url").to_owned(),
+        ws_url: value
+            .get("webSocketDebuggerUrl")
+            .and_then(Value::as_str)
             .ok_or_else(|| tool_fail("No webSocketDebuggerUrl in the new tab".to_owned()))?
             .to_owned(),
     })

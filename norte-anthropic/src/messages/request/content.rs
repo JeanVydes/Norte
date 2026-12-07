@@ -1,0 +1,199 @@
+//! How a message's parts become this wire's content blocks.
+
+use super::{
+    AnthropicContinuity, Block, CacheTtl, CallIndex, Message, Part, Result, Role, TextBlock,
+    TextKind, ToolUseBlock, ToolUseKind, Value, WireMessage, WireRole, boundary_at, cache_control,
+    media_block, tool_result_block, vendor_call,
+};
+
+pub(super) fn system_blocks(messages: &[Message], boundaries: &[u32], ttl: CacheTtl) -> Vec<Block> {
+    messages
+        .iter()
+        .enumerate()
+        .map(|(position, message)| {
+            Block::Text(TextBlock {
+                kind: TextKind::Text,
+                text: message.text(),
+                cache_control: boundary_at(boundaries, position).then(|| cache_control(ttl)),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn build_messages(
+    continuity: &AnthropicContinuity,
+    calls: &CallIndex,
+    messages: &[Message],
+    offset: usize,
+    boundaries: &[u32],
+    ttl: CacheTtl,
+) -> Result<Vec<WireMessage>> {
+    let mut out = Vec::new();
+    for (position, message) in messages.iter().enumerate() {
+        let mark = boundary_at(boundaries, offset.saturating_add(position));
+        push_message(continuity, calls, message, mark, ttl, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// The Anthropic role policy (FR-ROLE-2).
+///
+/// Leading `System`/`Developer` messages become the top-level `system` field.
+/// A `System`/`Developer` message that appears mid-conversation is rendered as a
+/// `user` turn carrying the instruction text verbatim; consecutive same-role
+/// turns stay distinct so cache boundaries remain addressable. This is how a
+/// mid-run instruction update reaches the model.
+pub(super) fn push_message(
+    continuity: &AnthropicContinuity,
+    calls: &CallIndex,
+    message: &Message,
+    mark: bool,
+    ttl: CacheTtl,
+    out: &mut Vec<WireMessage>,
+) -> Result<()> {
+    match message.role {
+        Role::Assistant => push_assistant(continuity, calls, message, mark, ttl, out),
+        _ => push_user(continuity, calls, message, mark, ttl, out),
+    }
+}
+
+pub(super) fn push_user(
+    continuity: &AnthropicContinuity,
+    calls: &CallIndex,
+    message: &Message,
+    mark: bool,
+    ttl: CacheTtl,
+    out: &mut Vec<WireMessage>,
+) -> Result<()> {
+    let mut blocks = Vec::new();
+    for part in &message.parts {
+        match part {
+            Part::Text(text) => blocks.push(Block::Text(text_block(&text.text))),
+            Part::Refusal(refusal) => blocks.push(Block::Text(text_block(&refusal.text))),
+            Part::Media(media) => blocks.push(media_block(media)?),
+            Part::ToolResult(result) => {
+                blocks.push(Block::ToolResult(tool_result_block(calls, result)?));
+            }
+            Part::ProviderToolResult(result) => {
+                if let Some(token) = &result.continuity {
+                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                }
+            }
+            Part::Extension(extension) if extension.namespace.starts_with("anthropic") => {
+                blocks.push(Block::Vendor(extension.data.clone()));
+            }
+            _ => {}
+        }
+    }
+    push_blocks(WireRole::User, blocks, mark, ttl, out);
+    Ok(())
+}
+
+pub(super) fn push_assistant(
+    continuity: &AnthropicContinuity,
+    calls: &CallIndex,
+    message: &Message,
+    mark: bool,
+    ttl: CacheTtl,
+    out: &mut Vec<WireMessage>,
+) -> Result<()> {
+    let mut blocks = Vec::new();
+    for part in &message.parts {
+        match part {
+            Part::Reasoning(reasoning) => {
+                if let Some(token) = &reasoning.continuity {
+                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                }
+            }
+            Part::Text(text) => blocks.push(Block::Text(text_block(&text.text))),
+            Part::Refusal(refusal) => blocks.push(Block::Text(text_block(&refusal.text))),
+            Part::Media(media) => blocks.push(media_block(media)?),
+            Part::ToolCall(call) => blocks.push(Block::ToolUse(ToolUseBlock {
+                kind: ToolUseKind::ToolUse,
+                id: vendor_call(calls, call.call_id),
+                name: call.name.to_string(),
+                input: call.arguments.clone(),
+                cache_control: None,
+            })),
+            Part::ProviderToolCall(call) => {
+                if let Some(token) = &call.continuity {
+                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                }
+            }
+            Part::ProviderToolResult(result) => {
+                if let Some(token) = &result.continuity {
+                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                }
+            }
+            Part::Extension(extension) if extension.namespace.starts_with("anthropic") => {
+                blocks.push(Block::Vendor(extension.data.clone()));
+            }
+            _ => {}
+        }
+    }
+    push_blocks(WireRole::Assistant, blocks, mark, ttl, out);
+    Ok(())
+}
+
+/// One text block, with no cache breakpoint: a breakpoint is placed on the
+/// last block of a marked turn, not on each one.
+pub(super) fn text_block(text: &str) -> TextBlock {
+    TextBlock {
+        kind: TextKind::Text,
+        text: text.to_owned(),
+        cache_control: None,
+    }
+}
+
+pub(super) fn push_blocks(
+    role: WireRole,
+    mut blocks: Vec<Block>,
+    mark: bool,
+    ttl: CacheTtl,
+    out: &mut Vec<WireMessage>,
+) {
+    if blocks.is_empty() {
+        return;
+    }
+    if mark {
+        mark_last_cacheable(&mut blocks, ttl);
+    }
+    out.push(WireMessage {
+        role,
+        content: blocks,
+    });
+}
+
+/// Places the cache breakpoint on the last block Anthropic may cache.
+///
+/// Thinking blocks cannot carry `cache_control`; when a boundary lands on an
+/// assistant turn that ends in one, walk back to the text, tool call or tool
+/// result that precedes it. The thinking block is still inside the cached
+/// prefix, which is what keeps the continuity and the cache aligned.
+pub(super) fn mark_last_cacheable(blocks: &mut [Block], ttl: CacheTtl) {
+    for block in blocks.iter_mut().rev() {
+        let marker = cache_control(ttl);
+        match block {
+            Block::Text(text) => text.cache_control = Some(marker),
+            Block::ToolUse(call) => call.cache_control = Some(marker),
+            Block::ToolResult(result) => result.cache_control = Some(marker),
+            Block::Image(image) => image.cache_control = Some(marker),
+            Block::Document(document) => document.cache_control = Some(marker),
+            Block::Vendor(value) => {
+                let kind = value.get("type").and_then(Value::as_str);
+                if matches!(kind, Some("thinking" | "redacted_thinking")) {
+                    continue;
+                }
+                // A vendor block is replayed verbatim, so its breakpoint is
+                // written into the object it already is.
+                if let Value::Object(fields) = value {
+                    fields.insert(
+                        "cache_control".to_owned(),
+                        serde_json::to_value(marker).unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        return;
+    }
+}

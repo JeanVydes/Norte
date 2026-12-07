@@ -35,10 +35,8 @@ pub enum SupportedParam {
     /// Logit bias.
     LogitBias,
     /// Maximum output tokens.
-    #[serde(alias = "max_tokens")]
     MaxOutputTokens,
     /// Stop sequences.
-    #[serde(alias = "stop")]
     StopSequences,
     /// Random seed.
     Seed,

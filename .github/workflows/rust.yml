@@ -51,6 +51,50 @@ jobs:
       - name: Check against the declared MSRV
         run: cargo check --workspace --all-targets
 
+  generated-docs:
+    name: Generated Docs Freshness (AGENTS.md 15)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Regenerate and fail on drift
+        run: bash scripts/gen-docs.sh --check
+
+  file-length:
+    name: File Length (AGENTS.md 5)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every source file
+        run: bash scripts/check-file-length.sh
+
+  deny:
+    name: Licenses, Advisories and Bans (AGENTS.md 16)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Run cargo deny
+        run: cargo deny check
+
+  unused-deps:
+    name: Unused Dependencies (AGENTS.md 16)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+      - name: Run cargo machete
+        run: cargo machete
+
   deps:
     name: Dependency Rule (NFR-ARCH-1)
     runs-on: ubuntu-latest
@@ -174,6 +218,10 @@ jobs:
       - fmt
       - clippy
       - msrv
+      - generated-docs
+      - file-length
+      - deny
+      - unused-deps
       - deps
       - test
       - docs
@@ -186,6 +234,10 @@ jobs:
              [[ "${{ needs.clippy.result }}" != "success" ]] || \
              [[ "${{ needs.msrv.result }}" != "success" ]] || \
              [[ "${{ needs.deps.result }}" != "success" ]] || \
+             [[ "${{ needs.generated-docs.result }}" != "success" ]] || \
+             [[ "${{ needs.file-length.result }}" != "success" ]] || \
+             [[ "${{ needs.deny.result }}" != "success" ]] || \
+             [[ "${{ needs.unused-deps.result }}" != "success" ]] || \
              [[ "${{ needs.test.result }}" != "success" ]] || \
              [[ "${{ needs.docs.result }}" != "success" ]] || \
              [[ "${{ needs.fuzz.result }}" != "success" ]] || \

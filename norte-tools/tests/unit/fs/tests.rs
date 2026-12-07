@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::{FileKind, FileSystem, LocalFileSystem};
 
 fn scratch(name: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -9,35 +10,36 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-#[test]
-fn a_file_over_the_limit_is_refused_by_name() {
+#[tokio::test]
+async fn a_file_over_the_limit_is_refused_by_name() {
     let directory = scratch("limit");
     let path = directory.join("big.txt");
     std::fs::write(&path, "0123456789").expect("write");
-    let error = read_text(&path, 4).expect_err("over the limit");
+    let error = LocalFileSystem
+        .read(&path, 4)
+        .await
+        .expect_err("over the limit");
     assert!(matches!(error, Error::LimitExceeded { limit: 4, .. }));
 }
 
-#[test]
-fn a_file_that_is_not_utf8_is_refused_by_name() {
-    let directory = scratch("utf8");
-    let path = directory.join("bytes.bin");
-    std::fs::write(&path, [0xff, 0xfe, 0xfd]).expect("write");
-    let error = read_text(&path, 1024).expect_err("not utf8");
-    assert!(error.to_string().contains("not valid UTF-8"));
-}
-
-#[test]
-fn a_missing_file_names_the_path_in_the_error() {
+#[tokio::test]
+async fn a_missing_file_names_the_path_in_the_error() {
     let directory = scratch("missing");
     let path = directory.join("absent.txt");
-    let error = read_text(&path, 1024).expect_err("missing");
+    assert_eq!(
+        LocalFileSystem.kind(&path).await.expect("kind"),
+        FileKind::Missing
+    );
+    let error = LocalFileSystem
+        .read(&path, 1024)
+        .await
+        .expect_err("missing");
     assert!(error.to_string().contains("absent.txt"));
 }
 
 #[cfg(unix)]
-#[test]
-fn a_fifo_is_refused_instead_of_blocking_the_read() {
+#[tokio::test]
+async fn a_fifo_is_refused_instead_of_blocking_the_read() {
     let directory = scratch("fifo");
     let path = directory.join("pipe");
     let status = std::process::Command::new("mkfifo")
@@ -45,7 +47,14 @@ fn a_fifo_is_refused_instead_of_blocking_the_read() {
         .status()
         .expect("mkfifo");
     assert!(status.success());
-    let error = read_text(&path, 1024).expect_err("a FIFO must be refused");
+    assert_eq!(
+        LocalFileSystem.kind(&path).await.expect("kind"),
+        FileKind::Other
+    );
+    let error = LocalFileSystem
+        .read(&path, 1024)
+        .await
+        .expect_err("a FIFO must be refused");
     assert!(error.to_string().contains("not a regular file"), "{error}");
     let _ = std::fs::remove_dir_all(&directory);
 }

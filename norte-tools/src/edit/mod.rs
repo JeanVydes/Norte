@@ -19,7 +19,8 @@ use norte_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::fs::{io_error, read_bytes, read_text, write_atomic};
+use crate::files::{FileSystem, LocalFileSystem};
+use crate::fs::io_error;
 use crate::text::{clip, escape};
 
 mod matching;
@@ -344,6 +345,7 @@ impl Default for EditLimits {
 )]
 pub struct EditTool {
     limits: EditLimits,
+    files: Arc<dyn FileSystem>,
 }
 
 impl EditTool {
@@ -352,7 +354,17 @@ impl EditTool {
     pub fn new() -> Self {
         Self {
             limits: EditLimits::default(),
+            files: Arc::new(LocalFileSystem),
         }
+    }
+
+    /// Sets where the files live.
+    ///
+    /// The default is [`LocalFileSystem`], the files of this host.
+    #[must_use]
+    pub fn with_file_system(mut self, files: Arc<dyn FileSystem>) -> Self {
+        self.files = files;
+        self
     }
 
     /// Sets the bounds on what may be edited.
@@ -368,9 +380,16 @@ impl EditTool {
         ToolDeclaration::new(Self::NAME, Self::DESCRIPTION, Arc::new(self))
     }
 
-    fn run(&self, request: &EditRequest) -> Result<ToolOutput> {
+    async fn run(&self, request: &EditRequest) -> Result<ToolOutput> {
         validate(request, &self.limits)?;
-        let before = read_text(&request.path, self.limits.max_file_bytes)?;
+        let before = String::from_utf8(
+            self.files
+                .read(&request.path, self.limits.max_file_bytes)
+                .await?,
+        )
+        .map_err(|_| {
+            Error::InvalidInput(format!("{} is not valid UTF-8", request.path.display()))
+        })?;
         let before_digest = Digest::of(before.as_bytes());
         let request_digest = Digest::of_json(&serde_json::to_value(request)?);
         let Attempt {
@@ -381,8 +400,14 @@ impl EditTool {
         } = self.apply(&before, request);
         let changed = content != before;
         if changed {
-            ensure_unchanged(&request.path, &before_digest, self.limits.max_file_bytes)?;
-            write_atomic(&request.path, content.as_bytes())?;
+            ensure_unchanged(
+                &*self.files,
+                &request.path,
+                &before_digest,
+                self.limits.max_file_bytes,
+            )
+            .await?;
+            self.files.write(&request.path, content.as_bytes()).await?;
         }
         let code = if failures.is_empty() {
             if changed {
@@ -462,7 +487,7 @@ impl Default for EditTool {
 #[async_trait::async_trait]
 impl FnExecutor<EditRequest, ToolOutput> for EditTool {
     async fn call(&self, request: EditRequest) -> Result<ToolOutput> {
-        self.run(&request)
+        self.run(&request).await
     }
 }
 
@@ -572,8 +597,13 @@ impl Budget {
 /// What it buys is detection — a version that is no longer there is not
 /// silently overwritten — and what the model is told is to read the file again,
 /// never that the edit landed.
-fn ensure_unchanged(path: &std::path::Path, before: &Digest, max_bytes: usize) -> Result<()> {
-    let now = Digest::of(&read_bytes(path, max_bytes)?);
+async fn ensure_unchanged(
+    files: &dyn FileSystem,
+    path: &std::path::Path,
+    before: &Digest,
+    max_bytes: usize,
+) -> Result<()> {
+    let now = Digest::of(&files.read(path, max_bytes).await?);
     if now == *before {
         return Ok(());
     }

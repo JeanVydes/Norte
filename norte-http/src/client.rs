@@ -7,7 +7,9 @@ use serde_json::Value;
 
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
-use crate::port::{HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField};
+use crate::port::{
+    HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
+};
 use crate::sse::{SseDecoder, SseEvent, SseStream};
 use crate::transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
 use crate::vendor::VendorProfile;
@@ -303,11 +305,7 @@ impl HttpClient {
 }
 
 impl HttpTransport for HttpClient {
-    fn send(
-        &self,
-        request: HttpRequest,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<HttpResponse>> + Send + '_>>
-    {
+    fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
         Box::pin(async move {
             let profile = request.profile.clone();
             let method = match request.method {
@@ -590,7 +588,7 @@ fn transport(error: &reqwest::Error) -> Error {
     )
 }
 
-fn status_error(status: StatusCode, body: &str, retry_after: Option<Duration>) -> Error {
+pub(crate) fn status_error(status: StatusCode, body: &str, retry_after: Option<Duration>) -> Error {
     let code = error_code(body);
     let kind = match (status.as_u16(), code.as_deref()) {
         (429, Some("insufficient_quota" | "billing_hard_limit_reached")) => {
@@ -616,8 +614,6 @@ fn status_error(status: StatusCode, body: &str, retry_after: Option<Duration>) -
     Error::provider(provider)
 }
 
-/// Reads the delay Google sends in a `google.rpc.RetryInfo` detail instead of a
-/// `Retry-After` header.
 fn body_retry_delay(body: &str) -> Option<Duration> {
     let value: Value = serde_json::from_str(body).ok()?;
     let error = value.get("error").unwrap_or(&value);

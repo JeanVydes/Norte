@@ -158,15 +158,27 @@ impl std::fmt::Debug for HttpResponse {
     }
 }
 
+/// The future a transport returns for one request.
+///
+/// It is `Send` on a threaded runtime, and not on a single-threaded one: a
+/// browser's `JavaScript` objects are not `Send`, so a `Fetch` transport cannot
+/// promise it, while a native one can. The alias is what lets both exist under
+/// one trait without an unsound `unsafe impl Send`.
+#[cfg(target_family = "wasm")]
+pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + 'a>>;
+/// The future a transport returns for one request.
+#[cfg(not(target_family = "wasm"))]
+pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
+
 /// Sends one request and answers with the response head and a streaming body.
 ///
 /// The body streams because a provider answer does: `SSE` events, token deltas
 /// and file downloads all arrive incrementally, and buffering them whole would
 /// undo the reason the transport is a stream in the first place.
 ///
-/// The future is boxed so an implementation may borrow from `self`, and it is
-/// `Send` so a native runtime can move it between threads. A wasm runtime runs on
-/// one thread and does not need that, but satisfying it costs nothing.
+/// The future is boxed so an implementation may borrow from `self`, and is
+/// [`TransportFuture`]: `Send` where the runtime is threaded, plain where it is
+/// not.
 pub trait HttpTransport: Send + Sync {
     /// Sends `request`.
     ///
@@ -174,8 +186,5 @@ pub trait HttpTransport: Send + Sync {
     ///
     /// Returns a mapped provider error for any non-success status or transport
     /// failure.
-    fn send(
-        &self,
-        request: HttpRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + '_>>;
+    fn send(&self, request: HttpRequest) -> TransportFuture<'_>;
 }

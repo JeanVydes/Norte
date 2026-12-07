@@ -12,6 +12,11 @@ readme = "../README.md"
 keywords = ["llm", "http-client", "sse", "streaming", "retry"]
 categories = ["web-programming::http-client", "asynchronous"]
 
+[features]
+default = []
+# The `WASI` preview 2 transport, over `wasi:http`.
+wasi-http = ["dep:wasip2"]
+
 [dependencies]
 norte-types = { workspace = true }
 norte-core = { workspace = true }
@@ -37,14 +42,37 @@ tokio-util = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Headers",
+    "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "Request",
+    "RequestInit",
+    "Response",
+    "Window",
+    "WorkerGlobalScope",
+] }
+
+# The WASI HTTP transport: the guest bindings for `wasi:http`, only on a
+# preview 2 component and only when the feature asks for it.
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))'.dependencies]
+wasip2 = { version = "1", optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
+# The socket-backed tests are native; a wasm test only needs the runtime the
+# browser tests use.
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+wasm-bindgen-test = "0.3"
 
 # Mio has no wasm backend, so the socket-backed tests are built for native
 # targets only; the pure SSE and vendor tests run everywhere.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 reqwest = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
 
 
 [lints.rust]

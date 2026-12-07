@@ -79,7 +79,9 @@ async fn a_change_between_the_read_and_the_write_is_refused() {
     std::fs::write(&path, "one\n").expect("seed");
     let digest = Digest::of(b"one\n");
     std::fs::write(&path, "another writer was here\n").expect("write");
-    let error = ensure_unchanged(&path, &digest, 1024).expect_err("a changed file");
+    let error = ensure_unchanged(&LocalFileSystem, &path, &digest, 1024)
+        .await
+        .expect_err("a changed file");
     assert!(
         error.to_string().contains("changed while the edit"),
         "{error}"

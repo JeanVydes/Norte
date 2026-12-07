@@ -20,7 +20,7 @@ use regex::{Regex, RegexBuilder};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::fs::read_bytes;
+use crate::files::{FileSystem, LocalFileSystem};
 use crate::text::{char_window, clip, escape};
 
 mod emit;
@@ -65,6 +65,7 @@ const GROUP_OVERHEAD: usize = 4;
 )]
 pub struct ReadTool {
     limits: ReadLimits,
+    files: Arc<dyn FileSystem>,
 }
 
 impl ReadTool {
@@ -73,7 +74,17 @@ impl ReadTool {
     pub fn new() -> Self {
         Self {
             limits: ReadLimits::default(),
+            files: Arc::new(LocalFileSystem),
         }
+    }
+
+    /// Sets where the files live.
+    ///
+    /// The default is [`LocalFileSystem`], the files of this host.
+    #[must_use]
+    pub fn with_file_system(mut self, files: Arc<dyn FileSystem>) -> Self {
+        self.files = files;
+        self
     }
 
     /// Sets the bounds on what may be read.
@@ -89,13 +100,16 @@ impl ReadTool {
         ToolDeclaration::new(Self::NAME, Self::DESCRIPTION, Arc::new(self))
     }
 
-    fn run(&self, request: &ReadRequest) -> Result<ToolOutput> {
+    async fn run(&self, request: &ReadRequest) -> Result<ToolOutput> {
         validate(request)?;
         let pattern = match &request.pattern {
             Some(pattern) => Some(compile(pattern, request.ignore_case)?),
             None => None,
         };
-        let bytes = read_bytes(&request.path, self.limits.max_file_bytes)?;
+        let bytes = self
+            .files
+            .read(&request.path, self.limits.max_file_bytes)
+            .await?;
         let request_digest = Digest::of_json(&serde_json::to_value(request)?);
         let output = self.inspect(request, pattern.as_ref(), &bytes, request_digest);
         render::render(&output)
@@ -165,7 +179,7 @@ impl Default for ReadTool {
 #[async_trait::async_trait]
 impl FnExecutor<ReadRequest, ToolOutput> for ReadTool {
     async fn call(&self, request: ReadRequest) -> Result<ToolOutput> {
-        self.run(&request)
+        self.run(&request).await
     }
 }
 

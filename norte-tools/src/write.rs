@@ -2,6 +2,7 @@
 //! FR-TOOL-WRITE-2).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use norte_core::{
     Digest, Error, FnExecutor, Part, Result, ToolDeclaration, ToolMetadata, ToolOutput,
@@ -9,7 +10,7 @@ use norte_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::fs::{write_atomic, write_new};
+use crate::files::{FileKind, FileSystem, LocalFileSystem};
 
 /// A whole file, written in one call.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -122,6 +123,7 @@ impl Default for WriteLimits {
 )]
 pub struct WriteTool {
     limits: WriteLimits,
+    files: Arc<dyn FileSystem>,
 }
 
 impl WriteTool {
@@ -130,7 +132,18 @@ impl WriteTool {
     pub fn new() -> Self {
         Self {
             limits: WriteLimits::default(),
+            files: Arc::new(LocalFileSystem),
         }
+    }
+
+    /// Sets where the files live.
+    ///
+    /// The default is [`LocalFileSystem`], the files of this host. A host that
+    /// keeps them elsewhere implements [`FileSystem`] and passes it here.
+    #[must_use]
+    pub fn with_file_system(mut self, files: Arc<dyn FileSystem>) -> Self {
+        self.files = files;
+        self
     }
 
     /// Sets the bounds on what may be written.
@@ -146,7 +159,7 @@ impl WriteTool {
         ToolDeclaration::new(Self::NAME, Self::DESCRIPTION, std::sync::Arc::new(self))
     }
 
-    fn run(&self, request: &WriteRequest) -> Result<ToolOutput> {
+    async fn run(&self, request: &WriteRequest) -> Result<ToolOutput> {
         if request.path.as_os_str().is_empty() {
             return Err(Error::InvalidInput("write: a path is required".to_owned()));
         }
@@ -156,18 +169,22 @@ impl WriteTool {
                 limit: self.limits.max_bytes,
             });
         }
-        let created_directories = parents_missing(&request.path);
+        let created_directories = !self.files.missing_parents(&request.path).await?.is_empty();
         let request_digest = Digest::of_json(&serde_json::to_value(request)?);
 
         // With `overwrite`, the file is replaced; without it, the creation is
         // itself the check, so a file that appears once this call has started is
         // not clobbered by a rename (FR-TOOL-WRITE-1).
         let created = if request.overwrite {
-            let existed = request.path.exists();
-            write_atomic(&request.path, request.content.as_bytes())?;
+            let existed = self.files.kind(&request.path).await? != FileKind::Missing;
+            self.files
+                .write(&request.path, request.content.as_bytes())
+                .await?;
             !existed
         } else {
-            write_new(&request.path, request.content.as_bytes())?
+            self.files
+                .create(&request.path, request.content.as_bytes())
+                .await?
         };
         if !created && !request.overwrite {
             let output = WriteOutput {
@@ -210,7 +227,7 @@ impl Default for WriteTool {
 #[async_trait::async_trait]
 impl FnExecutor<WriteRequest, ToolOutput> for WriteTool {
     async fn call(&self, request: WriteRequest) -> Result<ToolOutput> {
-        self.run(&request)
+        self.run(&request).await
     }
 }
 
@@ -221,12 +238,6 @@ pub fn write_tool() -> std::sync::Arc<dyn norte_core::AnyFunction> {
 }
 
 /// Whether any directory between the root and the file has to be created.
-fn parents_missing(path: &std::path::Path) -> bool {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .is_some_and(|parent| !parent.exists())
-}
-
 fn render(output: &WriteOutput) -> Result<ToolOutput> {
     let body = match output.code {
         WriteCode::Created | WriteCode::Overwritten => {

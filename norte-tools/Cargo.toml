@@ -12,12 +12,17 @@ readme = "../README.md"
 keywords = ["ai-agents", "tools", "llm", "filesystem", "shell"]
 categories = ["development-tools", "filesystem"]
 
+# The port a host implements is the same on every target: a wasm host has no
+# socket, but it still has files somewhere and still needs the traits.
+[dependencies]
+norte-core = { workspace = true }
+async-trait = { workspace = true }
+
 # Split by target: on wasm32 there is no process to run, no socket to open and no
 # filesystem to reach, so the shell, browser and on-disk file tools are not
 # built there and nothing depends on this crate's behalf. A native target gets
 # all of it.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-norte-core = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }
 async-trait = { workspace = true }

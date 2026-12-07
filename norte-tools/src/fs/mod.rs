@@ -60,14 +60,6 @@ fn require_regular_file(path: &Path) -> Result<()> {
     )))
 }
 
-/// Reads `path` as UTF-8 text, refusing anything larger than `max_bytes` and
-/// anything that is not valid UTF-8.
-pub(crate) fn read_text(path: &Path, max_bytes: usize) -> Result<String> {
-    let bytes = read_bytes(path, max_bytes)?;
-    String::from_utf8(bytes)
-        .map_err(|_| Error::InvalidInput(format!("{} is not valid UTF-8", path.display())))
-}
-
 /// Writes `bytes` onto `path` through a sibling temporary file that is renamed
 /// into place, so an interrupted call never leaves a half-written file and a
 /// reader sees either the old file or the new one. Parent directories are
@@ -115,6 +107,27 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<bool> {
     let _ = std::fs::remove_file(&temporary);
     sync_parent(path);
     Ok(created)
+}
+
+/// Every directory a write to `path` would have to create, closest first.
+///
+/// The walk stops at the first ancestor that exists: everything above it does
+/// too, so an empty answer means the parent is already there.
+pub(crate) fn missing_parents(path: &Path) -> Vec<PathBuf> {
+    let mut missing = Vec::new();
+    let mut parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    while let Some(directory) = parent {
+        if directory.exists() {
+            break;
+        }
+        missing.push(directory.to_path_buf());
+        parent = directory
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+    }
+    missing
 }
 
 /// Names an error after the file it is about: `std::io::Error` alone loses the

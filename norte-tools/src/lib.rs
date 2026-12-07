@@ -8,8 +8,14 @@
 pub mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod edit;
+/// Where a file tool reads and writes, and the default that uses this host.
+///
+/// A wasm host has no on-disk tools, but it still implements the port: the
+/// trait and its request types are available on every target.
+pub mod files;
 #[cfg(not(target_arch = "wasm32"))]
 mod fs;
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod read;
 #[cfg(not(target_arch = "wasm32"))]

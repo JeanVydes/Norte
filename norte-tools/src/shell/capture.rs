@@ -349,7 +349,7 @@ pub(super) struct Decoded {
     pub(super) bytes_read: usize,
 }
 
-/// The inputs of [`decode`].
+/// The inputs of [`crate::shell::decode::decode`].
 pub(super) struct Decode<'a> {
     pub(super) request: &'a ShellRequest,
     pub(super) stdout: &'a Captured,

@@ -46,8 +46,11 @@ impl WasiHttpTransport {
     /// Returns a transport error when the host refuses the request, and a
     /// capability error for a multipart body, which this port has no boundary
     /// to assemble.
-    pub fn send_blocking(&self, request: HttpRequest) -> Result<HttpResponse> {
-        let url = request.profile.endpoint(&request.path)?;
+    pub async fn send_blocking(&self, request: HttpRequest) -> Result<HttpResponse> {
+        let mut url = request.profile.endpoint(&request.path)?;
+        if let Some((name, value)) = request.profile.auth.query_param() {
+            url.query_pairs_mut().append_pair(name, value);
+        }
         let fields = types::Fields::new();
         let headers = request
             .profile
@@ -64,15 +67,24 @@ impl WasiHttpTransport {
                     .headers
                     .iter()
                     .map(|(name, value)| (name.clone(), value.as_bytes().to_vec())),
-            );
+            )
+            // The accept and content-type of the request itself are headers
+            // too: a provider that gets a JSON body without its content type
+            // rejects a request that was serialized correctly.
+            .chain(std::iter::once((
+                "accept".to_owned(),
+                request.accept.as_bytes().to_vec(),
+            )))
+            .chain(match &request.body {
+                Body::Bytes { content_type, .. } => {
+                    Some(("content-type".to_owned(), content_type.as_bytes().to_vec()))
+                }
+                Body::Empty | Body::Multipart(_) => None,
+            });
         for (name, value) in headers {
             fields
                 .append(&name, &value)
                 .map_err(|error| transport(&format!("the host refused a header: {error:?}")))?;
-        }
-        let mut url = url;
-        if let Some((name, value)) = request.profile.auth.query_param() {
-            url.query_pairs_mut().append_pair(name, value);
         }
         let outgoing = OutgoingRequest::new(fields);
         outgoing
@@ -133,6 +145,14 @@ impl WasiHttpTransport {
             request_id,
             retry_count: 0,
         };
+        if !head.is_success() {
+            // An error status is an answer, not a transport failure: its body
+            // carries the vendor's message, and it is read before the error is
+            // built, so the caller sees what the provider said.
+            let bytes = read_all(incoming).await.unwrap_or_default();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            return Err(crate::status::status_error(status, &text, None));
+        }
         Ok(HttpResponse {
             head,
             body: Box::pin(read_incoming(incoming)),
@@ -142,7 +162,10 @@ impl WasiHttpTransport {
 
 impl HttpTransport for WasiHttpTransport {
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
-        Box::pin(async move { self.send_blocking(request) })
+        Box::pin(async move {
+            let sent = self.send_blocking(request);
+            sent.await
+        })
     }
 }
 
@@ -233,6 +256,25 @@ fn read_incoming(incoming: IncomingBody) -> impl Stream<Item = Result<Bytes>> {
 
 fn stream_error(error: StreamError) -> Error {
     transport(&format!("the stream failed: {error:?}"))
+}
+
+/// Reads a response body to its end, under the shared cap.
+async fn read_all(incoming: IncomingBody) -> Result<Vec<u8>> {
+    use futures_util::StreamExt as _;
+    let mut body: Pin<Box<dyn futures_core::Stream<Item = Result<Bytes>>>> =
+        Box::pin(read_incoming(incoming));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk?;
+        if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
+            return Err(Error::LimitExceeded {
+                what: "response body".to_owned(),
+                limit: crate::ported::MAX_RESPONSE_BYTES,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// A transport failure, named as such.

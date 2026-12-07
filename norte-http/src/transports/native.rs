@@ -104,7 +104,11 @@ impl NativeTransport {
                 .and_then(parse_retry_after);
             let text =
                 String::from_utf8_lossy(&read_all(response).await.unwrap_or_default()).into_owned();
-            return Err(crate::client::status_error(status, &text, retry_after));
+            return Err(crate::status::status_error(
+                status.as_u16(),
+                &text,
+                retry_after,
+            ));
         }
         let head = HttpHead {
             status: status.as_u16(),

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::header::{ACCEPT, RETRY_AFTER};
-use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response};
 use serde_json::Value;
 
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
@@ -11,7 +11,8 @@ use crate::port::{
     HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
 };
 use crate::sse::{SseDecoder, SseEvent, SseStream};
-use crate::transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
+use crate::status::status_error;
+use crate::transport::{TransportPolicy, parse_retry_after};
 use crate::vendor::VendorProfile;
 
 /// Names the stage a transport failure happened in, so a retry can tell "never
@@ -377,7 +378,7 @@ async fn send(builder: RequestBuilder) -> Result<Response> {
         .and_then(parse_retry_after);
     let text =
         String::from_utf8_lossy(&read_bounded(response).await.unwrap_or_default()).into_owned();
-    Err(status_error(status, &text, retry_after))
+    Err(status_error(status.as_u16(), &text, retry_after))
 }
 
 async fn read_json(response: Response) -> Result<Value> {
@@ -586,62 +587,6 @@ fn transport(error: &reqwest::Error) -> Error {
     Error::provider(
         ProviderError::new(kind, error.to_string()).with_extension(STAGE, Value::from(stage)),
     )
-}
-
-pub(crate) fn status_error(status: StatusCode, body: &str, retry_after: Option<Duration>) -> Error {
-    let code = error_code(body);
-    let kind = match (status.as_u16(), code.as_deref()) {
-        (429, Some("insufficient_quota" | "billing_hard_limit_reached")) => {
-            ProviderErrorKind::QuotaExceeded
-        }
-        (429, _) => ProviderErrorKind::RateLimited,
-        (401, _) => ProviderErrorKind::Authentication,
-        (403, _) => ProviderErrorKind::Permission,
-        (404, _) => ProviderErrorKind::NotFound,
-        (529, _) => ProviderErrorKind::ModelOverloaded,
-        (code, _) if (500..=599).contains(&code) => ProviderErrorKind::ServerError,
-        (code, _) if (400..=499).contains(&code) => ProviderErrorKind::InvalidRequest,
-        _ => ProviderErrorKind::Other,
-    };
-    let message = error_message(body).unwrap_or_else(|| body.to_owned());
-    let mut provider = ProviderError::new(kind, message).with_status(status.as_u16());
-    if let Some(code) = code {
-        provider = provider.with_code(code);
-    }
-    if let Some(retry_after) = retry_after.or_else(|| body_retry_delay(body)) {
-        provider = provider.with_retry_after(retry_after);
-    }
-    Error::provider(provider)
-}
-
-fn body_retry_delay(body: &str) -> Option<Duration> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    let error = value.get("error").unwrap_or(&value);
-    error
-        .get("details")
-        .and_then(Value::as_array)?
-        .iter()
-        .find_map(|detail| detail.get("retryDelay").and_then(Value::as_str))
-        .and_then(parse_retry_delay)
-}
-
-fn error_code(body: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    let error = value.get("error").unwrap_or(&value);
-    error
-        .get("code")
-        .or_else(|| error.get("type"))
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-}
-
-fn error_message(body: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    let error = value.get("error").unwrap_or(&value);
-    if let Some(message) = error.get("message").and_then(Value::as_str) {
-        return Some(message.to_owned());
-    }
-    error.as_str().map(ToOwned::to_owned)
 }
 
 #[cfg(test)]

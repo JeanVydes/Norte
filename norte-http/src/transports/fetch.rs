@@ -105,12 +105,13 @@ impl FetchTransport {
             .iter()
             .find_map(|name| response.headers().get(name).ok().flatten());
         if !(200..300).contains(&status) {
-            let text = JsFuture::from(response.text().map_err(js)?)
-                .await
-                .ok()
-                .and_then(|value| value.as_string())
-                .unwrap_or_default();
-            return Err(status_error(status, &text));
+            // The error body is read under the same cap as a successful one:
+            // a broken server cannot make the page buffer without end.
+            let text = match response.body() {
+                Some(body) => read_text(body).await,
+                None => String::new(),
+            };
+            return Err(crate::status::status_error(status, &text, None));
         }
         let body = response.body().ok_or_else(|| {
             Error::provider(ProviderError::new(
@@ -127,6 +128,24 @@ impl FetchTransport {
             body: Box::pin(stream_of(body)),
         })
     }
+}
+
+/// Reads a body as text, under the shared cap.
+async fn read_text(stream: ReadableStream) -> String {
+    use futures_util::StreamExt as _;
+    let mut body: std::pin::Pin<Box<dyn Stream<Item = Result<Bytes>>>> =
+        Box::pin(stream_of(stream));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let Ok(chunk) = chunk else {
+            break;
+        };
+        if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Sends a request with whichever `fetch` the host has.
@@ -163,36 +182,6 @@ fn method(method: HttpMethod) -> &'static str {
     }
 }
 
-/// The error for a non-success status, keeping the page's message.
-fn status_error(status: u16, body: &str) -> Error {
-    Error::provider(
-        ProviderError::new(
-            kind_of(status),
-            if body.trim().is_empty() {
-                format!("HTTP {status}")
-            } else {
-                body.trim().to_owned()
-            },
-        )
-        .with_status(status),
-    )
-}
-
-/// The provider kind a status maps onto, the same taxonomy the native
-/// transport uses.
-fn kind_of(status: u16) -> ProviderErrorKind {
-    match status {
-        401 => ProviderErrorKind::Authentication,
-        403 => ProviderErrorKind::Permission,
-        404 => ProviderErrorKind::NotFound,
-        429 => ProviderErrorKind::RateLimited,
-        529 => ProviderErrorKind::ModelOverloaded,
-        500..=599 => ProviderErrorKind::ServerError,
-        400..=499 => ProviderErrorKind::InvalidRequest,
-        _ => ProviderErrorKind::Other,
-    }
-}
-
 /// A `JavaScript` failure, as the transport error it is.
 fn js(error: JsValue) -> Error {
     let message = error
@@ -218,7 +207,7 @@ fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Bytes>> {
         .get_reader()
         .dyn_into::<ReadableStreamDefaultReader>();
     wasm_bindgen_futures::spawn_local(async move {
-        let Some(mut reader) = reader.ok() else {
+        let Some(reader) = reader.ok() else {
             return;
         };
         loop {

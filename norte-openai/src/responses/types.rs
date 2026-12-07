@@ -192,7 +192,7 @@ pub(crate) struct MessageItem {
     pub content: Vec<MessageBlock>,
 }
 
-/// The `role` of a message item, from the neutral [`Role`](norte_core::Role).
+/// The `role` of a message item, from the neutral [`Role`].
 ///
 /// The neutral vocabulary is mapping-neutral; each wire spells it its own way.
 /// This one has `system`, `developer`, `user` and `assistant` as message roles

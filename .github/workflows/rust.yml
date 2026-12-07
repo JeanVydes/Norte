@@ -107,6 +107,7 @@ jobs:
       - name: Inspect the dependency graph
         run: bash scripts/check-dependencies.sh
 
+  # The wasm jobs are not here: they are declared below, with the tools they need.
   test:
     name: Test Suite (${{ matrix.rust }})
     runs-on: ubuntu-latest

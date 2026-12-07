@@ -39,7 +39,7 @@ pub(super) fn lossy(bytes: &[u8]) -> String {
 /// Replaces every secret, longest first, in one buffer.
 ///
 /// The secrets are expected longest first, which is how
-/// [`ShellTool::with_secrets`] leaves them: replacing a shorter secret first
+/// [`crate::ShellTool::with_secrets`] leaves them: replacing a shorter secret first
 /// would leave the tail of a longer one in place.
 pub(super) fn redact_bytes(haystack: &[u8], secrets: &[String]) -> Vec<u8> {
     let mut clean = haystack.to_vec();

@@ -24,6 +24,7 @@ pub mod quirk;
 pub mod secret;
 /// Server-sent events: the event shape and the incremental decoder.
 pub mod sse;
+mod status;
 pub mod transport;
 /// The transports, one per runtime: native, browser `Fetch`, and `WASI` HTTP.
 pub mod transports;

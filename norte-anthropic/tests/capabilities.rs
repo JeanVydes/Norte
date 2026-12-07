@@ -5,7 +5,7 @@ use norte_core::{
     Capabilities, Error, GenerationSupport, Message, ModelRef, ModelRequest, ParameterSupport,
     StructuredOutputMode, SupportedParam,
 };
-use norte_http::{Quirk, VendorProfile};
+use norte_http::{Quirk, VendorProfile, WireAdapter};
 
 fn adapter(capabilities: Capabilities) -> norte_core::Result<(AnthropicMessages, ModelRef)> {
     let model = ModelRef::new("example".parse()?, "model".parse()?);
@@ -16,7 +16,7 @@ fn adapter(capabilities: Capabilities) -> norte_core::Result<(AnthropicMessages,
     )?
     .with_quirk(Quirk::NoPromptCacheBreakpoints);
     Ok((
-        AnthropicMessages::new(model.clone(), profile, capabilities)?,
+        <AnthropicMessages as WireAdapter>::new(model.clone(), profile, capabilities)?,
         model,
     ))
 }

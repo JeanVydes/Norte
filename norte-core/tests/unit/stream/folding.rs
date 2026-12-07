@@ -234,7 +234,10 @@ fn media_metadata_settles_after_the_bytes_start() {
 
 #[test]
 fn the_part_budget_is_enforced() {
-    let mut accumulator = StreamAccumulator::new(StreamLimits { max_part_bytes: 3 });
+    let mut accumulator = StreamAccumulator::new(StreamLimits {
+        max_part_bytes: 3,
+        ..StreamLimits::default()
+    });
     accumulator
         .apply(StreamEvent::TextDelta {
             index: 0,
@@ -344,7 +347,9 @@ fn continuity_survives_before_and_after_part_completion() {
     for attach_before in [true, false] {
         let mut accumulator = accumulator();
         if attach_before {
-            accumulator.attach_continuity(0, token.clone());
+            accumulator
+                .attach_continuity(0, token.clone())
+                .expect("within budget");
         }
         let completed = accumulator
             .apply(StreamEvent::Part {
@@ -356,7 +361,9 @@ fn continuity_survives_before_and_after_part_completion() {
         if attach_before {
             assert_eq!(completed.continuity(), Some(&token));
         } else {
-            accumulator.attach_continuity(0, token.clone());
+            accumulator
+                .attach_continuity(0, token.clone())
+                .expect("within budget");
         }
         assert_eq!(
             accumulator.finish().expect("finish").parts[0].continuity(),
@@ -375,7 +382,9 @@ fn continuity_survives_before_and_after_part_completion() {
     accumulator
         .apply(StreamEvent::ToolCallDone { index: 0 })
         .expect("done");
-    accumulator.attach_continuity(0, token.clone());
+    accumulator
+        .attach_continuity(0, token.clone())
+        .expect("within budget");
     assert_eq!(
         accumulator.finish().expect("finish").parts[0].continuity(),
         Some(&token)

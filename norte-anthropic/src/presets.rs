@@ -3,11 +3,11 @@
 //! The preset fixes the Messages wire's vendor data — base `URL`, provider id,
 //! the `x-api-key` credential header and the required `anthropic-version` — so
 //! the host supplies only its API key, the model id and the capability
-//! descriptor. [`AnthropicMessages::new`] stays available for proxies and
+//! descriptor. [`AnthropicMessages`] stays available for proxies and
 //! self-hosted endpoints.
 
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
 
 use crate::WIRE_MESSAGES;
 use crate::messages::AnthropicMessages;
@@ -64,7 +64,7 @@ pub fn anthropic(
 ) -> Result<AnthropicMessages> {
     let profile = anthropic_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    AnthropicMessages::new(reference, profile, capabilities)
+    <AnthropicMessages as WireAdapter>::new(reference, profile, capabilities)
 }
 
 #[cfg(test)]

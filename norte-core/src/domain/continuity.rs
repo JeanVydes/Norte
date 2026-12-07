@@ -102,7 +102,12 @@ pub enum ContinuitySemantics {
 }
 
 /// One streamed contribution to a continuity token.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Like [`ContinuityToken`], its payload is sensitive: the derived `Debug`
+/// would print the opaque bytes into a log, so it is written by hand and
+/// reports their length instead. Serialization stays derived, because a
+/// consumer may have to carry or persist the fragment.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContinuityFragment {
     /// The wire family that produced it.
     pub family: WireFamily,
@@ -146,6 +151,18 @@ impl ContinuityFragment {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
+    }
+}
+
+impl Debug for ContinuityFragment {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContinuityFragment")
+            .field("family", &self.family)
+            .field("scope", &self.scope)
+            .field("schema_version", &self.schema_version)
+            .field("semantics", &self.semantics)
+            .field("bytes_len", &self.bytes.len())
+            .finish()
     }
 }
 
@@ -201,6 +218,23 @@ mod tests {
         let rendered = format!("{token:?}");
         assert!(rendered.contains("payload_len"));
         assert!(!rendered.contains("opaque"));
+    }
+
+    #[test]
+    fn a_fragment_redacts_its_bytes_too() {
+        let fragment = ContinuityFragment::new(
+            WireFamily::new("test.wire").expect("family"),
+            ContinuityScope::Any,
+            1,
+            ContinuitySemantics::Append,
+            b"secret-opaque".to_vec(),
+        );
+        let rendered = format!("{fragment:?}");
+        assert!(rendered.contains("bytes_len"), "{rendered}");
+        assert!(!rendered.contains("secret-opaque"), "{rendered}");
+        // It still crosses a wire: the payload is serialized, only not printed.
+        let json = serde_json::to_string(&fragment).expect("serialize");
+        assert!(json.contains("c2VjcmV0LW9wYXF1ZQ=="), "{json}");
     }
 
     #[test]

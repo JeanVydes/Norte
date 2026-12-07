@@ -11,14 +11,14 @@ use norte_core::{
     ReasoningVisibility, Role, SESSION_EXTENSION, ToolCallPart, ToolChoice, ToolKind, ToolName,
     ToolResultPart, ToolSpec, WireFamily,
 };
-use norte_http::{Quirk, Quirks};
+use norte_http::{Quirk, Quirks, WireAdapter};
 use norte_openai::responses::OpenAiResponses;
 use norte_openai::{OpenAiContinuity, WIRE_RESPONSES};
 use serde_json::{Value, json};
 
 /// The body an adapter built for `model()` produces under `quirks`.
 fn quirked(quirks: &Quirks, request: &ModelRequest) -> norte_core::Result<Value> {
-    OpenAiResponses::new(model()?, profile(&model()?)?, text_capabilities())?
+    <OpenAiResponses as WireAdapter>::new(model()?, profile(&model()?)?, text_capabilities())?
         .request_body_with_quirks(request, quirks)
 }
 
@@ -36,6 +36,7 @@ fn text_capabilities() -> norte_core::Capabilities {
         .input(norte_core::Modality::Video)
         .input(norte_core::Modality::Document)
         .feature(norte_core::Feature::Logprobs)
+        .feature(norte_core::Feature::ForcedToolChoice)
         .reasoning(norte_core::Reasoning {
             supported: true,
             can_disable: true,
@@ -72,7 +73,8 @@ fn build(
     request: &ModelRequest,
 ) -> norte_core::Result<Value> {
     let _ = continuity;
-    let adapter = OpenAiResponses::new(model.clone(), profile(model)?, text_capabilities())?;
+    let adapter =
+        <OpenAiResponses as WireAdapter>::new(model.clone(), profile(model)?, text_capabilities())?;
     adapter.request_body(request)
 }
 

@@ -5,15 +5,19 @@
 //! profile reach both, and only the method after the model name changes. The
 //! body is still not a generation body, so it is built and decoded here.
 
+use std::sync::Arc;
+
 use norte_core::{
     Embedding, EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EmbeddingResponse,
-    EmbeddingUsage, Error, MediaPart, MediaSource, ModelRef, Part, Result, VendorUsage,
-    splice_vendor_extensions,
+    EmbeddingUsage, Error, MediaPart, MediaSource, ModelRef, ModelRequest, ModelStream, Part,
+    Result, VendorUsage, splice_vendor_extensions,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use norte_http::HttpClient;
-use norte_http::{Endpoint, Quirk, VendorProfile};
+use norte_http::{
+    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter,
+};
 use serde_json::{Value, json};
+
+use norte_core::no_continuity::NoContinuity;
 
 use crate::WIRE_GENERATE;
 use crate::json::base64_encode;
@@ -28,46 +32,12 @@ pub struct GeminiEmbeddings {
     reference: ModelRef,
     capabilities: EmbeddingCapabilities,
     profile: VendorProfile,
-    #[cfg(not(target_arch = "wasm32"))]
-    client: HttpClient,
+    /// The transport every call goes through: the target's default, or one a
+    /// host installed.
+    transport: Arc<dyn HttpTransport>,
 }
 
 impl GeminiEmbeddings {
-    /// Quirks this adapter can apply to a profile.
-    pub const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
-
-    /// # Errors
-    ///
-    /// Returns an error when the default `HTTP` client cannot be built.
-    pub fn new(
-        reference: ModelRef,
-        profile: VendorProfile,
-        capabilities: EmbeddingCapabilities,
-    ) -> Result<Self> {
-        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
-        Ok(Self {
-            reference,
-            capabilities,
-            profile,
-            #[cfg(not(target_arch = "wasm32"))]
-            client: HttpClient::new()?,
-        })
-    }
-
-    /// Reuses an existing HTTP client instead of building one.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn with_client(mut self, client: HttpClient) -> Self {
-        self.client = client;
-        self
-    }
-
-    /// The vendor profile this adapter sends to.
-    #[must_use]
-    pub fn profile(&self) -> &VendorProfile {
-        &self.profile
-    }
-
     /// The exact JSON body for `request`, and whether it targets the single or
     /// the batch method: one input is `embedContent`, more is
     /// `batchEmbedContents`.
@@ -190,7 +160,6 @@ impl EmbeddingModel for GeminiEmbeddings {
         &self.capabilities
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
         let (body, method) = self.request_body(&request)?;
         // The batch call has its own resource, so it is named directly; the
@@ -205,21 +174,66 @@ impl EmbeddingModel for GeminiEmbeddings {
                 format!("models/{name}:batchEmbedContents")
             }
         };
-        let answer = self
-            .client
-            .send_post_json(&self.profile, &path, &body)
-            .await?;
+        let sent = self
+            .transport
+            .send(HttpRequest::post_json(&self.profile, &path, &body));
+        let answer = norte_http::ported::read_json(sent.await?).await?;
         self.decode_response(&answer, method)
     }
+}
 
-    #[cfg(target_arch = "wasm32")]
-    async fn embed(&self, _request: EmbeddingRequest) -> Result<EmbeddingResponse> {
-        Err(Error::Capability {
-            model: self.reference.clone(),
-            feature:
-                "the shared HTTP transport on wasm32; use `request_body` with a host transport"
-                    .to_owned(),
+impl WireAdapter for GeminiEmbeddings {
+    const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
+    type Capabilities = EmbeddingCapabilities;
+
+    fn new(
+        reference: ModelRef,
+        profile: VendorProfile,
+        capabilities: EmbeddingCapabilities,
+    ) -> Result<Self> {
+        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
+        Ok(Self {
+            reference,
+            capabilities,
+            profile,
+            transport: Self::default_transport()?,
         })
+    }
+
+    fn profile(&self) -> &VendorProfile {
+        &self.profile
+    }
+
+    fn transport(&self) -> &Arc<dyn HttpTransport> {
+        &self.transport
+    }
+
+    fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
+        self.transport = transport;
+    }
+
+    /// The body, with `quirks` applied: this wire has none it can apply, so the
+    /// argument changes nothing (a profile that declared one would have been
+    /// refused by `new`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error: an embedding call is not a generation, and this
+    /// wire has no generation body.
+    fn request_body_with_quirks(&self, request: &ModelRequest, _quirks: &Quirks) -> Result<Value> {
+        Err(Error::InvalidInput(format!(
+            "gemini embeddings: {} is a generation request, not an embedding one",
+            request.model
+        )))
+    }
+
+    fn continuity(&self) -> &dyn norte_core::ContinuityAdapter {
+        &NoContinuity
+    }
+
+    /// Nothing: an embedding answer is one document, not a stream of events.
+    fn decode_stream(&self, _sse: SseStream) -> ModelStream {
+        Box::pin(norte_core::synthetic_stream(Vec::new()))
     }
 }
 

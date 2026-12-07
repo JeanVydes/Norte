@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
 
 use norte_core::{
-    CallId, Citation, CitationSource, Error, FinishReason, LogprobAlternative, LogprobValue,
-    MediaKind, MediaMetadata, MimeType, ModelStream, ProviderError, ProviderErrorKind,
-    ReasoningVisibility, Result, StreamEvent, TokenLogprob, Usage, VendorUsage,
+    CallId, Citation, CitationSource, Error, FinishReason, MediaKind, MediaMetadata, MimeType,
+    ModelStream, ReasoningVisibility, Result, StreamEvent, TokenLogprob, Usage, VendorUsage,
 };
 use norte_http::{SseStream, decode_model_stream};
 use serde_json::Value;
 
 use crate::continuity::OpenAiContinuity;
 use crate::json::{base64_decode, opt_str};
+use crate::stream_shared::{provider_error, token_logprob};
 
 use super::AUDIO_ID_KEY;
 
@@ -352,67 +352,6 @@ fn push_logprobs(value: &Value, events: &mut Vec<StreamEvent>) {
     }
 }
 
-/// Reads one vendor logprob entry, keeping any field the neutral vocabulary does
-/// not model in `extension`. Without a token and a probability the entry is
-/// dropped rather than guessed at.
-fn token_logprob(value: &Value) -> Option<TokenLogprob> {
-    let mut fields = value.as_object()?.clone();
-    let Some(Value::String(token)) = fields.remove("token") else {
-        return None;
-    };
-    let logprob = fields
-        .remove("logprob")
-        .and_then(|value| value.as_f64())
-        .map(LogprobValue::new)?;
-    let bytes = match fields.remove("bytes") {
-        Some(Value::Array(bytes)) => Some(
-            bytes
-                .iter()
-                .filter_map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
-                .collect(),
-        ),
-        _ => None,
-    };
-    let alternatives = match fields.remove("top_logprobs") {
-        Some(Value::Array(top)) => top.iter().filter_map(alternative).collect(),
-        _ => Vec::new(),
-    };
-    Some(TokenLogprob {
-        token,
-        logprob,
-        bytes,
-        alternatives,
-        extension: fields.into_iter().collect(),
-    })
-}
-
-/// Reads one runner-up token from a vendor top list.
-fn alternative(value: &Value) -> Option<LogprobAlternative> {
-    let mut fields = value.as_object()?.clone();
-    let Some(Value::String(token)) = fields.remove("token") else {
-        return None;
-    };
-    let logprob = fields
-        .remove("logprob")
-        .and_then(|value| value.as_f64())
-        .map(LogprobValue::new)?;
-    let bytes = match fields.remove("bytes") {
-        Some(Value::Array(bytes)) => Some(
-            bytes
-                .iter()
-                .filter_map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
-                .collect(),
-        ),
-        _ => None,
-    };
-    Some(LogprobAlternative {
-        token,
-        logprob,
-        bytes,
-        extension: fields.into_iter().collect(),
-    })
-}
-
 /// Maps one chat-completions annotation onto the neutral [`Citation`].
 fn chat_citation(annotation: &Value) -> Option<Citation> {
     let source = match opt_str(annotation, "type")? {
@@ -486,12 +425,10 @@ fn usage_of(usage: &Value) -> Usage {
 }
 
 fn stream_error(error: &Value) -> Error {
-    let message = opt_str(error, "message").unwrap_or("openai stream error");
-    let mut provider = ProviderError::new(ProviderErrorKind::Other, message.to_owned());
-    if let Some(code) = opt_str(error, "code") {
-        provider = provider.with_code(code.to_owned());
-    }
-    Error::provider(provider)
+    provider_error(
+        opt_str(error, "message").unwrap_or("openai stream error"),
+        opt_str(error, "code"),
+    )
 }
 
 /// A stateful entry point the `fuzz` crate drives with arbitrary `SSE` payloads.

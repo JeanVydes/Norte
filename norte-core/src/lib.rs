@@ -26,6 +26,10 @@ pub mod media_adapter;
 pub mod media_image;
 /// The model port and the request it receives.
 pub mod model;
+/// What a vendor says about its models, for discovery.
+pub mod model_catalog;
+/// A continuity for a wire that has none.
+pub mod no_continuity;
 /// Media preprocessing before a request is built.
 pub mod preprocess;
 /// Stream events and the accumulator that folds them into parts.

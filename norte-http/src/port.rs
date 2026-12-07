@@ -100,6 +100,11 @@ pub struct HttpRequest {
     pub body: Body,
     /// What the caller accepts back.
     pub accept: String,
+    /// How long the caller is willing to wait for the response, when it said.
+    ///
+    /// A transport that can bound the wait uses it (a `WASI` host's own
+    /// timeout options, say); one that cannot leaves it to its runtime.
+    pub timeout: Option<std::time::Duration>,
 }
 
 impl HttpRequest {
@@ -115,7 +120,15 @@ impl HttpRequest {
                 bytes: Bytes::from(body.to_string()),
             },
             accept: "application/json".to_owned(),
+            timeout: None,
         }
+    }
+
+    /// Bounds how long the response may take.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
     }
 }
 

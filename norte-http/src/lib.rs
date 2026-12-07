@@ -10,6 +10,8 @@ pub mod auth;
 /// [`decode_model_stream`] directly.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod client;
+/// The transport a host gets when it names none, chosen per target.
+mod default;
 /// Downloading media over HTTP.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod media;
@@ -30,6 +32,8 @@ pub mod transport;
 pub mod transports;
 /// Vendor profiles: where to send requests and how to authenticate.
 pub mod vendor;
+/// The surface every wire adapter exposes.
+pub mod wire;
 
 pub use auth::AuthScheme;
 #[cfg(not(target_arch = "wasm32"))]
@@ -47,3 +51,4 @@ pub use secret::Secret;
 pub use sse::{SseDecoder, SseEvent, SseStream};
 pub use transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
 pub use vendor::VendorProfile;
+pub use wire::WireAdapter;

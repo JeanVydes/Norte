@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use norte_core::{EmbeddingModel, EmbeddingRequest, Error, Result};
 use norte_http::port::{BodyStream, HttpHead, HttpRequest, HttpResponse, HttpTransport};
-use norte_http::{Endpoint, VendorProfile};
+use norte_http::{Endpoint, VendorProfile, WireAdapter};
 use norte_openai::OpenAiEmbeddings;
 
 /// A transport that answers every request with the same recorded body.
@@ -59,8 +59,10 @@ fn adapter(body: &'static str) -> Result<OpenAiEmbeddings> {
         norte_core::Modality::Text,
         norte_core::ModalityLimits::default(),
     );
-    Ok(OpenAiEmbeddings::new(reference, profile, capabilities)?
-        .with_transport(Arc::new(Recorded(body))))
+    Ok(
+        <OpenAiEmbeddings as WireAdapter>::new(reference, profile, capabilities)?
+            .with_transport(Arc::new(Recorded(body))),
+    )
 }
 
 #[tokio::test]

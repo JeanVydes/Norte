@@ -51,6 +51,11 @@ impl WasiHttpTransport {
         if let Some((name, value)) = request.profile.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
+        let options = types::RequestOptions::new();
+        if let Some(timeout) = request.timeout {
+            let nanos = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
+            let _ = options.set_first_byte_timeout(Some(nanos));
+        }
         let fields = types::Fields::new();
         let headers = request
             .profile
@@ -110,7 +115,7 @@ impl WasiHttpTransport {
         let body = outgoing
             .body()
             .map_err(|()| transport("the host refused a body"))?;
-        let pending = outgoing_handler::handle(outgoing, None)
+        let pending = outgoing_handler::handle(outgoing, Some(options))
             .map_err(|code| transport(&format!("the request was refused: {code:?}")))?;
         write_body(&body, &request.body)?;
         OutgoingBody::finish(body, None)

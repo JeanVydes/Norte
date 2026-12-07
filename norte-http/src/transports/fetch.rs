@@ -17,7 +17,8 @@ use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Headers, ReadableStream, ReadableStreamDefaultReader, Request, RequestInit, Response,
+    AbortController, AbortSignal, Headers, ReadableStream, ReadableStreamDefaultReader, Request,
+    RequestInit, Response,
 };
 
 use crate::port::{
@@ -51,6 +52,18 @@ impl FetchTransport {
     /// `URL`, when the browser refuses a header, and a capability error for a
     /// multipart body, whose boundary only the browser may set.
     pub fn request(&self, request: &HttpRequest) -> Result<Request> {
+        self.request_with(request, None)
+    }
+
+    /// The `fetch` request for one port request, carrying `signal` so the host
+    /// can abort it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error when the path cannot be joined onto the base
+    /// `URL`, when the browser refuses a header, and a capability error for a
+    /// multipart body, whose boundary only the browser may set.
+    fn request_with(&self, request: &HttpRequest, signal: Option<&AbortSignal>) -> Result<Request> {
         let mut url = request.profile.endpoint(&request.path)?;
         if let Some((name, value)) = request.profile.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
@@ -67,6 +80,9 @@ impl FetchTransport {
             headers.set(name, value).map_err(js)?;
         }
         init.set_headers(&headers);
+        if let Some(signal) = signal {
+            init.set_signal(Some(signal));
+        }
         match &request.body {
             Body::Empty => {}
             Body::Bytes {
@@ -93,10 +109,15 @@ impl HttpTransport for FetchTransport {
         // awaits a channel, which is `Send`.
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let transport = *self;
+        let controller = AbortController::new().ok();
+        let signal = controller.as_ref().map(AbortController::signal);
         wasm_bindgen_futures::spawn_local(async move {
-            let _ = sender.send(transport.send_now(request).await);
+            let _ = sender.send(transport.send_now(request, signal).await);
         });
         Box::pin(async move {
+            // Dropping the future drops this guard, which aborts the request: a
+            // caller that gives up on the answer gives up on the network.
+            let _abort = Abort(controller);
             receiver.await.unwrap_or_else(|_| {
                 Err(Error::provider(ProviderError::new(
                     ProviderErrorKind::Transport,
@@ -107,9 +128,24 @@ impl HttpTransport for FetchTransport {
     }
 }
 
+/// Aborts its request when it is dropped.
+struct Abort(Option<AbortController>);
+
+impl Drop for Abort {
+    fn drop(&mut self) {
+        if let Some(controller) = &self.0 {
+            controller.abort();
+        }
+    }
+}
+
 impl FetchTransport {
-    async fn send_now(&self, request: HttpRequest) -> Result<HttpResponse> {
-        let request = self.request(&request)?;
+    async fn send_now(
+        &self,
+        request: HttpRequest,
+        signal: Option<AbortSignal>,
+    ) -> Result<HttpResponse> {
+        let request = self.request_with(&request, signal.as_ref())?;
         let response = fetch(&request).await?;
         let status = response.status();
         let request_id = REQUEST_ID_HEADERS

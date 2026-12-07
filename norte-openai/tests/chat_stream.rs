@@ -9,6 +9,7 @@ use norte_core::{
     CitationSource, ContinuityAdapter, FinishReason, LogprobValue, MediaKind, ModelId, ModelRef,
     ProviderErrorKind, ProviderId, ReasoningVisibility, StreamEvent, WireFamily,
 };
+use norte_http::WireAdapter;
 use norte_http::{SseEvent, SseStream};
 use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
 use serde_json::Value;
@@ -31,7 +32,10 @@ fn decode(sse: SseStream) -> norte_core::Result<norte_core::ModelStream> {
         WireFamily::new(WIRE_CHAT)?,
         "https://api.openai.com/v1",
     )?;
-    Ok(OpenAiChat::new(model()?, profile, norte_core::Capabilities::default())?.decode_stream(sse))
+    Ok(
+        <OpenAiChat as WireAdapter>::new(model()?, profile, norte_core::Capabilities::default())?
+            .decode_stream(sse),
+    )
 }
 
 fn stream_of(data: &[&str]) -> SseStream {

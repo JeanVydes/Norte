@@ -16,7 +16,7 @@
 
 use std::error::Error;
 
-use norte::http::{AuthScheme, VendorProfile};
+use norte::http::{AuthScheme, VendorProfile, WireAdapter};
 use norte::openai::{OpenAiEmbeddings, WIRE_EMBEDDINGS, openai_endpoints};
 use norte::{
     EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EncodingFormat, Modality,
@@ -50,7 +50,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let profile = VendorProfile::new(PROVIDER.parse()?, WIRE_EMBEDDINGS.parse()?, ENDPOINT)?
         .with_endpoints(openai_endpoints())
         .with_auth(AuthScheme::bearer(API_KEY));
-    let model = OpenAiEmbeddings::new(
+    let model = <OpenAiEmbeddings as WireAdapter>::new(
         format!("{PROVIDER}/{MODEL}").parse()?,
         profile,
         capabilities,

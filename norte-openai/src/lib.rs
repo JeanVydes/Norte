@@ -15,6 +15,7 @@ pub mod json;
 pub mod presets;
 /// The Responses API, the primary surface.
 pub mod responses;
+mod stream_shared;
 
 pub use chat::OpenAiChat;
 pub use continuity::OpenAiContinuity;

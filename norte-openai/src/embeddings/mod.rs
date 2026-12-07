@@ -6,21 +6,18 @@
 //! the chat family would leak one surface's quirks into the other.
 
 use norte_core::{
-    Embedding, EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EmbeddingResponse,
-    EmbeddingUsage, EncodingFormat, Error, ModelId, ModelRef, Part, Result, VendorUsage,
-    splice_vendor_extensions,
+    ContinuityAdapter, Embedding, EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest,
+    EmbeddingResponse, EmbeddingUsage, EncodingFormat, Error, ModelId, ModelRef, ModelStream, Part,
+    Result, VendorUsage, splice_vendor_extensions,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use norte_http::HttpClient;
-#[cfg(target_arch = "wasm32")]
-use norte_http::port::TransportFuture;
 use norte_http::ported::read_json;
-use norte_http::{Endpoint, HttpRequest, HttpTransport, Quirk, VendorProfile};
+use norte_http::{Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, VendorProfile, WireAdapter};
 use serde_json::Value;
 use std::sync::Arc;
 
 use crate::WIRE_EMBEDDINGS;
 use crate::json::opt_str;
+use norte_core::no_continuity::NoContinuity;
 
 mod types;
 
@@ -42,15 +39,12 @@ pub struct OpenAiEmbeddings {
     transport: Arc<dyn HttpTransport>,
 }
 
-impl OpenAiEmbeddings {
-    /// Quirks this adapter can apply to a profile.
-    pub const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
+impl WireAdapter for OpenAiEmbeddings {
+    const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
 
-    /// # Errors
-    ///
-    /// Returns an error when the wire family name or the default `HTTP` client
-    /// cannot be built.
-    pub fn new(
+    type Capabilities = EmbeddingCapabilities;
+
+    fn new(
         reference: ModelRef,
         profile: VendorProfile,
         capabilities: EmbeddingCapabilities,
@@ -60,38 +54,54 @@ impl OpenAiEmbeddings {
             reference,
             capabilities,
             profile,
-            #[cfg(not(target_arch = "wasm32"))]
-            transport: Arc::new(HttpClient::new()?),
-            #[cfg(target_arch = "wasm32")]
-            transport: Arc::new(Unsupported),
+            transport: Self::default_transport()?,
         })
     }
 
-    /// Sends through `transport` instead of the default one.
-    ///
-    /// This is how a wasm host reaches a provider: it implements
-    /// [`HttpTransport`] (the browser's `Fetch`, a `WASI` host, its own) and
-    /// passes it here. The adapter's mapping does not change.
-    #[must_use]
-    pub fn with_transport(mut self, transport: Arc<dyn HttpTransport>) -> Self {
-        self.transport = transport;
-        self
-    }
-
-    /// Reuses an existing HTTP client instead of building one.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn with_client(mut self, client: HttpClient) -> Self {
-        self.transport = Arc::new(client);
-        self
-    }
-
-    /// The vendor profile this adapter sends to.
-    #[must_use]
-    pub fn profile(&self) -> &VendorProfile {
+    fn profile(&self) -> &VendorProfile {
         &self.profile
     }
 
+    fn transport(&self) -> &Arc<dyn HttpTransport> {
+        &self.transport
+    }
+
+    fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
+        self.transport = transport;
+    }
+
+    /// The body, with `quirks` applied: this wire has none it can apply, so
+    /// the argument changes nothing (a profile that declared one would have
+    /// been refused by `new`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error: an embedding call is not a generation, and this
+    /// wire has no generation body.
+    fn request_body_with_quirks(
+        &self,
+        request: &norte_core::ModelRequest,
+        _quirks: &Quirks,
+    ) -> Result<Value> {
+        Err(Error::InvalidInput(format!(
+            "openai embeddings: {} is a generation request, not an embedding one",
+            request.model
+        )))
+    }
+
+    fn continuity(&self) -> &dyn ContinuityAdapter {
+        &NoContinuity
+    }
+
+    /// Nothing: an embedding answer is one document, not a stream of events.
+    /// The answer is read by [`Self::decode_response`], and this port exists
+    /// only because the trait describes every wire at once.
+    fn decode_stream(&self, _sse: norte_http::SseStream) -> ModelStream {
+        Box::pin(norte_core::synthetic_stream(Vec::new()))
+    }
+}
+
+impl OpenAiEmbeddings {
     /// The exact JSON body this adapter would `POST` for `request`.
     ///
     /// It is a pure function of the request, so a host can audit the wire
@@ -234,24 +244,6 @@ impl EmbeddingModel for OpenAiEmbeddings {
         let response = sent.await?;
         let answer = read_json(response).await?;
         self.response_for(&request, &answer)
-    }
-}
-
-/// A transport that has none, on a target where the default cannot exist: the
-/// error says what to install instead of pretending there is a network.
-#[cfg(target_arch = "wasm32")]
-#[derive(Debug)]
-struct Unsupported;
-
-#[cfg(target_arch = "wasm32")]
-impl HttpTransport for Unsupported {
-    fn send(&self, _request: HttpRequest) -> TransportFuture<'_> {
-        Box::pin(async move {
-            Err(Error::InvalidInput(
-                "no transport on this target; install one with OpenAiEmbeddings::with_transport"
-                    .to_owned(),
-            ))
-        })
     }
 }
 

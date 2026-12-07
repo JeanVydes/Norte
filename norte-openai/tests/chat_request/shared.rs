@@ -3,6 +3,7 @@
 use norte_core::{
     Message, ModelId, ModelRef, ModelRequest, ProviderId, ReasoningEffort, ToolKind, WireFamily,
 };
+use norte_http::WireAdapter;
 use norte_http::{Quirks, VendorProfile};
 use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
 use serde_json::Value;
@@ -36,6 +37,7 @@ pub(super) fn capabilities() -> norte_core::Capabilities {
         .output(norte_core::Modality::Text)
         .tool_kind(ToolKind::Function)
         .feature(norte_core::Feature::Logprobs)
+        .feature(norte_core::Feature::ForcedToolChoice)
         .structured_output(norte_core::StructuredOutputMode::JsonSchema)
         .reasoning(norte_core::Reasoning {
             supported: true,
@@ -63,7 +65,8 @@ pub(super) fn build(
     quirks: &Quirks,
     request: &ModelRequest,
 ) -> norte_core::Result<Value> {
-    OpenAiChat::new(model()?, profile()?, capabilities())?.request_body_with_quirks(request, quirks)
+    <OpenAiChat as WireAdapter>::new(model()?, profile()?, capabilities())?
+        .request_body_with_quirks(request, quirks)
 }
 
 #[test]

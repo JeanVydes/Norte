@@ -3,11 +3,11 @@
 //! The preset fixes the `generateContent` wire's vendor data — base `URL`,
 //! provider id and the `x-goog-api-key` credential header — so the host supplies
 //! only its API key, the model id and the capability descriptor.
-//! [`GeminiGenerate::new`] stays available for proxies and self-hosted
-//! endpoints.
+//! [`GeminiGenerate`] stays available for proxies and
+//! self-hosted endpoints.
 
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
 
 use crate::WIRE_GENERATE;
 use crate::embed::GeminiEmbeddings;
@@ -71,7 +71,7 @@ pub fn gemini(
 ) -> Result<GeminiGenerate> {
     let profile = gemini_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    GeminiGenerate::new(reference, profile, capabilities)
+    <GeminiGenerate as WireAdapter>::new(reference, profile, capabilities)
 }
 
 /// A `Gemini` embedding model over the `google.gemini` wire.
@@ -87,7 +87,7 @@ pub fn gemini_embeddings(
 ) -> Result<GeminiEmbeddings> {
     let profile = gemini_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    GeminiEmbeddings::new(reference, profile, capabilities)
+    <GeminiEmbeddings as WireAdapter>::new(reference, profile, capabilities)
 }
 
 #[cfg(test)]

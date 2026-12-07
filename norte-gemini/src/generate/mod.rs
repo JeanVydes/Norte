@@ -5,19 +5,15 @@ mod stream;
 #[doc(hidden)]
 pub use stream::FuzzGenerate;
 
-#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
+
 use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
     SupportedParam, WireFamily,
 };
-#[cfg(target_arch = "wasm32")]
-use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
-    SupportedParam, WireFamily,
+use norte_http::{
+    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use norte_http::HttpClient;
-use norte_http::{Endpoint, Quirk, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_GENERATE;
@@ -32,20 +28,43 @@ pub struct GeminiGenerate {
     reference: ModelRef,
     capabilities: Capabilities,
     profile: VendorProfile,
-    #[cfg(not(target_arch = "wasm32"))]
-    client: HttpClient,
+    /// The transport every call goes through: the target's default, or one a
+    /// host installed.
+    transport: Arc<dyn HttpTransport>,
     continuity: GeminiContinuity,
 }
 
-impl GeminiGenerate {
-    /// Quirks this adapter can apply to a profile.
-    pub const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
+#[async_trait::async_trait]
+impl Model for GeminiGenerate {
+    fn reference(&self) -> &ModelRef {
+        &self.reference
+    }
 
-    /// # Errors
-    ///
-    /// Returns an error when the wire family name or the default `HTTP` client
-    /// cannot be built.
-    pub fn new(
+    fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    fn continuity(&self) -> &dyn ContinuityAdapter {
+        &self.continuity
+    }
+
+    async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
+        let body = self.request_body(&request)?;
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::Inference)?;
+        let sse =
+            norte_http::ported::open_stream(self.transport.as_ref(), &self.profile, &path, &body)
+                .await?;
+        Ok(self.decode_stream(sse))
+    }
+}
+
+impl WireAdapter for GeminiGenerate {
+    const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
+    type Capabilities = Capabilities;
+
+    fn new(
         reference: ModelRef,
         profile: VendorProfile,
         capabilities: Capabilities,
@@ -57,43 +76,33 @@ impl GeminiGenerate {
             reference,
             capabilities,
             profile,
-            #[cfg(not(target_arch = "wasm32"))]
-            client: HttpClient::new()?,
+            transport: Self::default_transport()?,
         })
     }
 
-    /// Reuses an existing HTTP client instead of building one.
-    #[must_use]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn with_client(mut self, client: HttpClient) -> Self {
-        self.client = client;
-        self
-    }
-
-    /// The vendor profile this adapter sends to.
-    #[must_use]
-    pub fn profile(&self) -> &VendorProfile {
+    fn profile(&self) -> &VendorProfile {
         &self.profile
     }
 
-    /// Maps an opened vendor [`norte_http::SseStream`] into neutral events.
-    ///
-    /// The decoding half of [`stream`](Model::stream), available on every
-    /// target: a wasm host that opened the stream with its own HTTP client
-    /// feeds it here, and a native host gets exactly what `stream` returns.
-    pub fn decode_stream(&self, sse: norte_http::SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone())
+    fn transport(&self) -> &Arc<dyn HttpTransport> {
+        &self.transport
     }
 
-    /// The exact JSON body this adapter would `POST` for `request`.
-    ///
-    /// It is a pure function of the request, so a host can audit the wire — and
-    /// therefore prompt-cache behaviour — without sending anything (FR-RECON-12).
+    fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
+        self.transport = transport;
+    }
+
+    /// The exact JSON body for `request`, with `quirks` applied as if the
+    /// profile declared them: this wire has none it can apply, so the argument
+    /// changes nothing (a profile that declared one would have been refused by
+    /// `new`).
     ///
     /// # Errors
     ///
-    /// Returns a codec error when a part cannot be expressed on this wire.
-    pub fn request_body(&self, request: &ModelRequest) -> Result<Value> {
+    /// Returns a codec error when a part cannot be expressed on this wire, and a
+    /// capability error when the profile does not declare a parameter the
+    /// request asks for.
+    fn request_body_with_quirks(&self, request: &ModelRequest, _quirks: &Quirks) -> Result<Value> {
         self.capabilities.check_request(&self.reference, request)?;
         self.profile.check_wire_params(
             &self.reference,
@@ -115,8 +124,21 @@ impl GeminiGenerate {
         request::build_with_reasoning(&self.reference, &self.continuity, request, reasoning)
     }
 
+    fn continuity(&self) -> &dyn ContinuityAdapter {
+        &self.continuity
+    }
+
+    fn decode_stream(&self, sse: SseStream) -> ModelStream {
+        stream::map(sse, self.continuity.clone())
+    }
+}
+
+impl GeminiGenerate {
     /// Counts the tokens a request would consume, using the vendor's
     /// `countTokens` endpoint so context limits can be checked before the call.
+    ///
+    /// It is not part of [`WireAdapter`] because it is not an operation every
+    /// wire has: the endpoint and its body are this vendor's.
     ///
     /// # Errors
     ///
@@ -128,10 +150,10 @@ impl GeminiGenerate {
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::CountTokens)?;
-        let response = self
-            .client
-            .send_post_json(&self.profile, &path, &body)
-            .await?;
+        let sent = self
+            .transport
+            .send(HttpRequest::post_json(&self.profile, &path, &body));
+        let response = norte_http::ported::read_json(sent.await?).await?;
         response
             .get("totalTokens")
             .and_then(serde_json::Value::as_u64)
@@ -157,10 +179,12 @@ impl GeminiGenerate {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn create_cached_content(&self, request: &ModelRequest, ttl: &str) -> Result<String> {
         let body = request::build_cache(&self.reference, &self.continuity, request, ttl)?;
-        let response = self
-            .client
-            .send_post_json(&self.profile, "cachedContents", &body)
-            .await?;
+        let sent = self.transport.send(HttpRequest::post_json(
+            &self.profile,
+            "cachedContents",
+            &body,
+        ));
+        let response = norte_http::ported::read_json(sent.await?).await?;
         response
             .get("name")
             .and_then(Value::as_str)
@@ -170,40 +194,5 @@ impl GeminiGenerate {
                     "gemini wire: cachedContents response has no name".to_owned(),
                 )
             })
-    }
-}
-
-#[async_trait::async_trait]
-impl Model for GeminiGenerate {
-    fn reference(&self) -> &ModelRef {
-        &self.reference
-    }
-
-    fn capabilities(&self) -> &Capabilities {
-        &self.capabilities
-    }
-
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
-        let body = self.request_body(&request)?;
-        let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::Inference)?;
-        let sse = self.client.send_sse(&self.profile, &path, &body).await?;
-        Ok(self.decode_stream(sse))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    async fn stream(&self, _request: ModelRequest) -> Result<ModelStream> {
-        Err(norte_core::Error::Capability {
-            model: self.reference.clone(),
-            feature:
-                "the shared HTTP transport on wasm32; use `request_body` with a host transport"
-                    .to_owned(),
-        })
     }
 }

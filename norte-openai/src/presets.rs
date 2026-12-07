@@ -15,7 +15,7 @@
 //! [`OpenAiResponses::new`](crate::OpenAiResponses::new) constructors.
 
 use norte_core::{Capabilities, EmbeddingCapabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile};
 
 use crate::chat::OpenAiChat;
 use crate::embeddings::OpenAiEmbeddings;
@@ -109,7 +109,48 @@ fn openai_profile_on(wire: &str, api_key: impl Into<String>) -> Result<VendorPro
         WireFamily::new(wire)?,
         OPENAI_BASE,
     )?;
+    let profile = profile.with_endpoints(openai_endpoints());
     Ok(profile.with_auth(AuthScheme::bearer(api_key)))
+}
+
+/// The paths of the `OpenAI` API, which a host can put on a profile of its own.
+///
+/// Every resource the adapter can reach is declared, whatever wire the profile
+/// speaks: the wire is the shape of the body, not the list of places it can be
+/// sent. A compatible vendor starts from these and appends what it changes.
+#[must_use]
+pub fn openai_endpoints() -> Endpoints {
+    [
+        (Endpoint::Inference, "chat/completions"),
+        (Endpoint::Responses, "responses"),
+        (Endpoint::Embedding, "embeddings"),
+        (Endpoint::Models, "models"),
+    ]
+    .into_iter()
+    .map(|(endpoint, path)| (endpoint, path.to_owned()))
+    .collect()
+}
+
+/// The `OpenRouter` profile: the `Chat Completions` paths, under its own base
+/// `URL` and with the attribution headers it asks for.
+///
+/// It speaks the `OpenAI` chat wire, so it starts from that wire's endpoints
+/// instead of listing them again.
+///
+/// # Errors
+///
+/// Returns an error when the provider id, wire family or base `URL` is invalid.
+pub fn openrouter_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
+    let profile = VendorProfile::new(
+        ProviderId::new("openrouter")?,
+        WireFamily::new(WIRE_CHAT)?,
+        "https://openrouter.ai/api/v1",
+    )?;
+    let profile = profile.with_endpoints(openai_endpoints());
+    Ok(profile
+        .with_auth(AuthScheme::bearer(api_key))
+        .with_header("HTTP-Referer", "https://github.com/JeanVydes/Norte")
+        .with_header("X-Title", "Norte"))
 }
 
 #[cfg(test)]

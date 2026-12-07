@@ -1,4 +1,4 @@
-//! The `OpenAI` embeddings surface: `POST /embeddings`.
+//! The `OpenAI` embeddings surface: the `embeddings` endpoint of the profile.
 //!
 //! It is its own wire (`openai.embeddings`) because the body is not a chat
 //! body: one `input`, an optional width and an optional encoding, and the
@@ -12,7 +12,7 @@ use norte_core::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Quirk, VendorProfile};
+use norte_http::{Endpoint, Quirk, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_EMBEDDINGS;
@@ -21,10 +21,6 @@ use crate::json::opt_str;
 mod types;
 
 use types::EmbeddingsBody;
-
-/// Path appended to the vendor base `URL`.
-#[cfg(not(target_arch = "wasm32"))]
-const PATH: &str = "embeddings";
 
 /// The `OpenAI` embeddings adapter.
 ///
@@ -207,9 +203,12 @@ impl EmbeddingModel for OpenAiEmbeddings {
     #[cfg(not(target_arch = "wasm32"))]
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
         let body = self.request_body(&request)?;
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::Embedding)?;
         let answer = self
             .client
-            .send_post_json(&self.profile, PATH, &body)
+            .send_post_json(&self.profile, &path, &body)
             .await?;
         self.response_for(&request, &answer)
     }

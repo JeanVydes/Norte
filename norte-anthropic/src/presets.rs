@@ -7,7 +7,7 @@
 //! self-hosted endpoints.
 
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile};
 
 use crate::WIRE_MESSAGES;
 use crate::messages::AnthropicMessages;
@@ -29,10 +29,26 @@ pub fn anthropic_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
         ProviderId::new(ANTHROPIC_PROVIDER)?,
         WireFamily::new(WIRE_MESSAGES)?,
         ANTHROPIC_BASE,
-    )?;
+    )?
+    .with_endpoints(anthropic_endpoints());
     Ok(profile
         .with_auth(AuthScheme::header("x-api-key", api_key))
         .with_header("anthropic-version", ANTHROPIC_VERSION))
+}
+
+/// The paths of the `Anthropic` API, which a host can put on a profile of its
+/// own. Every resource the adapter can reach is here, whatever wire the profile
+/// speaks.
+#[must_use]
+pub fn anthropic_endpoints() -> Endpoints {
+    [
+        (Endpoint::Inference, "messages"),
+        (Endpoint::CountTokens, "messages/count_tokens"),
+        (Endpoint::Models, "models"),
+    ]
+    .into_iter()
+    .map(|(endpoint, path)| (endpoint, path.to_owned()))
+    .collect()
 }
 
 /// An `Anthropic` model over the Messages wire.

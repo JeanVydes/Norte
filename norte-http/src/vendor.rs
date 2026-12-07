@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use url::Url;
 
 use norte_core::{Error, ProviderId, Result, WireFamily};
+use norte_types::{Endpoint, Endpoints};
 
 use crate::auth::AuthScheme;
 use crate::quirk::{Quirk, Quirks};
@@ -21,6 +22,13 @@ pub struct VendorProfile {
     pub wire: WireFamily,
     /// Where requests are sent.
     pub base_url: Url,
+    /// The path of each operation, relative to `base_url`.
+    ///
+    /// A wire is a protocol, not a vendor: where a resource lives is the
+    /// vendor's, so it travels with the profile instead of being spelled in
+    /// each adapter. A path may carry `{model}`, which is replaced with the
+    /// model id.
+    pub endpoints: Endpoints,
     /// How requests are authenticated.
     pub auth: AuthScheme,
     /// Extra headers attached to every request.
@@ -44,9 +52,49 @@ impl VendorProfile {
             provider,
             wire,
             base_url,
+            endpoints: Endpoints::new(),
             auth: AuthScheme::None,
             headers: BTreeMap::new(),
             quirks: Quirks::new(),
+        })
+    }
+
+    /// Adds one path to the profile, leaving the others as they are.
+    ///
+    /// This is how a vendor that differs from its wire in one resource is
+    /// expressed: start from the wire's profile, then add the pair that is
+    /// its own.
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: Endpoint, path: impl Into<String>) -> Self {
+        self.endpoints.insert(endpoint, path.into());
+        self
+    }
+
+    /// Declares every path of a wire at once.
+    #[must_use]
+    pub fn with_endpoints(mut self, endpoints: Endpoints) -> Self {
+        self.endpoints = endpoints;
+        self
+    }
+
+    /// The path of `endpoint` for `model`, or a capability error naming the
+    /// profile when it declared none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Capability`] when the profile has no path for the
+    /// operation: sending it anywhere else would be a guess.
+    pub fn endpoint_for(&self, model: &norte_core::ModelRef, endpoint: Endpoint) -> Result<String> {
+        norte_types::path_for(&self.endpoints, endpoint, model.model.as_str()).ok_or_else(|| {
+            Error::Capability {
+                model: model.clone(),
+                feature: format!(
+                    "the `{}` endpoint on profile {} ({})",
+                    endpoint.as_str(),
+                    self.provider,
+                    self.wire
+                ),
+            }
         })
     }
 

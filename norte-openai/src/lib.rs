@@ -23,7 +23,7 @@ pub use embeddings::OpenAiEmbeddings;
 pub use files::OpenAiFiles;
 pub use presets::{
     openai_chat, openai_chat_profile, openai_embeddings, openai_embeddings_profile,
-    openai_responses, openai_responses_profile,
+    openai_endpoints, openai_responses, openai_responses_profile, openrouter_profile,
 };
 pub use responses::OpenAiResponses;
 

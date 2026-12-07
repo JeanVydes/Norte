@@ -12,7 +12,7 @@ use norte_core::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Quirk, VendorProfile};
+use norte_http::{Endpoint, Quirk, VendorProfile};
 use serde_json::{Value, json};
 
 use crate::WIRE_GENERATE;
@@ -193,11 +193,17 @@ impl EmbeddingModel for GeminiEmbeddings {
     #[cfg(not(target_arch = "wasm32"))]
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
         let (body, method) = self.request_body(&request)?;
-        let name = self.reference.model.as_str();
-        let name = name.strip_prefix("models/").unwrap_or(name);
+        // The batch call has its own resource, so it is named directly; the
+        // single one is the profile's embedding endpoint.
         let path = match method {
-            Method::Single => format!("models/{name}:embedContent"),
-            Method::Batch => format!("models/{name}:batchEmbedContents"),
+            Method::Single => self
+                .profile
+                .endpoint_for(&self.reference, Endpoint::Embedding)?,
+            Method::Batch => {
+                let name = self.reference.model.as_str();
+                let name = name.strip_prefix("models/").unwrap_or(name);
+                format!("models/{name}:batchEmbedContents")
+            }
         };
         let answer = self
             .client

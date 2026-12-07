@@ -27,7 +27,9 @@ use crate::id::{ModelRef, VendorExtensionKey};
 pub type EmbeddingInput = Vec<Part>;
 
 /// How the vendor returns a vector.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum EncodingFormat {
@@ -119,8 +121,7 @@ impl EmbeddingCapabilities {
     /// Whether the wire accepts `encoding_format`.
     #[must_use]
     pub fn supports_encoding(&self, encoding_format: EncodingFormat) -> bool {
-        encoding_format == EncodingFormat::Float
-            || self.encoding_formats.contains(&encoding_format)
+        encoding_format == EncodingFormat::Float || self.encoding_formats.contains(&encoding_format)
     }
 
     /// Checks a request against what the model declares before it is sent.
@@ -143,6 +144,9 @@ impl EmbeddingCapabilities {
                 )));
             }
         }
+        if request.dimensions.is_some_and(|width| width == 0) {
+            return Err(capability("a width of zero".to_owned()));
+        }
         if request.dimensions.is_some() && !self.supports_dimensions {
             return Err(capability("a requested embedding width".to_owned()));
         }
@@ -151,6 +155,11 @@ impl EmbeddingCapabilities {
                 "encoding format {:?}",
                 request.encoding_format
             )));
+        }
+        if !self.supports_input(Modality::Text) {
+            return Err(capability(
+                "text input, which this model does not declare".to_owned(),
+            ));
         }
         for part in request.inputs.iter().flatten() {
             if let Part::Media(media) = part {

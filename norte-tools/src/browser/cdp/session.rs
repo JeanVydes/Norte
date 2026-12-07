@@ -91,10 +91,11 @@ impl CdpSession {
                                 if event.get("method").and_then(Value::as_str)
                                     == Some("Page.javascriptDialogOpening")
                                 {
+                                    let params = event.get("params").cloned().unwrap_or_default();
                                     let dialog = answer_dialog(
                                         &mut sink,
                                         &reader_ids,
-                                        &event["params"],
+                                        &params,
                                     )
                                     .await;
                                     if let Err(error) = dialog {
@@ -180,22 +181,25 @@ impl CdpSession {
             .await
             .map_err(cdp_to_tool)?;
         if let Some(details) = response.get("exceptionDetails") {
-            let description = details["exception"]["description"]
-                .as_str()
-                .or_else(|| details["text"].as_str())
+            let description = details
+                .get("exception")
+                .and_then(|exception| exception.get("description"))
+                .and_then(Value::as_str)
+                .or_else(|| details.get("text").and_then(Value::as_str))
                 .unwrap_or("JavaScript threw while evaluating the page script");
             return Err(tool_fail_code(
                 format!("page script failed: {description}"),
                 BrowserErrorCode::PageScript,
             ));
         }
-        if response["result"]["subtype"].as_str() == Some("error") {
+        let result = response.get("result").cloned().unwrap_or_default();
+        if result.get("subtype").and_then(Value::as_str) == Some("error") {
             return Err(tool_fail_code(
                 "page script returned an error value",
                 BrowserErrorCode::PageScript,
             ));
         }
-        Ok(response["result"]["value"].clone())
+        Ok(result.get("value").cloned().unwrap_or_default())
     }
 
     async fn send_result(
@@ -249,7 +253,7 @@ where
             match events.recv().await {
                 Ok(event)
                     if event.get("method").and_then(Value::as_str) == Some(method)
-                        && matches(&event["params"]) =>
+                        && event.get("params").is_some_and(&matches) =>
                 {
                     return Ok(());
                 }

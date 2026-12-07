@@ -69,9 +69,9 @@ pub(super) fn describe(output: &BrowserOutput) -> String {
     if let Some(snapshot) = &output.dom_snapshot {
         let _ = writeln!(text, "snapshot: {snapshot}");
     }
-    let next_offset = output.elements_offset + output.elements.len();
+    let next_offset = output.elements_offset.saturating_add(output.elements.len());
     if output.elements_matched > next_offset {
-        let hidden = output.elements_matched - next_offset;
+        let hidden = output.elements_matched.saturating_sub(next_offset);
         let _ = writeln!(
             text,
             "({hidden} more matched after this page; narrow the filter or use offset {next_offset} to continue)"

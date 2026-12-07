@@ -13,45 +13,44 @@ use norte_core::ToolContext;
 use norte_mcp::{ClientOptions, HttpTransport, McpClient};
 use serde_json::json;
 
-async fn connect() -> Arc<McpClient> {
-    let transport = HttpTransport::new("http://localhost:3001/mcp")
-        .expect("transport")
-        .with_timeout(Duration::from_secs(30));
-    Arc::new(
+async fn connect() -> Result<Arc<McpClient>, Box<dyn std::error::Error>> {
+    let transport =
+        HttpTransport::new("http://localhost:3001/mcp")?.with_timeout(Duration::from_secs(30));
+    Ok(Arc::new(
         McpClient::connect(
             Arc::new(transport),
             ClientOptions::default().with_request_timeout(Duration::from_secs(30)),
         )
-        .await
-        .expect("handshake"),
-    )
+        .await?,
+    ))
 }
 
 #[tokio::test]
 #[ignore = "needs the reference server in streamableHttp mode"]
-async fn a_real_http_server_handshakes_and_lists_its_tools() {
-    let client = connect().await;
+async fn a_real_http_server_handshakes_and_lists_its_tools()
+-> Result<(), Box<dyn std::error::Error>> {
+    let client = connect().await?;
     println!("PROBE server_info: {:?}", client.server_info());
     println!("PROBE protocol: {:?}", client.protocol_version());
 
-    let definitions = client.list_tools().await.expect("list tools");
+    let definitions = client.list_tools().await?;
     println!("PROBE {} tools over HTTP", definitions.len());
     assert!(!definitions.is_empty(), "a real server exposes tools");
+    Ok(())
 }
 
 #[tokio::test]
 #[ignore = "needs the reference server in streamableHttp mode"]
-async fn a_remote_tool_runs_over_http() {
-    let client = connect().await;
-    let tools = client.tools("everything").await.expect("wrap tools");
+async fn a_remote_tool_runs_over_http() -> Result<(), Box<dyn std::error::Error>> {
+    let client = connect().await?;
+    let tools = client.tools("everything").await?;
     let echo = tools
         .iter()
         .find(|tool| tool.name() == "mcp__everything__echo")
-        .expect("the echo tool");
+        .ok_or("the echo tool")?;
     let output = echo
         .execute(&ToolContext::new(), &json!({ "message": "over http" }))
-        .await
-        .expect("execute");
+        .await?;
     let text = output
         .parts
         .iter()
@@ -60,4 +59,5 @@ async fn a_remote_tool_runs_over_http() {
         .join("\n");
     println!("PROBE echo returned: {text:?}");
     assert!(text.contains("over http"), "{text}");
+    Ok(())
 }

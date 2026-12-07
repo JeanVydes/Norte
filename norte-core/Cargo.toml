@@ -47,5 +47,19 @@ tokio = { version = "1", features = ["sync", "macros", "rt"] }
 tokio-util = { version = "0.7" }
 uuid = { version = "1", features = ["v4", "serde", "js"] }
 
-[lints]
-workspace = true
+# Overrides the workspace's lint table (Cargo allows one or the other), so the
+# shared lints are restated here with these two added.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"

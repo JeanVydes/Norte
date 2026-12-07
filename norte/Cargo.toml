@@ -31,6 +31,8 @@ norte-testing = { workspace = true, optional = true }
 default = ["openai"]
 # The transport is pulled in by any provider, and re-exported as `norte::http`
 # for a host that builds its own profile.
+# The transport is what every provider is built on, and the facade re-exports
+# it as `norte::http` for a host that builds its own profile.
 http = ["dep:norte-http"]
 openai = ["dep:norte-openai", "http"]
 anthropic = ["dep:norte-anthropic", "http"]

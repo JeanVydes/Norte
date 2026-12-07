@@ -21,17 +21,21 @@
 //!
 //! # Features
 //!
+//! <!-- BEGIN GENERATED: features -->
 //! | Feature | Adds |
 //! | --- | --- |
-//! | `openai` (default) | `norte::openai`, and `http` with it |
-//! | `http` | `norte::http` (also enabled by every provider) |
-//! | `anthropic` | `norte::anthropic` |
-//! | `gemini` (alias `google`) | `norte::gemini` |
-//! | `tools` | `norte::tools` |
-//! | `media` | `norte::media` |
-//! | `mcp` | `norte::mcp` |
-//! | `testing` | `norte::testing`, for a test target |
-//! | `full` | every provider, `tools`, `media` and `mcp` (not `testing`) |
+//! | `default` | openai |
+//! | `http` | norte-http |
+//! | `openai` | norte-openai, http |
+//! | `anthropic` | norte-anthropic, http |
+//! | `gemini` | norte-gemini, http |
+//! | `google` | gemini |
+//! | `tools` | norte-tools |
+//! | `media` | norte-core/media |
+//! | `mcp` | norte-mcp |
+//! | `testing` | norte-testing |
+//! | `full` | openai, anthropic, gemini, tools, media, mcp |
+//! <!-- END GENERATED: features -->
 
 #![forbid(unsafe_code)]
 

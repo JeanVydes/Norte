@@ -35,6 +35,24 @@ pub const PARTIAL_TOOLS_KEY: &str = "norte.partial_tools";
 /// wire family caps the count at 20.
 pub const MAX_TOP_LOGPROBS: u8 = 20;
 
+/// How a model may use the tools of a turn.
+///
+/// The neutral vocabulary the four wires share: a vendor that cannot express
+/// one variant rejects it with a capability error instead of guessing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "mode", content = "tool")]
+#[non_exhaustive]
+pub enum ToolChoice {
+    /// The model decides whether to call a tool.
+    Auto,
+    /// The model must not call a tool.
+    None,
+    /// The model must call one of the tools it was given.
+    Required,
+    /// The model must call this tool.
+    Tool(ToolName),
+}
+
 /// Sampling and output controls shared by every adapter.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GenerationParams {
@@ -97,6 +115,14 @@ pub struct GenerationParams {
     /// the request is built (FR-LP-1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logprobs: Option<u8>,
+    /// How the model may use the tools it was given, where the vendor lets the
+    /// host constrain it. `None` leaves the vendor's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<ToolChoice>,
+    /// Whether the model may emit several tool calls in one turn, where the
+    /// vendor lets the host turn that off. `None` leaves the vendor's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_parallel_tool_use: Option<bool>,
 }
 
 impl GenerationParams {
@@ -121,7 +147,6 @@ impl GenerationParams {
                 SupportedParam::RepetitionPenalty,
                 self.repetition_penalty.is_some(),
             ),
-            (SupportedParam::LogitBias, self.logit_bias.is_some()),
             (
                 SupportedParam::MaxOutputTokens,
                 self.max_output_tokens.is_some(),
@@ -228,6 +253,13 @@ impl GenerationParams {
                 .clone()
                 .or_else(|| base.output_schema.clone()),
             logprobs: self.logprobs.or(base.logprobs),
+            tool_choice: self
+                .tool_choice
+                .clone()
+                .or_else(|| base.tool_choice.clone()),
+            disable_parallel_tool_use: self
+                .disable_parallel_tool_use
+                .or(base.disable_parallel_tool_use),
         }
     }
 }
@@ -347,312 +379,9 @@ impl ModelRequest {
     }
 }
 
-/// Splices host-declared vendor request extras into a wire body (Section 12).
-///
-/// Extras live in [`ModelRequest::extensions`] under keys of the form
-/// `<wire-family>:<field>` (for example `google.gemini:safetySettings`). Only
-/// keys whose family equals `family` are applied; the part after the colon is a
-/// dotted path applied inside `body`, creating intermediate objects as needed. A
-/// path that collides with a field the adapter already set is a typed
-/// [`Error::Capability`], so a host can never silently override adapter-owned
-/// wire state.
-///
-/// # Errors
-///
-/// Returns [`Error::Capability`] on a colliding path or a scalar the path tries
-/// to descend through.
-pub fn splice_vendor_extensions(
-    model: &ModelRef,
-    family: &str,
-    extensions: &BTreeMap<VendorExtensionKey, Value>,
-    body: &mut serde_json::Map<String, Value>,
-) -> Result<()> {
-    for (key, value) in extensions {
-        if key.family().map(WireFamily::as_str) != Some(family) {
-            continue;
-        }
-        let Some(path) = key.path() else {
-            continue;
-        };
-        let segments: Vec<&str> = path.split('.').collect();
-        insert_extension(model, key, &segments, value.clone(), body)?;
-    }
-    Ok(())
-}
+mod extensions;
 
-fn insert_extension(
-    model: &ModelRef,
-    key: &VendorExtensionKey,
-    segments: &[&str],
-    value: Value,
-    body: &mut serde_json::Map<String, Value>,
-) -> Result<()> {
-    let Some((head, rest)) = segments.split_first() else {
-        return Ok(());
-    };
-    if head.is_empty() {
-        return Err(Error::Capability {
-            model: model.clone(),
-            feature: format!("vendor extension `{key}` has an empty path segment"),
-        });
-    }
-    if rest.is_empty() {
-        if body.contains_key(*head) {
-            return Err(Error::Capability {
-                model: model.clone(),
-                feature: format!("vendor extension `{key}` collides with a request field"),
-            });
-        }
-        body.insert((*head).to_owned(), value);
-        return Ok(());
-    }
-    let entry = body
-        .entry((*head).to_owned())
-        .or_insert_with(|| Value::Object(serde_json::Map::new()));
-    if let Value::Object(map) = entry {
-        insert_extension(model, key, rest, value, map)
-    } else {
-        Err(Error::Capability {
-            model: model.clone(),
-            feature: format!("vendor extension `{key}` conflicts with a scalar request field"),
-        })
-    }
-}
-
-/// Adapter-owned interpretation of continuity tokens.
-///
-/// Core stores and moves tokens; only the adapter that produced them knows how
-/// to build, merge and replay them.
-pub trait ContinuityAdapter: Send + Sync {
-    /// Builds a token from vendor wire state.
-    ///
-    /// # Errors
-    ///
-    /// Returns a codec error when the wire value cannot be encoded.
-    fn build(&self, wire: &Value) -> Result<ContinuityToken>;
-
-    /// Merges a streamed fragment into the token under construction.
-    ///
-    /// # Errors
-    ///
-    /// Returns a codec error when the fragment is malformed.
-    fn merge(
-        &self,
-        base: Option<ContinuityToken>,
-        fragment: ContinuityFragment,
-    ) -> Result<ContinuityToken>;
-
-    /// Decides what to do with `token` when replaying `history` into `target`.
-    fn replay(
-        &self,
-        target: &ModelRef,
-        history: &[Message],
-        token: &ContinuityToken,
-    ) -> ReplayDecision;
-}
-
-/// The single model port. Streaming is the primitive; a blocking result is the
-/// collected stream.
-#[async_trait::async_trait]
-pub trait Model: Send + Sync {
-    /// The exact model this port answers for, as the host named it.
-    fn reference(&self) -> &ModelRef;
-
-    /// What this model declares it can do.
-    fn capabilities(&self) -> &Capabilities;
-
-    /// The adapter that interprets this model's continuity tokens.
-    fn continuity(&self) -> &dyn ContinuityAdapter;
-
-    /// Runs one generation and returns its events as they arrive.
-    ///
-    /// A successful stream includes [`StreamEvent::Finish`]. EOF without it is
-    /// incomplete, not an implicit successful stop. Usage may follow `Finish`.
-    /// An error terminates the stream. Hosts cancel an opening call by dropping
-    /// this future, or an active call by dropping the returned stream; tools
-    /// have a separate cooperative cancellation contract.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transport or wire error when the request cannot be run.
-    async fn stream(&self, request: ModelRequest) -> Result<ModelStream>;
-}
+pub use extensions::*;
 
 #[cfg(test)]
-mod tests {
-    use std::str::FromStr;
-
-    use serde_json::json;
-
-    use super::*;
-
-    fn model() -> ModelRef {
-        ModelRef::from_str("google/gemini-2.5-pro").expect("model")
-    }
-
-    #[test]
-    fn vendor_extensions_apply_only_for_the_matching_family() {
-        let mut extensions = BTreeMap::new();
-        extensions.insert(
-            "google.gemini:safetySettings"
-                .parse()
-                .expect("extension key"),
-            json!([{ "category": "HARM" }]),
-        );
-        extensions.insert(
-            "google.gemini:generationConfig.responseModalities"
-                .parse()
-                .expect("extension key"),
-            json!(["TEXT"]),
-        );
-        extensions.insert(
-            "openai.responses:metadata".parse().expect("extension key"),
-            json!({ "k": 1 }),
-        );
-
-        let mut body = serde_json::Map::new();
-        body.insert("generationConfig".to_owned(), json!({ "temperature": 0.5 }));
-        let family = WireFamily::new("google.gemini").expect("wire family");
-        splice_vendor_extensions(&model(), family.as_str(), &extensions, &mut body)
-            .expect("splice");
-
-        assert_eq!(body["safetySettings"][0]["category"], "HARM");
-        assert_eq!(body["generationConfig"]["responseModalities"][0], "TEXT");
-        assert_eq!(body["generationConfig"]["temperature"], json!(0.5));
-        assert!(!body.contains_key("metadata"));
-    }
-
-    #[test]
-    fn a_vendor_extension_may_not_override_a_request_field() {
-        let mut extensions = BTreeMap::new();
-        extensions.insert(
-            "google.gemini:contents".parse().expect("extension key"),
-            json!([]),
-        );
-
-        let mut body = serde_json::Map::new();
-        body.insert("contents".to_owned(), json!([{ "role": "user" }]));
-        let family = WireFamily::new("google.gemini").expect("wire family");
-        let error = splice_vendor_extensions(&model(), family.as_str(), &extensions, &mut body)
-            .expect_err("collision");
-        assert!(matches!(error, Error::Capability { .. }));
-    }
-
-    #[test]
-    fn a_vendor_extension_may_not_descend_through_a_scalar() {
-        let mut extensions = BTreeMap::new();
-        extensions.insert(
-            "google.gemini:model.extra".parse().expect("extension key"),
-            json!(true),
-        );
-
-        let mut body = serde_json::Map::new();
-        body.insert("model".to_owned(), json!("gemini-2.5-pro"));
-        let family = WireFamily::new("google.gemini").expect("wire family");
-        let error = splice_vendor_extensions(&model(), family.as_str(), &extensions, &mut body)
-            .expect_err("scalar");
-        assert!(matches!(error, Error::Capability { .. }));
-    }
-
-    #[test]
-    fn turn_options_overlay_merges_extensions_per_key() {
-        let base = TurnOptions {
-            extensions: BTreeMap::from([
-                ("google.gemini:a".parse().expect("extension key"), json!(1)),
-                (
-                    "google.gemini:shared".parse().expect("extension key"),
-                    json!("base"),
-                ),
-            ]),
-            ..TurnOptions::default()
-        };
-        let over = TurnOptions {
-            extensions: BTreeMap::from([
-                ("google.gemini:b".parse().expect("extension key"), json!(2)),
-                (
-                    "google.gemini:shared".parse().expect("extension key"),
-                    json!("over"),
-                ),
-            ]),
-            ..TurnOptions::default()
-        };
-        let merged = over.over(&base);
-        assert_eq!(
-            merged
-                .extensions
-                .get(&"google.gemini:a".parse().expect("key")),
-            Some(&json!(1))
-        );
-        assert_eq!(
-            merged
-                .extensions
-                .get(&"google.gemini:b".parse().expect("key")),
-            Some(&json!(2))
-        );
-        assert_eq!(
-            merged
-                .extensions
-                .get(&"google.gemini:shared".parse().expect("key")),
-            Some(&json!("over"))
-        );
-    }
-
-    #[test]
-    fn extension_keys_round_trip_as_map_keys_and_validate_paths() {
-        let extensions = BTreeMap::from([
-            (VendorExtensionKey::Session, json!("session-1")),
-            (
-                "google.gemini:generationConfig.responseModalities"
-                    .parse()
-                    .expect("vendor extension key"),
-                json!(["TEXT"]),
-            ),
-        ]);
-        let encoded = serde_json::to_string(&extensions).expect("serialize map");
-        let decoded: BTreeMap<VendorExtensionKey, Value> =
-            serde_json::from_str(&encoded).expect("deserialize map");
-        assert_eq!(decoded, extensions);
-        assert!(
-            "google.gemini:generationConfig..temperature"
-                .parse::<VendorExtensionKey>()
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn generation_params_reject_non_finite_and_invalid_bounds() {
-        assert!(
-            GenerationParams {
-                temperature: Some(f32::NAN),
-                ..GenerationParams::default()
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            GenerationParams {
-                top_p: Some(0.0),
-                ..GenerationParams::default()
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            GenerationParams {
-                top_k: Some(0),
-                ..GenerationParams::default()
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            GenerationParams {
-                top_p: Some(0.9),
-                temperature: Some(1.0),
-                ..GenerationParams::default()
-            }
-            .validate()
-            .is_ok()
-        );
-    }
-}
+mod tests;

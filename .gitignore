@@ -23,6 +23,8 @@ draft_*
 sandbox/
 tmp/
 /fuzz/target
+# Each benchmark is its own package, built in place.
+benchmarks/**/target
 # The cookbook is a standalone package: its target/ is not the workspace one.
 examples/**/target
 /fuzz/artifacts

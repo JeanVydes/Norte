@@ -5,6 +5,8 @@ mod stream;
 #[doc(hidden)]
 pub use stream::FuzzGenerate;
 
+#[cfg(not(target_arch = "wasm32"))]
+use norte_core::ModelId;
 use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
     SupportedParam, WireFamily,
@@ -12,8 +14,6 @@ use norte_core::{
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
 use norte_http::{Quirk, VendorProfile};
-#[cfg(not(target_arch = "wasm32"))]
-use norte_core::ModelId;
 use serde_json::Value;
 
 use crate::WIRE_GENERATE;
@@ -210,8 +210,9 @@ impl Model for GeminiGenerate {
     async fn stream(&self, _request: ModelRequest) -> Result<ModelStream> {
         Err(norte_core::Error::Capability {
             model: self.reference.clone(),
-            feature: "the shared HTTP transport on wasm32; use `request_body` with a host transport"
-                .to_owned(),
+            feature:
+                "the shared HTTP transport on wasm32; use `request_body` with a host transport"
+                    .to_owned(),
         })
     }
 }

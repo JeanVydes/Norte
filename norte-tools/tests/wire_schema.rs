@@ -10,20 +10,22 @@
 use norte_core::{ToolRegistry, ToolSpec};
 use norte_tools::{EditTool, ReadTool, ShellTool, WriteTool};
 
-fn specs() -> Vec<ToolSpec> {
+use norte_core::Error;
+
+fn specs() -> Result<Vec<ToolSpec>, Error> {
     let mut registry = ToolRegistry::new();
-    registry.register_tool(&ReadTool::new()).expect("read");
-    registry.register_tool(&WriteTool::new()).expect("write");
-    registry.register_tool(&EditTool::new()).expect("edit");
-    registry.register_tool(&ShellTool::new()).expect("command");
-    registry.specs()
+    registry.register_tool(&ReadTool::new())?;
+    registry.register_tool(&WriteTool::new())?;
+    registry.register_tool(&EditTool::new())?;
+    registry.register_tool(&ShellTool::new())?;
+    Ok(registry.specs())
 }
 
-fn spec<'a>(specs: &'a [ToolSpec], name: &str) -> &'a ToolSpec {
+fn spec<'a>(specs: &'a [ToolSpec], name: &str) -> Result<&'a ToolSpec, String> {
     specs
         .iter()
         .find(|spec| spec.name.to_string() == name)
-        .expect("the tool is registered")
+        .ok_or_else(|| format!("{name} is not registered"))
 }
 
 /// Every `description` in the document, at any depth.
@@ -49,8 +51,8 @@ fn descriptions(value: &serde_json::Value, found: &mut Vec<String>) {
 }
 
 #[test]
-fn the_model_never_reads_developer_prose() {
-    let specs = specs();
+fn the_model_never_reads_developer_prose() -> Result<(), String> {
+    let specs = specs().map_err(|error| error.to_string())?;
     for spec in &specs {
         let mut found = Vec::new();
         descriptions(&spec.parameters, &mut found);
@@ -72,15 +74,14 @@ fn the_model_never_reads_developer_prose() {
             );
         }
     }
+    Ok(())
 }
 
 #[test]
-fn the_shell_tool_is_flat_so_the_model_cannot_forget_a_tag() {
-    // The tool used to take a tagged union — `{"command": {"kind": "shell", ...}}`
-    // — and a model that omitted the tag or nested it wrong got a parse error.
-    // The schema is one flat object now: `script` at the top, `shell` beside it.
-    let specs = specs();
-    let parameters = &spec(&specs, "shell").parameters;
+fn the_shell_tool_is_flat_so_the_model_cannot_forget_a_tag() -> Result<(), String> {
+    // One flat object, so a model cannot omit a tag or nest it wrong.
+    let specs = specs().map_err(|error| error.to_string())?;
+    let parameters = &spec(&specs, "shell")?.parameters;
     assert!(
         parameters.pointer("/properties/script").is_some(),
         "script is a top-level property: {parameters}"
@@ -98,18 +99,15 @@ fn the_shell_tool_is_flat_so_the_model_cannot_forget_a_tag() {
         "no variant list to guess from: {parameters}"
     );
     // Two shapes that are objects, where the field name alone does not say so.
-    assert!(
-        spec(&specs, "read")
-            .parameters
-            .pointer("/properties/lines/examples")
-            .expect("a line range carries an example")
-            .is_array()
-    );
-    assert!(
-        spec(&specs, "edit")
-            .parameters
-            .pointer("/properties/edits/examples")
-            .expect("an edit carries an example")
-            .is_array()
-    );
+    let lines = spec(&specs, "read")?
+        .parameters
+        .pointer("/properties/lines/examples")
+        .ok_or("a line range carries an example")?;
+    assert!(lines.is_array());
+    let edits = spec(&specs, "edit")?
+        .parameters
+        .pointer("/properties/edits/examples")
+        .ok_or("an edit carries an example")?;
+    assert!(edits.is_array());
+    Ok(())
 }

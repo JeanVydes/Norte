@@ -25,5 +25,5 @@ pub use request::{BrowserAction, BrowserKey, BrowserRequest};
 pub use tool::{BrowserTool, browser_tool};
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../tests/unit/browser/tests.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use norte_core::Result;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::cdp::CdpSession;
 use super::super::dom::{extract_interactive, read_page as read_page_script};
@@ -81,8 +81,9 @@ pub(in crate::browser) async fn screenshot(
             timeout,
         )
         .await?;
-    let data = response["data"]
-        .as_str()
+    let data = response
+        .get("data")
+        .and_then(Value::as_str)
         .ok_or_else(|| tool_fail("Failed to extract screenshot payload".to_owned()))?;
     Ok(PageOutcome {
         message: "Screenshot captured successfully".to_owned(),

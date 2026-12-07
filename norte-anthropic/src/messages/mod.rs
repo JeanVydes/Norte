@@ -182,8 +182,9 @@ impl Model for AnthropicMessages {
     async fn stream(&self, _request: ModelRequest) -> Result<ModelStream> {
         Err(norte_core::Error::Capability {
             model: self.reference.clone(),
-            feature: "the shared HTTP transport on wasm32; use `request_body` with a host transport"
-                .to_owned(),
+            feature:
+                "the shared HTTP transport on wasm32; use `request_body` with a host transport"
+                    .to_owned(),
         })
     }
 }

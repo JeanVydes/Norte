@@ -1,0 +1,5 @@
+# Tests may panic: a failed assertion is how a test reports. The panic lints
+# the workspace denies are for non-test code.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true

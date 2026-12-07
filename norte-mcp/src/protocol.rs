@@ -188,6 +188,73 @@ pub struct ToolDefinition {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// The kind of a [`ContentBlock`].
+///
+/// The known kinds are the ones this crate maps; [`ContentKind::Other`] keeps
+/// a kind a newer server added, verbatim, so nothing is lost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContentKind {
+    /// Text.
+    Text,
+    /// An image, as base64.
+    Image,
+    /// Audio, as base64.
+    Audio,
+    /// An embedded resource.
+    Resource,
+    /// A link to a resource.
+    ResourceLink,
+    /// A kind this crate does not map.
+    Other(String),
+}
+
+impl ContentKind {
+    /// The wire spelling.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Text => "text",
+            Self::Image => "image",
+            Self::Audio => "audio",
+            Self::Resource => "resource",
+            Self::ResourceLink => "resource_link",
+            Self::Other(kind) => kind,
+        }
+    }
+}
+
+impl std::fmt::Display for ContentKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl From<&str> for ContentKind {
+    fn from(kind: &str) -> Self {
+        match kind {
+            "text" => Self::Text,
+            "image" => Self::Image,
+            "audio" => Self::Audio,
+            "resource" => Self::Resource,
+            "resource_link" => Self::ResourceLink,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
+impl Serialize for ContentKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ContentKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let kind = String::deserialize(deserializer)?;
+        Ok(Self::from(kind.as_str()))
+    }
+}
+
 /// The result of `tools/list`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,12 +280,13 @@ pub struct CallToolParams {
 ///
 /// Modelled as a lossless struct rather than a tagged enum so an unknown block
 /// type from a newer server survives in [`ContentBlock::extra`] instead of
-/// failing the whole response.
+/// failing the whole response: [`ContentKind::Other`] is that documented
+/// remainder.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ContentBlock {
-    /// The block kind: `text`, `image`, `audio`, `resource` or `resource_link`.
+    /// The block kind.
     #[serde(rename = "type")]
-    pub kind: String,
+    pub kind: ContentKind,
     /// The text payload, for text blocks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -252,19 +320,19 @@ impl ContentBlock {
     /// Builds a text block.
     #[must_use]
     pub fn text(text: impl Into<String>) -> Self {
-        Self::empty("text").with_text(text)
+        Self::empty(ContentKind::Text).with_text(text)
     }
 
     /// Builds an image block from a base64 payload.
     #[must_use]
     pub fn image(data: impl Into<String>, mime_type: impl Into<String>) -> Self {
-        Self::empty("image").with_data(data, mime_type)
+        Self::empty(ContentKind::Image).with_data(data, mime_type)
     }
 
     /// Builds an audio block from a base64 payload.
     #[must_use]
     pub fn audio(data: impl Into<String>, mime_type: impl Into<String>) -> Self {
-        Self::empty("audio").with_data(data, mime_type)
+        Self::empty(ContentKind::Audio).with_data(data, mime_type)
     }
 
     /// Builds an embedded-resource block.
@@ -272,7 +340,7 @@ impl ContentBlock {
     pub fn resource(resource: ResourceContents) -> Self {
         Self {
             resource: Some(resource),
-            ..Self::empty("resource")
+            ..Self::empty(ContentKind::Resource)
         }
     }
 
@@ -282,13 +350,13 @@ impl ContentBlock {
         Self {
             uri: Some(uri.into()),
             name: Some(name.into()),
-            ..Self::empty("resource_link")
+            ..Self::empty(ContentKind::ResourceLink)
         }
     }
 
-    fn empty(kind: impl Into<String>) -> Self {
+    fn empty(kind: ContentKind) -> Self {
         Self {
-            kind: kind.into(),
+            kind,
             text: None,
             data: None,
             mime_type: None,
@@ -566,87 +634,4 @@ pub struct PaginatedParams {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn initialize_uses_camel_case_on_the_wire() {
-        let params = InitializeParams {
-            protocol_version: PROTOCOL_VERSION.to_owned(),
-            capabilities: ClientCapabilities::default(),
-            client_info: Implementation::new("c", "1"),
-        };
-        let value = serde_json::to_value(&params).expect("encode");
-        assert_eq!(value["protocolVersion"], PROTOCOL_VERSION);
-        assert_eq!(value["clientInfo"]["name"], "c");
-        assert!(value["capabilities"].is_object());
-    }
-
-    #[test]
-    fn initialize_result_decodes_and_keeps_unknown_fields() {
-        let value = json!({
-            "protocolVersion": "2025-06-18",
-            "capabilities": { "tools": { "listChanged": true }, "vendor": { "x": 1 } },
-            "serverInfo": { "name": "s", "version": "2" },
-            "instructions": "be nice",
-            "future": true
-        });
-        let result: InitializeResult = serde_json::from_value(value).expect("decode");
-        assert_eq!(result.server_info.name, "s");
-        assert_eq!(
-            result
-                .capabilities
-                .tools
-                .as_ref()
-                .map(|tools| tools.list_changed),
-            Some(true)
-        );
-        assert_eq!(result.instructions.as_deref(), Some("be nice"));
-        assert_eq!(result.extra.get("future"), Some(&json!(true)));
-        assert!(result.capabilities.extra.contains_key("vendor"));
-    }
-
-    #[test]
-    fn content_blocks_round_trip_and_capture_unknown_kinds() {
-        let text = ContentBlock::text("hello");
-        assert_eq!(
-            serde_json::to_value(&text).expect("encode"),
-            json!({ "type": "text", "text": "hello" })
-        );
-
-        let image = ContentBlock::image("AAAA", "image/png");
-        assert_eq!(
-            serde_json::to_value(&image).expect("encode"),
-            json!({ "type": "image", "data": "AAAA", "mimeType": "image/png" })
-        );
-
-        let unknown = json!({ "type": "video", "url": "https://x", "extra": 1 });
-        let block: ContentBlock = serde_json::from_value(unknown.clone()).expect("decode");
-        assert_eq!(block.kind, "video");
-        assert_eq!(serde_json::to_value(&block).expect("encode"), unknown);
-    }
-
-    #[test]
-    fn call_tool_result_serializes_its_flags() {
-        let result = CallToolResult::new(vec![ContentBlock::text("ok")]);
-        let value = serde_json::to_value(&result).expect("encode");
-        assert_eq!(value["isError"], false);
-        assert!(value.get("structuredContent").is_none());
-        let decoded: CallToolResult = serde_json::from_value(value).expect("decode");
-        assert!(!decoded.is_error);
-    }
-
-    #[test]
-    fn resource_contents_support_text_and_blob() {
-        let text =
-            serde_json::to_value(ResourceContents::text("file://a", "body")).expect("encode");
-        assert_eq!(text["uri"], "file://a");
-        assert_eq!(text["text"], "body");
-
-        let blob = serde_json::to_value(ResourceContents::blob("file://b", "image/png", "BBBB"))
-            .expect("encode");
-        assert_eq!(blob["blob"], "BBBB");
-        assert!(blob.get("text").is_none());
-    }
-}
+mod tests;

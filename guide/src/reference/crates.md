@@ -1,17 +1,19 @@
 +# Crates
 
+<!-- BEGIN GENERATED: crates -->
 | Crate | Responsibility |
 | --- | --- |
-| `norte` | Facade that re-exports core types and enabled optional crates. |
-| `norte-core` | Messages, parts, capabilities, model requests, stream accumulation, tools, and adapter contracts. |
-| `norte-http` | Shared HTTP transport, profiles, authentication, and SSE decoding. |
-| `norte-openai` | OpenAI Responses and Chat Completions adapters. |
-| `norte-anthropic` | Anthropic Messages adapter. |
-| `norte-gemini` | Gemini generateContent adapter. |
-| `norte-tools` | Optional ready-made tool implementations. |
-| `norte-mcp` | Optional MCP client, server, and tool integration. |
-| `norte-testing` | Scripted models, probes, fixtures, and conformance helpers. |
-| `norte-macros` | Procedural macros for typed tool declarations. |
+| `norte` | The Norte facade: provider adapters, streaming model requests, and optional tool integrations |
+| `norte-macros` | Attribute macros that turn plain Rust functions into typed, schema-described tools |
+| `norte-core` | Norte core: model requests, typed conversation data, streaming, tools, and adapter contracts |
+| `norte-types` | Shared types for Norte model capabilities and wire deviations |
+| `norte-http` | HTTP transport for AI provider clients: vendor profiles, auth schemes, retry policy and SSE decoding |
+| `norte-anthropic` | Anthropic client: the Messages API with streaming, tool use, citations and prompt caching |
+| `norte-openai` | OpenAI client: the Responses and Chat Completions APIs with streaming, tool calls and reasoning |
+| `norte-gemini` | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content |
+| `norte-tools` | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited |
+| `norte-mcp` | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools |
+<!-- END GENERATED: crates -->
 
 ## Runtime boundary
 

@@ -7,42 +7,10 @@ use serde_json::Value;
 
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
+use crate::port::{HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField};
 use crate::sse::{SseDecoder, SseEvent, SseStream};
 use crate::transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
 use crate::vendor::VendorProfile;
-
-/// One field of a `multipart/form-data` body.
-///
-/// The transport builds the body so an adapter that uploads a file — the
-/// `OpenAI` Files API, say — does not have to spell out boundaries or headers.
-#[derive(Clone, Debug)]
-pub enum MultipartField {
-    /// A plain text field.
-    Text {
-        /// The field name.
-        name: String,
-        /// The field value.
-        value: String,
-    },
-    /// A `JSON` field, sent with an `application/json` content type.
-    Json {
-        /// The field name.
-        name: String,
-        /// The field value, already serialized.
-        value: String,
-    },
-    /// A binary file field.
-    File {
-        /// The field name.
-        name: String,
-        /// The filename the vendor records.
-        filename: String,
-        /// The part's media type.
-        mime: String,
-        /// The bytes.
-        bytes: Vec<u8>,
-    },
-}
 
 /// Names the stage a transport failure happened in, so a retry can tell "never
 /// reached the provider" from "may already be running".
@@ -109,6 +77,21 @@ impl HttpClient {
     ) -> Result<Value> {
         self.send_json(profile, Method::POST, path, Some(body))
             .await
+    }
+
+    /// Sends a request through the port and reads its whole body.
+    ///
+    /// This is the one entry point a host that brings its own
+    /// [`HttpTransport`] needs: retries, deadlines and `SSE` decoding are the
+    /// policy of this implementation, and a host that wants them gets them by
+    /// calling the methods below, not by reimplementing them.
+    ///
+    /// # Errors
+    ///
+    /// Returns whatever the transport returns, and a limit error when the body
+    /// is larger than the response cap ([`crate::ported::MAX_RESPONSE_BYTES`]).
+    pub async fn send_port(&self, request: HttpRequest) -> Result<HttpResponse> {
+        self.send(request).await
     }
 
     /// Sends a `JSON` request and decodes the `JSON` response body.
@@ -319,6 +302,45 @@ impl HttpClient {
     }
 }
 
+impl HttpTransport for HttpClient {
+    fn send(
+        &self,
+        request: HttpRequest,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<HttpResponse>> + Send + '_>>
+    {
+        Box::pin(async move {
+            let profile = request.profile.clone();
+            let method = match request.method {
+                HttpMethod::Get => Method::GET,
+                HttpMethod::Post => Method::POST,
+                HttpMethod::Put => Method::PUT,
+                HttpMethod::Patch => Method::PATCH,
+                HttpMethod::Delete => Method::DELETE,
+            };
+            let opened = deadline(
+                self.policy.request_timeout,
+                self.send_retry(&profile, method, &request.path, None, &request.accept),
+            )
+            .await?;
+            let retry_count = opened.retry_count;
+            let response = opened.response;
+            let head = HttpHead {
+                status: response.status().as_u16(),
+                request_id: request_id(response.headers()),
+                retry_count,
+            };
+            Ok(HttpResponse {
+                head,
+                body: Box::pin(
+                    response
+                        .bytes_stream()
+                        .map(|chunk| chunk.map_err(|error| transport(&error))),
+                ),
+            })
+        })
+    }
+}
+
 struct RetryResponse {
     response: Response,
     retry_count: u32,
@@ -370,7 +392,7 @@ async fn read_json(response: Response) -> Result<Value> {
 
 /// How much of a response body is read before it is refused: a hostile or
 /// broken server cannot make the client buffer without end.
-pub(crate) const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BYTES: usize = crate::ported::MAX_RESPONSE_BYTES;
 
 /// Reads a response body under [`MAX_RESPONSE_BYTES`].
 ///

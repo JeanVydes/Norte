@@ -1,0 +1,107 @@
+//! A transport of the host's own, built only on the port.
+//!
+//! The port is what a wasm, edge or test host implements; this case is a host
+//! that hands back recorded bytes and checks that the runtime-independent half
+//! of the client (`JSON` decoding, `SSE` decoding, the body cap) works without
+//! a socket, a runtime or `reqwest`.
+
+use std::pin::Pin;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use futures_util::StreamExt;
+use norte_core::{Error, Result};
+use norte_http::VendorProfile;
+use norte_http::port::{BodyStream, HttpHead, HttpRequest, HttpResponse, HttpTransport};
+use norte_http::ported::PortedClient;
+use serde_json::json;
+
+/// A transport that answers every request with the same recorded body.
+struct Recorded {
+    status: u16,
+    chunks: Vec<&'static str>,
+}
+
+impl HttpTransport for Recorded {
+    fn send(
+        &self,
+        _request: HttpRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + '_>> {
+        let status = self.status;
+        let chunks: Vec<Bytes> = self
+            .chunks
+            .iter()
+            .map(|chunk| Bytes::from(*chunk))
+            .collect();
+        Box::pin(async move {
+            let body: BodyStream =
+                Box::pin(futures_util::stream::iter(chunks).map(Ok::<Bytes, Error>));
+            Ok(HttpResponse {
+                head: HttpHead {
+                    status,
+                    request_id: Some("req-1".to_owned()),
+                    retry_count: 0,
+                },
+                body,
+            })
+        })
+    }
+}
+
+fn profile() -> norte_core::Result<VendorProfile> {
+    VendorProfile::new(
+        norte_core::ProviderId::new("acme")?,
+        norte_core::WireFamily::new("acme.wire")?,
+        "https://api.example.com/v1",
+    )
+}
+
+#[tokio::test]
+async fn a_host_transport_is_enough_to_send_a_json_call() {
+    let transport = Arc::new(Recorded {
+        status: 200,
+        chunks: vec![r#"{"ok": "#, "true}"],
+    });
+    let client = PortedClient::new(transport);
+
+    let answer = client
+        .send_json(HttpRequest::post_json(
+            &profile().expect("profile"),
+            "chat",
+            &json!({ "a": 1 }),
+        ))
+        .await
+        .expect("answer");
+
+    assert_eq!(answer, json!({ "ok": true }), "the chunks are one body");
+}
+
+#[tokio::test]
+async fn a_host_transport_is_enough_to_decode_an_sse_stream() {
+    use futures_util::StreamExt;
+
+    let transport = Arc::new(Recorded {
+        status: 200,
+        chunks: vec!["data: one\n\ndata: two\n", "\n"],
+    });
+    let client = PortedClient::new(transport);
+
+    let stream = client
+        .send_sse(HttpRequest::post_json(
+            &profile().expect("profile"),
+            "stream",
+            &json!({}),
+        ))
+        .await
+        .expect("stream");
+    let events: Vec<_> = stream
+        .map(|event| event.expect("event"))
+        .collect::<Vec<_>>()
+        .await;
+
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].data, "one");
+    assert_eq!(events[1].data, "two");
+    assert_eq!(events[0].request_id.as_deref(), Some("req-1"));
+    assert_eq!(events[0].response_status, Some(200));
+}

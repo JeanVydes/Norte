@@ -16,19 +16,19 @@
 
 use std::error::Error;
 
+use norte::http::{AuthScheme, VendorProfile};
+use norte::openai::{OpenAiEmbeddings, WIRE_EMBEDDINGS, openai_endpoints};
 use norte::{
     EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EncodingFormat, Modality,
     ModalityLimits, Part,
 };
-use norte::http::{AuthScheme, VendorProfile};
-use norte::openai::{OpenAiEmbeddings, WIRE_EMBEDDINGS};
 
 /// The endpoint, provider, model and key, spelled out so the file runs as it
 /// is. Nothing is read from the environment. Replace the key with a real one,
 /// or the provider answers with an authentication error.
-const ENDPOINT: &str = "https://openrouter.ai/api/v1";
 const PROVIDER: &str = "openrouter";
 const MODEL: &str = "openai/text-embedding-3-small";
+const ENDPOINT: &str = "https://openrouter.ai/api/v1";
 const API_KEY: &str = "sk-or-REPLACE_ME";
 
 #[tokio::main]
@@ -36,10 +36,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // What this model can do, declared by the host from whatever source it
     // trusts. Text in, a fixed width out, and a width the request may choose.
     let mut capabilities = EmbeddingCapabilities::default();
-    capabilities.modalities.allow_input(
-        Modality::Text,
-        ModalityLimits::default(),
-    );
+    capabilities
+        .modalities
+        .allow_input(Modality::Text, ModalityLimits::default());
     capabilities.max_batch = Some(64);
     capabilities.supports_dimensions = true;
     capabilities.dimensions = Some(1536);
@@ -48,9 +47,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // The vendor is data, not a preset: where to send requests, how to
     // authenticate them and which wire to speak are the host's to choose, so
     // the same adapter reaches OpenAI, a router or a gateway.
-    let profile =
-        VendorProfile::new(PROVIDER.parse()?, WIRE_EMBEDDINGS.parse()?, ENDPOINT)?
-            .with_auth(AuthScheme::bearer(API_KEY));
+    let profile = VendorProfile::new(PROVIDER.parse()?, WIRE_EMBEDDINGS.parse()?, ENDPOINT)?
+        .with_endpoints(openai_endpoints())
+        .with_auth(AuthScheme::bearer(API_KEY));
     let model = OpenAiEmbeddings::new(
         format!("{PROVIDER}/{MODEL}").parse()?,
         profile,
@@ -59,7 +58,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let inputs = vec![
         vec![Part::text("a prompt cache keeps a shared prefix warm")],
-        vec![Part::text("the provider re-reads the prefix on every request")],
+        vec![Part::text(
+            "the provider re-reads the prefix on every request",
+        )],
         vec![Part::text("a tool loop is several requests, not one")],
     ];
     let request = EmbeddingRequest::new(model.reference().clone(), inputs)

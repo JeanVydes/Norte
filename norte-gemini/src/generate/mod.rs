@@ -6,14 +6,18 @@ mod stream;
 pub use stream::FuzzGenerate;
 
 #[cfg(not(target_arch = "wasm32"))]
-use norte_core::ModelId;
+use norte_core::{
+    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
+    SupportedParam, WireFamily,
+};
+#[cfg(target_arch = "wasm32")]
 use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
     SupportedParam, WireFamily,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Quirk, VendorProfile};
+use norte_http::{Endpoint, Quirk, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_GENERATE;
@@ -121,7 +125,9 @@ impl GeminiGenerate {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn count_tokens(&self, request: &ModelRequest) -> Result<u64> {
         let body = request::build_count(&self.reference, &self.continuity, request)?;
-        let path = count_path(&self.reference.model);
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::CountTokens)?;
         let response = self
             .client
             .send_post_json(&self.profile, &path, &body)
@@ -167,23 +173,6 @@ impl GeminiGenerate {
     }
 }
 
-/// Builds the streaming `URL` path for a model, kept next to the adapter that
-/// owns the wire shape.
-#[cfg(not(target_arch = "wasm32"))]
-fn stream_path(model: &ModelId) -> String {
-    let name = model.as_str();
-    let name = name.strip_prefix("models/").unwrap_or(name);
-    format!("models/{name}:streamGenerateContent?alt=sse")
-}
-
-/// Builds the `countTokens` path for a model.
-#[cfg(not(target_arch = "wasm32"))]
-fn count_path(model: &ModelId) -> String {
-    let name = model.as_str();
-    let name = name.strip_prefix("models/").unwrap_or(name);
-    format!("models/{name}:countTokens")
-}
-
 #[async_trait::async_trait]
 impl Model for GeminiGenerate {
     fn reference(&self) -> &ModelRef {
@@ -201,7 +190,9 @@ impl Model for GeminiGenerate {
     #[cfg(not(target_arch = "wasm32"))]
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
         let body = self.request_body(&request)?;
-        let path = stream_path(&self.reference.model);
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::Inference)?;
         let sse = self.client.send_sse(&self.profile, &path, &body).await?;
         Ok(self.decode_stream(sse))
     }

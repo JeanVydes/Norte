@@ -11,19 +11,11 @@ use norte_core::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Quirk, VendorProfile};
+use norte_http::{Endpoint, Quirk, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_MESSAGES;
 use crate::continuity::AnthropicContinuity;
-
-/// Path appended to the vendor base `URL`.
-#[cfg(not(target_arch = "wasm32"))]
-const PATH: &str = "messages";
-
-/// Path appended to the vendor base `URL` for token counting.
-#[cfg(not(target_arch = "wasm32"))]
-const COUNT_TOKENS_PATH: &str = "messages/count_tokens";
 
 /// The `Anthropic` Messages API adapter.
 ///
@@ -142,9 +134,12 @@ impl AnthropicMessages {
             self.profile.quirks(),
             false,
         )?;
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::CountTokens)?;
         let response = self
             .client
-            .send_post_json(&self.profile, COUNT_TOKENS_PATH, &body)
+            .send_post_json(&self.profile, &path, &body)
             .await?;
         response
             .get("input_tokens")
@@ -174,7 +169,10 @@ impl Model for AnthropicMessages {
     #[cfg(not(target_arch = "wasm32"))]
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
         let body = self.request_body(&request)?;
-        let sse = self.client.send_sse(&self.profile, PATH, &body).await?;
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::Inference)?;
+        let sse = self.client.send_sse(&self.profile, &path, &body).await?;
         Ok(self.decode_stream(sse))
     }
 

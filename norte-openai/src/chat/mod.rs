@@ -11,15 +11,11 @@ use norte_core::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use norte_http::HttpClient;
-use norte_http::{Quirk, Quirks, VendorProfile};
+use norte_http::{Endpoint, Quirk, Quirks, VendorProfile};
 use serde_json::Value;
 
 use crate::WIRE_CHAT;
 use crate::continuity::OpenAiContinuity;
-
-/// Path appended to the vendor base `URL`.
-#[cfg(not(target_arch = "wasm32"))]
-const PATH: &str = "chat/completions";
 
 /// The vendor key under which a streamed audio id is preserved in a media
 /// part's metadata, so an assistant turn can be replayed by reference.
@@ -154,7 +150,10 @@ impl Model for OpenAiChat {
     #[cfg(not(target_arch = "wasm32"))]
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
         let body = self.request_body(&request)?;
-        let sse = self.client.send_sse(&self.profile, PATH, &body).await?;
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::Inference)?;
+        let sse = self.client.send_sse(&self.profile, &path, &body).await?;
         Ok(self.decode_stream(sse))
     }
 
@@ -178,7 +177,7 @@ impl OpenAiChat {
     /// or that wants to audit the body without sending it:
     /// ```ignore
     /// let (body, decode) = model.request_and_decode(&request)?;
-    /// let sse = my_transport.stream(&profile, PATH, &body).await?;
+    /// let sse = my_transport.stream(&profile, &path, &body).await?;
     /// let events = decode(sse);
     /// ```
     ///

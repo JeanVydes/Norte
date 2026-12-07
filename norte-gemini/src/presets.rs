@@ -7,7 +7,7 @@
 //! endpoints.
 
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile};
 
 use crate::WIRE_GENERATE;
 use crate::embed::GeminiEmbeddings;
@@ -28,8 +28,34 @@ pub fn gemini_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
         ProviderId::new(GOOGLE_PROVIDER)?,
         WireFamily::new(WIRE_GENERATE)?,
         GOOGLE_BASE,
-    )?;
+    )?
+    .with_endpoints(gemini_endpoints());
     Ok(profile.with_auth(AuthScheme::header("x-goog-api-key", api_key)))
+}
+
+/// The paths of the `Gemini` API, which a host can put on a profile of its own.
+///
+/// Gemini names the model in the path, so each path is a template: `{model}` is
+/// replaced with the model id. Every resource the adapter can reach is here,
+/// whatever wire the profile speaks.
+#[must_use]
+pub fn gemini_endpoints() -> Endpoints {
+    [
+        (
+            Endpoint::Inference,
+            "models/{model}:streamGenerateContent?alt=sse",
+        ),
+        (
+            Endpoint::InferenceBlocking,
+            "models/{model}:generateContent",
+        ),
+        (Endpoint::CountTokens, "models/{model}:countTokens"),
+        (Endpoint::Embedding, "models/{model}:embedContent"),
+        (Endpoint::Models, "models"),
+    ]
+    .into_iter()
+    .map(|(endpoint, path)| (endpoint, path.to_owned()))
+    .collect()
 }
 
 /// A `Gemini` model over the `generateContent` wire.

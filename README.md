@@ -56,7 +56,7 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte::http::{AuthScheme, VendorProfile};
-use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
+use norte::openai::{OpenAiResponses, WIRE_RESPONSES, openai_endpoints};
 use norte::{Capabilities, Message, Modality, Model, ModelRequest};
 
 const ENDPOINT: &str = "https://api.openai.com/v1";
@@ -69,9 +69,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .input(Modality::Text)
         .output(Modality::Text)
         .build();
-    // The vendor is data: where to send requests, how to authenticate them and
-    // which wire to speak. Any OpenAI-compatible endpoint is these values.
+    // The vendor is data: where to send requests, which path each operation
+    // lives at, how to authenticate them and which wire to speak. Any
+    // OpenAI-compatible endpoint is these values.
     let profile = VendorProfile::new("openai".parse()?, WIRE_RESPONSES.parse()?, ENDPOINT)?
+        .with_endpoints(openai_endpoints())
         .with_auth(AuthScheme::bearer(API_KEY));
     let model = OpenAiResponses::new(
         format!("openai/{MODEL}").parse()?,

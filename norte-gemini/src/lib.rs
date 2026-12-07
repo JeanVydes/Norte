@@ -3,6 +3,8 @@
 
 /// Continuity interpreted by the Gemini adapter.
 pub mod continuity;
+/// The embeddings surface: `:embedContent` and `:batchEmbedContents`.
+pub mod embed;
 /// The Files API, as a [`norte_core::ProviderFiles`] port.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod files;
@@ -13,6 +15,7 @@ pub mod json;
 pub mod presets;
 
 pub use continuity::GeminiContinuity;
+pub use embed::{GeminiEmbeddings, Method};
 #[cfg(not(target_arch = "wasm32"))]
 pub use files::GeminiFiles;
 pub use generate::GeminiGenerate;

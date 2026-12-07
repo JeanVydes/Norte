@@ -32,6 +32,7 @@ authentication error. `tools` needs no key and calls no model.
 | `tool_loop` | A complete tool loop: the recipe a host copies to write its own. |
 | `chat` | A whole conversation: several turns, tools and a bounded retry. |
 | `tools` | Declaring and running tools, no model involved. |
+| `embeddings` | Content to vectors through `EmbeddingModel`, with a declared width and encoding. |
 | `layer` | A layer around a model call. |
 | `image_in` | Sending an image to a model. |
 | `image_out` | Receiving an image back and storing it. |

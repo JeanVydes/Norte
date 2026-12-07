@@ -14,8 +14,8 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte::{
-    Capabilities, Message, Modality, Model, ModelRef, ModelRequest, ProviderId, Role,
-    StreamAccumulator, StreamEvent, StreamLimits, StreamingGranularity, WireFamily,
+    Capabilities, Message, Modality, Model, ModelRequest, Role, StreamAccumulator, StreamEvent,
+    StreamLimits, StreamingGranularity,
 };
 use norte::http::{AuthScheme, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
@@ -30,11 +30,10 @@ const API_KEY: &str = "sk-or-REPLACE_ME";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let provider: ProviderId = "openrouter".try_into()?;
-    let profile = VendorProfile::new(provider.clone(), WireFamily::new(WIRE_CHAT)?, ENDPOINT)?
+    let profile = VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
         .with_auth(AuthScheme::bearer(API_KEY));
     let model = OpenAiChat::new(
-        ModelRef::new(provider, MODEL.try_into()?),
+        format!("openrouter/{MODEL}").parse()?,
         profile,
         Capabilities::builder()
             .input(Modality::Text)

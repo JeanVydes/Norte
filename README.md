@@ -45,25 +45,39 @@ The `full` feature enables all provider and integration features.
 
 ## Make a request
 
-This program reads `OPENAI_API_KEY`, sends one request to OpenAI, and prints
-the stream events. Create a binary crate, add the dependencies above to its
-`Cargo.toml`, save the complete program as `src/main.rs`, set
-`OPENAI_API_KEY` in your environment, and run `cargo run`.
+This program spells out the vendor it talks to, sends one request, and
+prints the stream events. Create a binary crate, add the dependencies above to
+its `Cargo.toml`, save the complete program as `src/main.rs` and run
+`cargo run`. Nothing is read from the environment: the endpoint, the model and
+the key are constants, so replace `API_KEY` with a real key.
 
 ```rust
 use std::error::Error;
 
 use futures_util::StreamExt;
+use norte::http::{AuthScheme, VendorProfile};
+use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
 use norte::{Capabilities, Message, Modality, Model, ModelRequest};
+
+const ENDPOINT: &str = "https://api.openai.com/v1";
+const MODEL: &str = "gpt-6.2-sol";
+const API_KEY: &str = "sk-REPLACE_ME";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let api_key = std::env::var("OPENAI_API_KEY")?;
     let capabilities = Capabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .build();
-    let model = norte::presets::openai_responses("gpt-6.2-sol", api_key, capabilities)?;
+    // The vendor is data: where to send requests, how to authenticate them and
+    // which wire to speak. Any OpenAI-compatible endpoint is these values.
+    let profile = VendorProfile::new("openai".parse()?, WIRE_RESPONSES.parse()?, ENDPOINT)?
+        .with_auth(AuthScheme::bearer(API_KEY));
+    let model = OpenAiResponses::new(
+        format!("openai/{MODEL}").parse()?,
+        profile,
+        capabilities,
+    )?;
     let request = ModelRequest::new(
         model.reference().clone(),
         vec![Message::user("What is a prompt cache?")],

@@ -17,8 +17,8 @@ use std::error::Error;
 use base64::Engine as _;
 use futures_util::StreamExt;
 use norte::{
-    Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model, ModelRef,
-    ModelRequest, Part, Role, StreamEvent, StreamingGranularity, TextPart, Usage, WireFamily,
+    Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model,
+    ModelRequest, Part, Role, StreamEvent, StreamingGranularity, TextPart, Usage,
 };
 use norte::http::{AuthScheme, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
@@ -39,8 +39,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(ONE_PIXEL_PNG)?;
 
     let model = OpenAiChat::new(
-        ModelRef::new("openrouter".try_into()?, MODEL.try_into()?),
-        VendorProfile::new("openrouter".try_into()?, WireFamily::new(WIRE_CHAT)?, ENDPOINT)?
+        format!("openrouter/{MODEL}").parse()?,
+        VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
             .with_auth(AuthScheme::bearer(API_KEY)),
         Capabilities::builder()
             // Both directions: this recipe sends an image and asks about it.

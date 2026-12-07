@@ -10,7 +10,7 @@ pub mod model;
 /// A model that captures the requests it receives.
 pub mod probe;
 
-pub use conformance::model_conformance;
+pub use conformance::{embedding_conformance, model_conformance};
 pub use fixtures::{model, system, user};
 pub use model::{
     FailingModel, OpaqueContinuity, ScriptedModel, StrictContinuity, text_capabilities,

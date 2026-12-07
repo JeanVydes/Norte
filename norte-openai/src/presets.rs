@@ -14,12 +14,13 @@
 //! [`OpenAiChat::new`](crate::OpenAiChat::new) /
 //! [`OpenAiResponses::new`](crate::OpenAiResponses::new) constructors.
 
-use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
+use norte_core::{Capabilities, EmbeddingCapabilities, ModelRef, ProviderId, Result, WireFamily};
 use norte_http::{AuthScheme, VendorProfile};
 
 use crate::chat::OpenAiChat;
+use crate::embeddings::OpenAiEmbeddings;
 use crate::responses::OpenAiResponses;
-use crate::{WIRE_CHAT, WIRE_RESPONSES};
+use crate::{WIRE_CHAT, WIRE_EMBEDDINGS, WIRE_RESPONSES};
 
 /// Provider id of `OpenAI`.
 const OPENAI_PROVIDER: &str = "openai";
@@ -75,6 +76,31 @@ pub fn openai_chat(
     let profile = openai_chat_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
     OpenAiChat::new(reference, profile, capabilities)
+}
+
+/// The `OpenAI` vendor profile for the embeddings wire, bearer authentication.
+///
+/// # Errors
+///
+/// Returns an error when the provider id, wire family or base `URL` is invalid.
+pub fn openai_embeddings_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
+    openai_profile_on(WIRE_EMBEDDINGS, api_key)
+}
+
+/// An `OpenAI` embedding model over the embeddings wire.
+///
+/// # Errors
+///
+/// Returns an error when the model id is invalid or the default `HTTP` client
+/// cannot be built.
+pub fn openai_embeddings(
+    model: &str,
+    api_key: impl Into<String>,
+    capabilities: EmbeddingCapabilities,
+) -> Result<OpenAiEmbeddings> {
+    let profile = openai_embeddings_profile(api_key)?;
+    let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
+    OpenAiEmbeddings::new(reference, profile, capabilities)
 }
 
 fn openai_profile_on(wire: &str, api_key: impl Into<String>) -> Result<VendorProfile> {

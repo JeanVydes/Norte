@@ -6,10 +6,7 @@
 //! committed or sent back.
 //!
 //! ```sh
-//! OPENROUTER_API_KEY=sk-or-... \
-//! COOKBOOK_ENDPOINT=https://openrouter.ai/api/v1 \
-//! COOKBOOK_MODEL=deepseek/deepseek-v4.1-flash-1017 \
-//!   cargo run -p norte-cookbook --example model
+//! cargo run -p norte-cookbook --example model
 //! ```
 
 use std::error::Error;
@@ -22,19 +19,20 @@ use norte::{
 use norte::http::{AuthScheme, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
 
+/// The endpoint, model and key this recipe talks to, spelled out so the file
+/// can be copied and run without setting anything in the environment. A real
+/// host reads them from its own configuration; a placeholder key is what a
+/// recipe can ship, and the provider answers it with an authentication error.
+const ENDPOINT: &str = "https://openrouter.ai/api/v1";
+const MODEL: &str = "openai/gpt-6.2-sol";
+const API_KEY: &str = "sk-or-REPLACE_ME";
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let model = OpenAiChat::new(
-        ModelRef::new(
-            "openrouter".try_into()?,
-            std::env::var("COOKBOOK_MODEL")?.as_str().try_into()?,
-        ),
-        VendorProfile::new(
-            "openrouter".try_into()?,
-            WireFamily::new(WIRE_CHAT)?,
-            &std::env::var("COOKBOOK_ENDPOINT")?,
-        )?
-        .with_auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?)),
+        ModelRef::new("openrouter".try_into()?, MODEL.try_into()?),
+        VendorProfile::new("openrouter".try_into()?, WireFamily::new(WIRE_CHAT)?, ENDPOINT)?
+            .with_auth(AuthScheme::bearer(API_KEY)),
         Capabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)

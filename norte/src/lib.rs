@@ -102,7 +102,9 @@ pub mod prelude {
         ToolOutput, ToolRegistry, TurnOptions, Usage,
     };
 
-    #[cfg(feature = "tools")]
+    // The host tool suite needs a native target: it runs processes and touches
+    // the filesystem, neither of which wasm32 has.
+    #[cfg(all(feature = "tools", not(target_arch = "wasm32")))]
     pub use norte_tools::{EditTool, ReadTool, ShellTool, WriteTool};
 }
 

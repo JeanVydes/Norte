@@ -17,11 +17,11 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
-use norte_core::{
+use norte::{
     Continuation, Layer, LayerContext, LayerStack, Message, Model, ModelRequest, ModelStream,
     Result, StreamEvent, synthetic_stream,
 };
-use norte_testing::{ScriptedModel, model};
+use norte::testing::{ScriptedModel, model};
 
 /// The terminal call: hands the request to the port, which is the model.
 struct Adapter(Arc<dyn Model>);
@@ -156,7 +156,7 @@ async fn main() -> std::result::Result<(), Box<dyn Error>> {
     for turn in 1..=2 {
         println!("turn {turn}");
         let context = LayerContext {
-            session: norte_core::id::SessionId::new(),
+            session: norte::id::SessionId::new(),
             turn,
         };
         let mut stream = layers.run(&context, request.clone(), &adapter).await?;

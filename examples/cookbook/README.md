@@ -3,8 +3,11 @@
 Small recipes for specific Norte tasks. Nothing is shared between them, so a
 recipe can be read — and copied — without the rest of the crate.
 
-Every recipe uses `norte-core` alone: they speak to the `Model` port or the
-turn loop directly, without an engine. `tools` never calls a model at all.
+Every recipe depends on the `norte` facade alone, never on a crate behind it:
+the core types come from its root, a provider from `norte::openai`, the shared
+HTTP types from `norte::http`, and the scripted model from `norte::testing`.
+They speak to the `Model` port or the turn loop directly, without an engine.
+`tools` never calls a model at all.
 
 ## Run
 

@@ -40,6 +40,7 @@ pub(crate) fn build_with_reasoning(
 /// # Errors
 ///
 /// Returns an error when a part cannot be expressed on this wire.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_count(
     model: &ModelRef,
     continuity: &GeminiContinuity,
@@ -55,6 +56,7 @@ pub(crate) fn build_count(
 /// # Errors
 ///
 /// Returns an error when a part cannot be expressed on this wire.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_cache(
     model: &ModelRef,
     continuity: &GeminiContinuity,
@@ -71,6 +73,7 @@ pub(crate) fn build_cache(
 }
 
 /// The fully qualified `models/...` resource name a request body requires.
+#[cfg(not(target_arch = "wasm32"))]
 fn qualified_model(model: &ModelRef) -> String {
     let name = model.model.as_str();
     if name.starts_with("models/") {

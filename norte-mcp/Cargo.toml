@@ -13,17 +13,26 @@ keywords = ["mcp", "llm", "ai-agents", "tools", "resources"]
 categories = ["api-bindings", "asynchronous"]
 
 [dependencies]
-reqwest = { workspace = true }
 norte-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
-tokio = { workspace = true }
 tracing = { workspace = true }
 base64 = { workspace = true }
 sha2 = { workspace = true }
+
+# Split by target, like norte-core: tokio's `process` feature pulls in `mio`,
+# which has no wasm backend, and the stdio transport spawns a child process.
+# On wasm32 only the in-process channel transport and the JSON-RPC/domain
+# mapping are built.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

@@ -19,12 +19,12 @@ use std::error::Error;
 
 use base64::Engine as _;
 use futures_util::StreamExt;
-use norte_core::{
+use norte::{
     Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model, ModelRef,
     ModelRequest, Part, Role, StreamEvent, StreamingGranularity, TextPart, Usage, WireFamily,
 };
-use norte_http::{AuthScheme, VendorProfile};
-use norte_openai::{OpenAiChat, WIRE_CHAT};
+use norte::http::{AuthScheme, VendorProfile};
+use norte::openai::{OpenAiChat, WIRE_CHAT};
 
 /// A 1×1 PNG: the smallest thing that is still a real image.
 const ONE_PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";

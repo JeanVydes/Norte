@@ -18,8 +18,15 @@ async-trait = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 futures-util = { workspace = true }
-tokio = { workspace = true }
 tracing = { workspace = true }
+
+# Split by target, like norte-core: tokio's `process` feature pulls in `mio`,
+# which has no wasm backend, and this crate only needs time and sync there.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

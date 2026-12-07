@@ -4,8 +4,14 @@
 /// Authentication schemes for outgoing requests.
 pub mod auth;
 /// The HTTP client and the SSE stream it returns.
+///
+/// Native targets only: on wasm32 there is no socket to read, so a wasm host
+/// wires its own HTTP client and uses [`sse`] and
+/// [`decode_model_stream`] directly.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod client;
 /// Downloading media over HTTP.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod media;
 mod model_stream;
 /// Vendor deviations from a reference wire format.
@@ -19,11 +25,13 @@ pub mod transport;
 pub mod vendor;
 
 pub use auth::AuthScheme;
-pub use client::{HttpClient, MultipartField, SseStream, is_transient};
+#[cfg(not(target_arch = "wasm32"))]
+pub use client::{HttpClient, MultipartField, is_transient};
+#[cfg(not(target_arch = "wasm32"))]
 pub use media::HttpMedia;
 pub use model_stream::decode_model_stream;
 pub use quirk::{Quirk, Quirks};
 pub use secret::Secret;
-pub use sse::{SseDecoder, SseEvent};
+pub use sse::{SseDecoder, SseEvent, SseStream};
 pub use transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
 pub use vendor::VendorProfile;

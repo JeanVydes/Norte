@@ -12,13 +12,13 @@
 //! cargo run -p norte-cookbook --example tools
 //! ```
 
-use norte_core::{FnExecutor, Result, ToolMetadata, ToolOutput, ToolRegistry};
+use norte::{FnExecutor, Result, ToolMetadata, ToolOutput, ToolRegistry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 // ── 1. The short shape: the `#[tool]` macro states name and description. ──
 
-#[norte_core::tool(name = "word_count", description = "Count the words in a document")]
+#[norte::tool(name = "word_count", description = "Count the words in a document")]
 struct WordCount;
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

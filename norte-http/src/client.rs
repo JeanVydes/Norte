@@ -1,7 +1,5 @@
-use std::pin::Pin;
 use std::time::Duration;
 
-use futures_core::Stream;
 use futures_util::StreamExt;
 use reqwest::header::{ACCEPT, RETRY_AFTER};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
@@ -9,12 +7,9 @@ use serde_json::Value;
 
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
-use crate::sse::{SseDecoder, SseEvent};
+use crate::sse::{SseDecoder, SseEvent, SseStream};
 use crate::transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
 use crate::vendor::VendorProfile;
-
-/// A stream of decoded `SSE` events.
-pub type SseStream = Pin<Box<dyn Stream<Item = Result<SseEvent>> + Send + 'static>>;
 
 /// One field of a `multipart/form-data` body.
 ///

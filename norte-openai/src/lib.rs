@@ -6,6 +6,7 @@ pub mod chat;
 /// Continuity interpreted by the `OpenAI` adapters.
 pub mod continuity;
 /// The Files API, as a [`norte_core::ProviderFiles`] port.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 /// Helpers for reading and writing the wire bodies.
 pub mod json;
@@ -15,11 +16,13 @@ pub mod responses;
 
 pub use chat::OpenAiChat;
 pub use continuity::OpenAiContinuity;
+#[cfg(not(target_arch = "wasm32"))]
 pub use files::OpenAiFiles;
 pub use responses::OpenAiResponses;
 
 /// The vendor-shared `HTTP` media port, re-exported for callers that wire the
 /// `OpenAI` adapters.
+#[cfg(not(target_arch = "wasm32"))]
 pub use norte_http::HttpMedia as OpenAiMedia;
 
 /// Wire family name of the Responses API.

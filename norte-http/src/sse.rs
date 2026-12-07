@@ -1,8 +1,17 @@
+use std::pin::Pin;
 use std::time::Duration;
 
+use futures_core::Stream;
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
+/// A stream of decoded `SSE` events, whatever opened it.
+///
+/// It lives here rather than beside the HTTP client so a wasm host, which
+/// has no socket to open but still decodes a stream it obtained itself, can
+/// name it.
+pub type SseStream = Pin<Box<dyn Stream<Item = Result<SseEvent>> + Send + 'static>>;
 
 /// One server-sent event, already decoded from the wire.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1,29 +1,43 @@
 #![forbid(unsafe_code)]
 #![doc = "Default `Norte` tool suite: a shell executor and the three file executors."]
 
+// The on-disk, process and socket tools need a native target: wasm32 has no
+// filesystem, no process and no TCP socket. The text handling and the
+// request/limit types stay available everywhere.
+#[cfg(not(target_arch = "wasm32"))]
 mod fs;
+#[cfg(not(target_arch = "wasm32"))]
 mod text;
-
+#[cfg(not(target_arch = "wasm32"))]
 pub mod browser;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod edit;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod read;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod shell;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod write;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use browser::{
     BrowserAction, BrowserKey, BrowserLimits, BrowserOutput, BrowserRequest, BrowserScheme,
     BrowserTool, ContentOrigin, InteractiveElement, UrlPolicy, browser_tool,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use edit::{
     EditCode, EditFailure, EditFailureReason, EditLimits, EditMatch, EditOutcome, EditRequest,
     EditSpec, EditTool, MatchKind, Snippet, edit_tool,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use read::{
     LineRange, ReadLimits, ReadLine, ReadOutput, ReadRequest, ReadTool, TextKind, read_tool,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use shell::{
     PlainShellRenderer, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest,
     ShellTool, shell_tool,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use write::{WriteCode, WriteOutput, WriteRequest, WriteTool, write_tool};

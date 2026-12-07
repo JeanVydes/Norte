@@ -2,7 +2,7 @@
 //! holds everything it needs, including its own model wiring:
 //!
 //! ```sh
-//! OPENROUTER_API_KEY=sk-or-... cargo run -p norte-cookbook --example approval
+//! OPENROUTER_API_KEY=sk-or-... cargo run -p norte-cookbook --example model
 //! ```
 //!
 //! There is no shared code here on purpose: the only thing a recipe reuses is
@@ -12,7 +12,7 @@
 pub mod weather_tool {
     use std::sync::Arc;
 
-    use norte_core::{FnExecutor, Result, ToolDeclaration, ToolContext, ToolOutput};
+    use norte::{FnExecutor, Result, ToolDeclaration, ToolContext, ToolOutput};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,7 @@ pub mod weather_tool {
 
     impl Weather {
         /// The declaration the registry executes.
+        #[must_use]
         pub fn declaration() -> ToolDeclaration<WeatherArgs> {
             ToolDeclaration::new(
                 "weather",
@@ -50,15 +51,20 @@ pub mod weather_tool {
     }
 
     /// Executes a tool call by name, for recipes that drive the registry by hand.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`norte::Error::InvalidInput`] when no tool is registered under
+    /// `name`, and whatever the tool itself fails with.
     pub async fn execute(
-        registry: &norte_core::ToolRegistry,
+        registry: &norte::ToolRegistry,
         name: &str,
-        call_id: norte_core::CallId,
+        call_id: norte::CallId,
         arguments: &serde_json::Value,
     ) -> Result<ToolOutput> {
         let tool = registry
-            .get(&norte_core::ToolName::new(name)?)
-            .ok_or_else(|| norte_core::Error::InvalidInput(format!("no tool named {name}")))?;
+            .get(&norte::ToolName::new(name)?)
+            .ok_or_else(|| norte::Error::InvalidInput(format!("no tool named {name}")))?;
         tool.execute(&ToolContext::new().with_call(call_id), arguments)
             .await
     }

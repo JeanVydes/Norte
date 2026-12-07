@@ -14,7 +14,7 @@
 //!     .input(Modality::Text)
 //!     .output(Modality::Text)
 //!     .build();
-//! let model = norte::presets::openai("gpt-5", "sk-test", capabilities)?;
+//! let model = norte::presets::openai_responses("gpt-5", "sk-test", capabilities)?;
 //! # }
 //! # Ok::<(), norte::Error>(())
 //! ```
@@ -68,15 +68,19 @@ pub use norte_gemini::GeminiGenerate;
 #[cfg(feature = "openai")]
 pub use norte_openai::{OpenAiChat, OpenAiResponses};
 
-/// The vendor presets, side by side: one function per provider, each returning a
-/// ready adapter for a model id, an API key and a [`Capabilities`] declaration.
+/// The vendor presets, side by side: one function per provider and wire, each
+/// returning a ready adapter for a model id, an API key and a [`Capabilities`]
+/// declaration.
 ///
 /// ```
 /// # #[cfg(feature = "openai")]
 /// # {
 /// # use norte::{Capabilities, Modality};
 /// # let capabilities = Capabilities::builder().input(Modality::Text).build();
-/// let model = norte::presets::openai("gpt-5", "sk-test", capabilities)?;
+/// // The Responses wire, the primary surface...
+/// let model = norte::presets::openai_responses("gpt-5", "sk-test", capabilities.clone())?;
+/// // ...or Chat Completions, the wire most compatible vendors speak.
+/// let model = norte::presets::openai_chat("gpt-4o", "sk-test", capabilities)?;
 /// # }
 /// # Ok::<(), norte::Error>(())
 /// ```
@@ -86,7 +90,9 @@ pub mod presets {
     #[cfg(feature = "gemini")]
     pub use norte_gemini::presets::{gemini, gemini_profile};
     #[cfg(feature = "openai")]
-    pub use norte_openai::presets::{openai, openai_profile};
+    pub use norte_openai::presets::{
+        openai_chat, openai_chat_profile, openai_responses, openai_responses_profile,
+    };
 }
 
 /// The types an application imports once.

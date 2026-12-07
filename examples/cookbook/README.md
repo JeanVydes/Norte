@@ -11,15 +11,17 @@ They speak to the `Model` port or the turn loop directly, without an engine.
 
 ## Run
 
+The recipes that call a model spell the endpoint, the model and the key out as
+constants at the top of the file, so one can be copied and run without setting
+anything in the environment:
+
 ```sh
-OPENROUTER_API_KEY=sk-or-... \
-COOKBOOK_MODEL=deepseek/deepseek-v4.1-flash-1017 \
-COOKBOOK_ENDPOINT=https://openrouter.ai/api/v1 \
 cargo run -p norte-cookbook --example model
 ```
 
-The key comes from the environment; a local `.env` works with
-`set -a; . ./.env; set +a`. `tools` needs no key and calls no model.
+The model is `openai/gpt-6.2-sol` on OpenRouter, and the key is a placeholder:
+replace `API_KEY` with a real one, or the provider answers with an
+authentication error. `tools` needs no key and calls no model.
 
 ## Recipes
 

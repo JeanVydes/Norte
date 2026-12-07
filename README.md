@@ -63,7 +63,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .input(Modality::Text)
         .output(Modality::Text)
         .build();
-    let model = norte::presets::openai("gpt-5", api_key, capabilities)?;
+    let model = norte::presets::openai_responses("gpt-6.2-sol", api_key, capabilities)?;
     let request = ModelRequest::new(
         model.reference().clone(),
         vec![Message::user("What is a prompt cache?")],

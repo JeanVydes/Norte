@@ -194,7 +194,7 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
     let caps = text_capabilities();
     let mut wires = Vec::new();
 
-    let adapter = norte_openai::presets::openai("gpt-5", "sk-test", caps.clone())?;
+    let adapter = norte_openai::presets::openai_responses("gpt-5", "sk-test", caps.clone())?;
     let reference = adapter.reference().clone();
     let body_of = {
         let adapter = adapter.clone();

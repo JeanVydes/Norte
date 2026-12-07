@@ -1,9 +1,9 @@
 //! The transports, side by side: one file per runtime.
 //!
-//! - [`native`]: this host's process, over `reqwest`.
-//! - [`fetch`]: a browser (or any `Fetch`-capable runtime), over
+//! - `native`: this host's process, over `reqwest`.
+//! - `fetch`: a browser (or any `Fetch`-capable runtime), over
 //!   `wasm-bindgen`.
-//! - [`wasi_http`]: a `WASI` preview 2 runtime, over `wasi:http`.
+//! - `wasi_http`: a `WASI` preview 2 runtime, over `wasi:http`.
 //!
 //! All three implement [`HttpTransport`](crate::HttpTransport), so an adapter
 //! does not know which one it got. What differs between them is who owns the

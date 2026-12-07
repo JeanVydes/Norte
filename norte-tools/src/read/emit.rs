@@ -8,7 +8,7 @@ use super::{
 
 /// Renders the rows under the output caps, so one result stays readable whatever
 /// the file holds. The first line is always rendered, which is what makes
-/// [`ReadOutput::next_start`] a step forward rather than a loop
+/// [`crate::read::ReadOutput::next_start`] a step forward rather than a loop
 /// (FR-TOOL-READ-4).
 pub(super) fn emit(
     text: &str,

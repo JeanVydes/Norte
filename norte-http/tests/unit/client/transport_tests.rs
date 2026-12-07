@@ -52,11 +52,7 @@ fn statuses_map_to_the_common_taxonomy() {
 #[test]
 fn vendor_error_body_is_preserved() {
     let body = r#"{"error":{"type":"rate_limit_error","message":"slow down"}}"#;
-    let error = status_error(
-        StatusCode::TOO_MANY_REQUESTS,
-        body,
-        Some(Duration::from_secs(3)),
-    );
+    let error = status_error(429, body, Some(Duration::from_secs(3)));
     let Error::Provider(provider) = error else {
         panic!("expected a provider error");
     };
@@ -79,44 +75,28 @@ fn a_retry_info_body_supplies_the_delay_without_a_header() {
             ]
         }
     }"#;
-    let error = status_error(StatusCode::TOO_MANY_REQUESTS, body, None);
+    let error = status_error(429, body, None);
     assert_eq!(
         error.retry_after(),
         Some(Duration::from_secs_f64(19.104_108_766))
     );
 
-    let with_header = status_error(
-        StatusCode::TOO_MANY_REQUESTS,
-        body,
-        Some(Duration::from_secs(3)),
-    );
+    let with_header = status_error(429, body, Some(Duration::from_secs(3)));
     assert_eq!(with_header.retry_after(), Some(Duration::from_secs(3)));
 }
 
 #[test]
 fn transient_kinds_are_the_ones_a_host_may_retry() {
-    assert!(is_transient(&status_error(
-        StatusCode::TOO_MANY_REQUESTS,
-        "",
-        None
-    )));
-    assert!(is_transient(&status_error(
-        StatusCode::BAD_GATEWAY,
-        "",
-        None
-    )));
-    assert!(!is_transient(&status_error(
-        StatusCode::UNAUTHORIZED,
-        "",
-        None
-    )));
+    assert!(is_transient(&status_error(429, "", None)));
+    assert!(is_transient(&status_error(502, "", None)));
+    assert!(!is_transient(&status_error(401, "", None)));
     assert!(!is_transient(&Error::InvalidInput("x".to_owned())));
 }
 
 #[test]
 fn exhausted_quota_is_not_transient_but_a_rate_limit_is() {
     let quota = status_error(
-        StatusCode::TOO_MANY_REQUESTS,
+        429,
         r#"{"error":{"type":"insufficient_quota","message":"out of quota"}}"#,
         None,
     );
@@ -127,7 +107,7 @@ fn exhausted_quota_is_not_transient_but_a_rate_limit_is() {
     assert!(!is_transient(&quota));
 
     let rate = status_error(
-        StatusCode::TOO_MANY_REQUESTS,
+        429,
         r#"{"error":{"type":"rate_limit_exceeded","message":"slow down"}}"#,
         None,
     );
@@ -155,7 +135,7 @@ fn only_a_connection_that_never_reached_the_provider_is_retried() {
         "the request may be running"
     );
 
-    let rate_limit = status_error(StatusCode::TOO_MANY_REQUESTS, "", None);
+    let rate_limit = status_error(429, "", None);
     assert_eq!(client.backoff(0, &rate_limit), None, "the host owns it");
 }
 
@@ -208,7 +188,7 @@ fn transport_error(stage: &str) -> Error {
 }
 
 fn kind_of(status: u16) -> ProviderErrorKind {
-    let error = status_error(StatusCode::from_u16(status).expect("status"), "", None);
+    let error = status_error(status, "", None);
     error.provider_kind().expect("provider kind")
 }
 

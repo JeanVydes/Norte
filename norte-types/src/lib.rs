@@ -1,7 +1,8 @@
 //! Shared model parameter and wire quirk types.
 
-/// What a vendor profile reaches, as typed endpoints.
-pub mod endpoint;
+#![forbid(unsafe_code)]
+
+mod endpoint;
 mod generation_support;
 /// Host-declared deviations from a wire protocol.
 pub mod quirk;

@@ -3,7 +3,7 @@
 # AGENTS.md section 16: an unused dependency is dead weight.
 #
 # `cargo machete` is the tool that finds them; this wrapper is what CI and
-# `scripts/check.sh` call, so the command is the same everywhere. It skips
+# `scripts/check.py` call, so the command is the same everywhere. It skips
 # cleanly when the tool is not installed rather than pretending the check ran.
 set -euo pipefail
 

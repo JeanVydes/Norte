@@ -10,6 +10,7 @@ use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
 use norte_http::{AuthScheme, VendorProfile};
 
 use crate::WIRE_GENERATE;
+use crate::embed::GeminiEmbeddings;
 use crate::generate::GeminiGenerate;
 
 /// Provider id of `Google`.
@@ -45,6 +46,22 @@ pub fn gemini(
     let profile = gemini_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
     GeminiGenerate::new(reference, profile, capabilities)
+}
+
+/// A `Gemini` embedding model over the `google.gemini` wire.
+///
+/// # Errors
+///
+/// Returns an error when the model id is invalid or the default `HTTP` client
+/// cannot be built.
+pub fn gemini_embeddings(
+    model: &str,
+    api_key: impl Into<String>,
+    capabilities: norte_core::EmbeddingCapabilities,
+) -> Result<GeminiEmbeddings> {
+    let profile = gemini_profile(api_key)?;
+    let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
+    GeminiEmbeddings::new(reference, profile, capabilities)
 }
 
 #[cfg(test)]

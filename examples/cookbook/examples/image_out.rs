@@ -18,8 +18,8 @@ use std::fs;
 
 use futures_util::StreamExt;
 use norte::{
-    Capabilities, MediaSource, Message, Modality, Model, ModelRef, ModelRequest, Part,
-    StreamAccumulator, StreamEvent, StreamLimits, StreamingGranularity, WireFamily,
+    Capabilities, MediaSource, Message, Modality, Model, ModelRequest, Part, StreamAccumulator,
+    StreamEvent, StreamLimits, StreamingGranularity,
 };
 use norte::http::{AuthScheme, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
@@ -35,8 +35,8 @@ const API_KEY: &str = "sk-or-REPLACE_ME";
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let model = OpenAiChat::new(
-        ModelRef::new("openrouter".try_into()?, MODEL.try_into()?),
-        VendorProfile::new("openrouter".try_into()?, WireFamily::new(WIRE_CHAT)?, ENDPOINT)?
+        format!("openrouter/{MODEL}").parse()?,
+        VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
             .with_auth(AuthScheme::bearer(API_KEY)),
         Capabilities::builder()
             .input(Modality::Text)

@@ -5,6 +5,8 @@
 pub mod chat;
 /// Continuity interpreted by the `OpenAI` adapters.
 pub mod continuity;
+/// The embeddings surface, on its own wire.
+pub mod embeddings;
 /// The Files API, as a [`norte_core::ProviderFiles`] port.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod files;
@@ -16,9 +18,13 @@ pub mod responses;
 
 pub use chat::OpenAiChat;
 pub use continuity::OpenAiContinuity;
+pub use embeddings::OpenAiEmbeddings;
 #[cfg(not(target_arch = "wasm32"))]
 pub use files::OpenAiFiles;
-pub use presets::{openai_chat, openai_chat_profile, openai_responses, openai_responses_profile};
+pub use presets::{
+    openai_chat, openai_chat_profile, openai_embeddings, openai_embeddings_profile,
+    openai_responses, openai_responses_profile,
+};
 pub use responses::OpenAiResponses;
 
 /// The vendor-shared `HTTP` media port, re-exported for callers that wire the
@@ -31,6 +37,9 @@ pub const WIRE_RESPONSES: &str = "openai.responses";
 
 /// Wire family name of the `Chat Completions` API.
 pub const WIRE_CHAT: &str = "openai.chat";
+
+/// Wire family name of the embeddings API.
+pub const WIRE_EMBEDDINGS: &str = "openai.embeddings";
 
 /// Builds a capability descriptor from host-supplied `JSON`.
 ///

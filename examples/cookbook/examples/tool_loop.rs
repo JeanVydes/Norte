@@ -10,7 +10,7 @@
 //!
 //! No key and no network: the model is scripted. Turn 1 asks for a tool
 //! call, turn 2 answers with text. Swap the scripted model for a preset
-//! (`norte::presets::openai`) and the same loop runs against a provider.
+//! (`norte::presets::openai_responses`) and the same loop runs against a provider.
 //!
 //! ```sh
 //! cargo run -p norte-cookbook --example tool_loop

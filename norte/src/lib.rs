@@ -66,7 +66,7 @@ pub use norte_anthropic::AnthropicMessages;
 #[cfg(feature = "gemini")]
 pub use norte_gemini::GeminiGenerate;
 #[cfg(feature = "openai")]
-pub use norte_openai::{OpenAiChat, OpenAiResponses};
+pub use norte_openai::{OpenAiChat, OpenAiEmbeddings, OpenAiResponses};
 
 /// The vendor presets, side by side: one function per provider and wire, each
 /// returning a ready adapter for a model id, an API key and a [`Capabilities`]
@@ -91,7 +91,8 @@ pub mod presets {
     pub use norte_gemini::presets::{gemini, gemini_profile};
     #[cfg(feature = "openai")]
     pub use norte_openai::presets::{
-        openai_chat, openai_chat_profile, openai_responses, openai_responses_profile,
+        openai_chat, openai_chat_profile, openai_embeddings, openai_embeddings_profile,
+        openai_responses, openai_responses_profile,
     };
 }
 

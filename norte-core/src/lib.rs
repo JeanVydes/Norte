@@ -11,6 +11,8 @@ pub mod capability;
 pub mod codec;
 /// The value types a conversation is made of.
 pub mod domain;
+/// The embedding port and the request and answer types it moves.
+pub mod embedding;
 /// The error type and its variants.
 pub mod error;
 /// Typed identifiers, digests and wire families.
@@ -56,6 +58,10 @@ pub use domain::part::{
     ToolCallPart, ToolResultPart,
 };
 pub use domain::role::Role;
+pub use embedding::{
+    Embedding, EmbeddingCapabilities, EmbeddingInput, EmbeddingModel, EmbeddingRequest,
+    EmbeddingResponse, EmbeddingUsage, EncodingFormat,
+};
 pub use error::{Error, ProviderError, ProviderErrorKind, Result};
 pub use id::{
     BlobId, CallId, Digest, GenerationId, ModelId, ModelRef, NodeId, ProviderId, SessionId,

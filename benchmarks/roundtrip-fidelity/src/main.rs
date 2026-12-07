@@ -36,11 +36,13 @@ use std::time::Instant;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, Run};
 use norte_core::{
-    CacheClass, CallId, Digest, Message, Model, ModelRef, ModelRequest, Part, ProviderId, Role,
+    CacheClass, CallId, Digest, Message, ModelRef, ModelRequest, Part, ProviderId, Role,
     TextPart, ToolCallPart, ToolName, ToolResultPart, WireFamily,
 };
 use norte_http::{AuthScheme, VendorProfile};
-use norte_openai::{OpenAiChat, WIRE_CHAT};
+use norte_anthropic::{AnthropicMessages, WIRE_MESSAGES};
+use norte_gemini::{GeminiGenerate, WIRE_GENERATE};
+use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, WIRE_RESPONSES};
 use norte_testing::text_capabilities;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -194,8 +196,17 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
     let caps = text_capabilities();
     let mut wires = Vec::new();
 
-    let adapter = norte_openai::presets::openai_responses("gpt-5", "sk-test", caps.clone())?;
-    let reference = adapter.reference().clone();
+    // Every wire is declared by hand: the vendor is data (provider, wire,
+    // endpoint, auth), never a preset, so a benchmark of the wire is a
+    // benchmark of the wire and not of one vendor's defaults.
+    let profile = VendorProfile::new(
+        ProviderId::new("openai")?,
+        WireFamily::new(WIRE_RESPONSES)?,
+        "https://api.openai.com/v1",
+    )?
+    .with_auth(AuthScheme::bearer("sk-test"));
+    let reference = ModelRef::new(profile.provider.clone(), "gpt-5".parse()?);
+    let adapter = OpenAiResponses::new(reference.clone(), profile, caps.clone())?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
@@ -224,8 +235,15 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
         body_of,
     });
 
-    let adapter = norte_anthropic::presets::anthropic("claude-sonnet-4", "sk-test", caps.clone())?;
-    let reference = adapter.reference().clone();
+    let profile = VendorProfile::new(
+        ProviderId::new("anthropic")?,
+        WireFamily::new(WIRE_MESSAGES)?,
+        "https://api.anthropic.com/v1",
+    )?
+    .with_auth(AuthScheme::header("x-api-key", "sk-test"))
+    .with_header("anthropic-version", "2023-06-01");
+    let reference = ModelRef::new(profile.provider.clone(), "claude-sonnet-4".parse()?);
+    let adapter = AnthropicMessages::new(reference.clone(), profile, caps.clone())?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))
@@ -236,8 +254,14 @@ fn wires() -> Result<Vec<Wire>, Box<dyn Error>> {
         body_of,
     });
 
-    let adapter = norte_gemini::presets::gemini("gemini-2.5-pro", "sk-test", caps)?;
-    let reference = adapter.reference().clone();
+    let profile = VendorProfile::new(
+        ProviderId::new("google")?,
+        WireFamily::new(WIRE_GENERATE)?,
+        "https://generativelanguage.googleapis.com/v1beta",
+    )?
+    .with_auth(AuthScheme::header("x-goog-api-key", "sk-test"));
+    let reference = ModelRef::new(profile.provider.clone(), "gemini-2.5-pro".parse()?);
+    let adapter = GeminiGenerate::new(reference.clone(), profile, caps)?;
     let body_of = {
         let adapter = adapter.clone();
         Box::new(move |request: &ModelRequest| adapter.request_body(request))

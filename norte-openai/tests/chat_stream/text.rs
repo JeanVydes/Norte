@@ -2,7 +2,7 @@
 
 use super::shared::*;
 use norte_core::ContinuityAdapter;
-use norte_core::{FinishReason, ReasoningVisibility, StreamEvent};
+use norte_core::{FinishReason, StreamEvent};
 use serde_json::Value;
 
 #[tokio::test]
@@ -135,38 +135,6 @@ async fn content_tool_calls_usage_and_finish_decode() {
     assert_eq!(usage.input_tokens, Some(3));
     assert_eq!(usage.output_tokens, Some(2));
     assert_eq!(usage.reasoning_tokens, Some(1));
-}
-
-#[tokio::test]
-async fn reasoning_content_streams_as_full_reasoning() {
-    let events = drain(&[
-        r#"{"choices":[{"index":0,"delta":{"reasoning_content":"why"},"finish_reason":null}]}"#,
-        r#"{"choices":[{"index":0,"delta":{"content":"because"},"finish_reason":"stop"}]}"#,
-    ])
-    .await
-    .expect("events");
-    assert_eq!(
-        events[0],
-        StreamEvent::ReasoningStart {
-            index: 0,
-            visibility: ReasoningVisibility::Full,
-        }
-    );
-    assert_eq!(
-        events[1],
-        StreamEvent::ReasoningDelta {
-            index: 0,
-            text: "why".to_owned(),
-        }
-    );
-    assert_eq!(
-        events[2],
-        StreamEvent::TextDelta {
-            index: 1,
-            text: "because".to_owned()
-        }
-    );
-    assert_eq!(events[3], StreamEvent::Finish(FinishReason::Stop));
 }
 
 #[tokio::test]

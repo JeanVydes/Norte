@@ -6,7 +6,7 @@ mod payload;
 mod set;
 
 pub use payload::{
-    MaxTokensField, ReasoningFormat, ReasoningReplay, StreamFraming, StreamTermination,
+    FieldValue, MaxTokensField, ReasoningFormat, ReasoningReplay, StreamFraming, StreamTermination,
     StreamUsageMode, ThinkingControl, ToolArgumentsFormat,
 };
 pub use set::Quirks;

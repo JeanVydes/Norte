@@ -38,7 +38,8 @@ pub enum MaxTokensField {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingControl {
-    /// A `thinking` object with a budget.
+    /// A `thinking` object whose budget is the request's, and whose absence is
+    /// the disabled state: the wire reads no thinking when it wants none.
     Budget,
     /// A `reasoning` object, as the routers take.
     ReasoningObject,
@@ -52,11 +53,31 @@ pub enum ThinkingControl {
         /// The field name.
         name: String,
         /// The value that enables it.
-        enabled: String,
+        enabled: FieldValue,
         /// The value that disables it, when the wire has one: a wire that
         /// only knows the enabling value omits the field to turn thinking off.
-        disabled: Option<String>,
+        disabled: Option<FieldValue>,
+        /// Whether this field is the only thinking control the wire reads, so
+        /// the neutral `reasoning_effort` must not be sent beside it.
+        replaces_effort: bool,
     },
+}
+
+/// One value of a named thinking field: what the wire accepts, typed.
+///
+/// The wire writes it as the JSON it is; this crate only names the shapes, so
+/// it does not depend on a serializer.
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case", untagged)]
+pub enum FieldValue {
+    /// A string, the usual form of a vendor flag.
+    Text(String),
+    /// A boolean, which some vendors take instead of a string.
+    Flag(bool),
+    /// A number, for a level or a budget the wire names itself.
+    Count(u32),
 }
 
 /// How a wire represents reasoning.

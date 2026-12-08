@@ -6,8 +6,9 @@
 //! it through this trait without knowing which vendor it holds.
 //!
 //! It is separate from [`Model`](norte_core::Model) because it names this
-//! crate's types ([`VendorProfile`] and [`SseStream`]), and `norte-core` cannot
-//! depend on `norte-http`.
+//! crate's types ([`VendorProfile`] and the framed stream of
+//! [`WireAdapter::WireStream`]), and `norte-core` cannot depend on
+//! `norte-http`.
 //!
 //! An adapter has no inherent surface of its own: everything it offers is here,
 //! so two adapters are used the same way. Only the bodies differ.
@@ -21,7 +22,7 @@ use serde_json::Value;
 
 use crate::port::HttpTransport;
 use crate::quirk::{Quirk, Quirks};
-use crate::sse::SseStream;
+
 use crate::vendor::VendorProfile;
 
 /// The surface every wire adapter has.
@@ -40,6 +41,12 @@ pub trait WireAdapter: Sized {
     /// generation adapter is built from [`norte_core::Capabilities`], an
     /// embedding one from [`norte_core::EmbeddingCapabilities`].
     type Capabilities;
+
+    /// The framed stream this wire decodes, which is the framing's own: `SSE`
+    /// for a text wire, the AWS `EventStream` for a binary one. The framing is
+    /// not part of the wire's semantics, so it is a parameter of the contract
+    /// rather than a variant an adapter matches on.
+    type WireStream;
 
     /// Builds the adapter for `reference`, sending through `profile`.
     ///
@@ -119,7 +126,7 @@ pub trait WireAdapter: Sized {
     ///
     /// What it does is the wire's own: only its crate knows how the vendor
     /// spells an event, so there is no default here.
-    fn decode_stream(&self, sse: SseStream) -> ModelStream;
+    fn decode_stream(&self, stream: Self::WireStream) -> ModelStream;
 
     /// The models the vendor offers, for discovery.
     ///

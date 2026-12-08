@@ -3,21 +3,34 @@ use std::collections::VecDeque;
 use futures_util::{StreamExt, stream};
 use norte_core::{Error, ModelStream, ProviderError, ProviderErrorKind, Result, StreamEvent};
 
-use crate::{Ending, SseEvent, SseStream};
+use crate::{Ending, WireEvent};
 
-/// Decodes vendor `SSE` events in order, preserving events after `Finish` such as usage.
+/// Decodes framed wire events in order, preserving events after `Finish` such as usage.
+///
+/// The framing is the caller's ([`WireEvent`]): `SSE` today, a binary or
+/// line-delimited stream tomorrow, and this pipeline is the same for all of
+/// them because it only reads the document and the transport metadata.
 ///
 /// EOF without a decoded [`StreamEvent::Finish`] yields one
 /// [`ProviderErrorKind::Decode`] error, unless the wire's [`Ending`] accepts end
 /// of input. The first transport or decoding error is emitted unchanged and
 /// terminates the stream, immediately dropping its source. Completion is
 /// determined by decoded events, not a wire-specific sentinel.
-pub fn decode_model_stream(
-    sse: SseStream,
+pub fn decode_model_stream<Event>(
+    events: impl futures_core::Stream<Item = Result<Event>> + Send + 'static,
     ending: Ending,
-    decode: impl FnMut(&SseEvent) -> Result<Vec<StreamEvent>> + Send + 'static,
-) -> ModelStream {
-    let state = (Some(sse), decode, VecDeque::new(), false, ending);
+    decode: impl FnMut(&Event) -> Result<Vec<StreamEvent>> + Send + 'static,
+) -> ModelStream
+where
+    Event: WireEvent + 'static,
+{
+    let state = (
+        Some(Box::pin(events)),
+        decode,
+        VecDeque::new(),
+        false,
+        ending,
+    );
     Box::pin(stream::unfold(state, |mut state| async move {
         let (source, decode, pending, saw_finish, ending) = &mut state;
         loop {
@@ -25,23 +38,23 @@ pub fn decode_model_stream(
                 return Some((Ok(event), state));
             }
 
-            let sse = source.as_mut()?;
-            let result = match sse.next().await {
+            let events = source.as_mut()?;
+            let result = match events.next().await {
                 Some(Ok(event)) => {
-                    let response_status = event.response_status;
-                    let transport_retries = event.transport_retries;
+                    let response_status = event.response_status();
+                    let transport_retries = event.transport_retries();
                     let has_transport_metadata =
-                        event.response_status.is_some() || event.transport_retries.is_some();
+                        response_status.is_some() || transport_retries.is_some();
                     if has_transport_metadata {
                         pending.push_back(StreamEvent::ResponseMetadata {
-                            http_status: event.response_status,
-                            retry_count: event.transport_retries,
+                            http_status: response_status,
+                            retry_count: transport_retries,
                             resolved_model: None,
-                            provider_request_id: event.request_id.clone(),
+                            provider_request_id: event.request_id().map(ToOwned::to_owned),
                             provider_response_id: None,
                         });
                     }
-                    if has_transport_metadata && event.data.is_empty() {
+                    if has_transport_metadata && event.payload().is_empty() {
                         Ok(Vec::new())
                     } else {
                         decode(&event).map_err(|error| {
@@ -106,6 +119,7 @@ mod tests {
     use norte_core::{FinishReason, Usage};
 
     use super::*;
+    use crate::{SseEvent, SseStream};
 
     fn source(data: &[&str]) -> SseStream {
         Box::pin(stream::iter(
@@ -159,7 +173,7 @@ mod tests {
             source(&["ignored", "text"]),
             Ending::default(),
             move |event| {
-                Ok(if event.data == "text" {
+                Ok(if event.payload() == "text" {
                     batch.clone()
                 } else {
                     Vec::new()
@@ -182,7 +196,7 @@ mod tests {
             source(&["finish", "usage"]),
             Ending::default(),
             move |event| {
-                Ok(if event.data == "finish" {
+                Ok(if event.payload() == "finish" {
                     vec![finish.clone(), usage.clone()]
                 } else {
                     vec![usage.clone()]

@@ -27,14 +27,17 @@ pub enum BedrockContinuityPayload {
         /// The vendor's id for the call.
         vendor_id: String,
     },
+    /// A vendor payload this adapter does not model, kept verbatim: an open
+    /// wire is never forced into a shape it does not have.
+    Vendor(Value),
 }
 
 impl BedrockContinuityPayload {
-    /// The payload of a document the adapter wrote.
+    /// The payload of a document, known or kept verbatim.
     ///
     /// # Errors
     ///
-    /// Returns a codec error when the document has no known tag.
+    /// Returns a codec error when the value cannot be re-encoded.
     pub fn from_value(value: &Value) -> Result<Self> {
         Self::decode(&serde_json::to_vec(value)?)
     }
@@ -66,6 +69,7 @@ impl BedrockContinuityPayload {
                 "kind": "tool_use",
                 "vendor_id": vendor_id,
             }),
+            Self::Vendor(value) => value.clone(),
         }
     }
 
@@ -93,9 +97,8 @@ impl BedrockContinuityPayload {
                     Error::Codec("bedrock continuity: tool use without an id".to_owned())
                 })?,
             }),
-            _ => Err(Error::Codec(
-                "bedrock continuity: unknown payload kind".to_owned(),
-            )),
+            // Anything else is the vendor's own material: kept, not judged.
+            _ => Ok(Self::Vendor(value)),
         }
     }
 }

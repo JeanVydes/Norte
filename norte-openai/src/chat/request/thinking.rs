@@ -6,10 +6,11 @@
 //! at every call site.
 //!
 //! The neutral request is always the input: a control says how this wire spells
-//! what the request asked for, including the disabled state.
+//! what the request asked for, including the disabled state, and `automatic`
+//! writes nothing at all, because the model is the one deciding then.
 
 use norte_core::ReasoningRequest;
-use norte_http::ThinkingControl;
+use norte_http::{FieldValue, ThinkingControl};
 use serde_json::{Map, Value};
 
 /// What a control does to the body.
@@ -26,15 +27,35 @@ pub(super) fn apply(
     reasoning: ReasoningRequest,
     body: &mut Map<String, Value>,
 ) -> Effect {
+    // `Automatic` means the model decides: writing a control would decide for
+    // it, so every variant leaves the body alone.
+    if reasoning == ReasoningRequest::Automatic {
+        return match control {
+            ThinkingControl::Field {
+                replaces_effort: false,
+                ..
+            }
+            | ThinkingControl::ReasoningObject
+            | ThinkingControl::ReasoningSplit
+            | ThinkingControl::Budget => Effect::Adds,
+            ThinkingControl::None | ThinkingControl::Field { .. } => Effect::Replaces,
+        };
+    }
     match control {
         ThinkingControl::None => Effect::Replaces,
         ThinkingControl::Budget => {
-            if let ReasoningRequest::Budget(budget) = reasoning {
-                body.insert(
-                    "thinking".to_owned(),
-                    serde_json::json!({ "type": "enabled", "budget_tokens": budget }),
-                );
-            }
+            // The object is the budget itself, so no budget means no thinking:
+            // a zero budget is the wire's own disabled state, not an omission
+            // that would let the model choose.
+            let budget = match reasoning {
+                ReasoningRequest::Budget(budget) => i64::from(budget),
+                ReasoningRequest::Disabled => 0,
+                _ => return Effect::Replaces,
+            };
+            body.insert(
+                "thinking".to_owned(),
+                serde_json::json!({ "type": "enabled", "budget_tokens": budget }),
+            );
             Effect::Replaces
         }
         ThinkingControl::ReasoningObject => {
@@ -55,14 +76,15 @@ pub(super) fn apply(
             name,
             enabled,
             disabled,
+            replaces_effort,
         } => {
             let value = match reasoning {
-                ReasoningRequest::Disabled => disabled.as_deref(),
-                _ => Some(enabled.as_str()),
+                ReasoningRequest::Disabled => disabled.as_ref(),
+                _ => Some(enabled),
             };
             match value {
                 Some(value) => {
-                    body.insert(name.clone(), Value::String(value.to_owned()));
+                    body.insert(name.clone(), json_of(value));
                 }
                 // A wire with no disabled value turns thinking off by leaving
                 // the field out.
@@ -70,7 +92,20 @@ pub(super) fn apply(
                     body.remove(name);
                 }
             }
-            Effect::Adds
+            if *replaces_effort {
+                Effect::Replaces
+            } else {
+                Effect::Adds
+            }
         }
+    }
+}
+
+/// The JSON a typed field value is.
+fn json_of(value: &FieldValue) -> Value {
+    match value {
+        FieldValue::Text(text) => Value::String(text.clone()),
+        FieldValue::Flag(flag) => Value::Bool(*flag),
+        FieldValue::Count(count) => Value::from(*count),
     }
 }

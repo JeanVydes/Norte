@@ -4,7 +4,7 @@ pub(super) use norte_core::{
     Message, ModelId, ModelRef, ModelRequest, ProviderId, ReasoningEffort, ToolKind, WireFamily,
 };
 pub(super) use norte_http::WireAdapter;
-pub(super) use norte_http::{Quirks, VendorProfile};
+pub(super) use norte_http::{Quirk, Quirks, VendorProfile};
 pub(super) use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
 pub(super) use serde_json::Value;
 
@@ -86,4 +86,9 @@ pub(super) fn instructions_map_to_the_system_role() {
     assert_eq!(body["messages"][0]["content"], "be terse");
     assert_eq!(body["messages"][1]["role"], "user");
     assert_eq!(body["stream_options"]["include_usage"], true);
+}
+
+/// A quirks set with one quirk in it.
+pub(super) fn only(quirk: Quirk) -> Quirks {
+    [quirk].into_iter().collect()
 }

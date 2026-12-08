@@ -50,7 +50,7 @@ pub use port::{
     MultipartField,
 };
 pub use quirk::{
-    MaxTokensField, Quirk, Quirks, ReasoningFormat, ReasoningReplay, StreamFraming,
+    FieldValue, MaxTokensField, Quirk, Quirks, ReasoningFormat, ReasoningReplay, StreamFraming,
     StreamTermination, StreamUsageMode, ThinkingControl, ToolArgumentsFormat,
 };
 pub use secret::Secret;

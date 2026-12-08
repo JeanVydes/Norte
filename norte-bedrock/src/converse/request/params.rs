@@ -6,6 +6,11 @@
 //! silently change what the host asked for. Where the field is the model's own
 //! (`top_k`, `thinking`) it travels through `additionalModelRequestFields`, the
 //! extension surface, never a guess at the model's name.
+//!
+//! The reasoning controls are the model's, not the wire's: `Converse`
+//! normalizes how reasoning is *reported*, but a budget or an effort is a field
+//! of one model family. So what this wire writes is decided by the profile's
+//! [`ThinkingControl`] quirk, and nothing is selected by inspecting a model id.
 
 use norte_core::{ModelRequest, ReasoningEffort, ReasoningRequest, Result};
 use norte_http::{Quirk, Quirks, ThinkingControl};
@@ -60,6 +65,26 @@ pub(super) fn output_config(
         text_format,
         effort,
     })
+}
+
+/// The request fields `Converse` has no shape for, refused rather than
+/// dropped.
+///
+/// `disableParallelToolUse` is a field of some wires' tool choice, not of this
+/// one: sending the tools without it would silently allow parallel calls a
+/// host asked to prevent, so the request is refused instead.
+///
+/// # Errors
+///
+/// Returns a capability error naming the unsupported field.
+pub(super) fn check_request(model: &norte_core::ModelRef, request: &ModelRequest) -> Result<()> {
+    if request.params.disable_parallel_tool_use.is_some() {
+        return Err(norte_core::Error::Capability {
+            model: model.clone(),
+            feature: "disable_parallel_tool_use on the converse wire".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The negative controls the wire has no field for, refused rather than dropped.

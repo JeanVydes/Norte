@@ -41,6 +41,7 @@ pub(crate) fn build(
     quirks: &Quirks,
     request: &ModelRequest,
 ) -> Result<Value> {
+    params::check_request(model, request)?;
     check_reasoning(model, request, quirks)?;
     let ttl = cache_ttl(request)?;
     let boundaries: &[u32] = if quirks.contains(&norte_http::Quirk::NoPromptCacheBreakpoints) {
@@ -75,12 +76,7 @@ pub(crate) fn build(
             let config = inference_config(request, quirks);
             (config != InferenceConfig::default()).then_some(config)
         },
-        tool_config: tool_config(
-            model,
-            &request.tools,
-            request.params.tool_choice.as_ref(),
-            request.params.disable_parallel_tool_use,
-        )?,
+        tool_config: tool_config(model, &request.tools, request.params.tool_choice.as_ref())?,
         output_config: output_config(request, quirks, None),
         ..ConverseRequest::default()
     };

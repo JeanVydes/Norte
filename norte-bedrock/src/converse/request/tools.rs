@@ -23,7 +23,6 @@ pub(super) fn tool_config(
     model: &ModelRef,
     tools: &[ToolSpec],
     choice: Option<&Neutral>,
-    parallel: Option<bool>,
 ) -> Result<Option<ToolConfig>> {
     if tools.is_empty() {
         // No tools: the wire has no field, and there is nothing to choose
@@ -37,11 +36,10 @@ pub(super) fn tool_config(
             _ => Ok(None),
         };
     }
-    let mut declared = Vec::with_capacity(tools.len());
-    for tool in tools {
-        declared.push(wire_tool(model, tool)?);
-    }
-    let _ = parallel;
+    let declared = tools
+        .iter()
+        .map(|tool| wire_tool(model, tool))
+        .collect::<Result<Vec<_>>>()?;
     Ok(Some(ToolConfig {
         tools: declared,
         tool_choice: choice.map(wire_choice),

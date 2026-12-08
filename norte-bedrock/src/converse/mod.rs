@@ -19,6 +19,9 @@ use serde_json::Value;
 use crate::WIRE_CONVERSE;
 use crate::continuity::BedrockContinuity;
 
+#[cfg(feature = "fuzz")]
+#[doc(hidden)]
+pub use stream::FuzzConverse;
 pub use stream::{EventStreamEvent, WireStream};
 
 /// The `Amazon Bedrock` `Converse` adapter.

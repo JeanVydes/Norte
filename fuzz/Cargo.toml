@@ -10,6 +10,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 norte-anthropic = { path = "../norte-anthropic", features = ["fuzz"] }
+norte-bedrock = { path = "../norte-bedrock", features = ["fuzz"] }
 norte-core = { path = "../norte-core" }
 norte-gemini = { path = "../norte-gemini", features = ["fuzz"] }
 norte-http = { path = "../norte-http" }
@@ -39,6 +40,20 @@ bench = false
 [[bin]]
 name = "gemini_generate"
 path = "fuzz_targets/gemini_generate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bedrock_eventstream"
+path = "fuzz_targets/bedrock_eventstream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bedrock_converse_events"
+path = "fuzz_targets/bedrock_converse_events.rs"
 test = false
 doc = false
 bench = false

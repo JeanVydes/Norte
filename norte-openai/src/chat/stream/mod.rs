@@ -18,7 +18,7 @@ use crate::json::opt_str;
 use crate::stream_shared::{provider_error, token_logprob};
 
 use self::audio::AudioStream;
-use self::reasoning::ReasoningReader;
+use self::reasoning::{Reads, ReasoningReader};
 use self::tools::ToolCalls;
 use self::usage::UsageReader;
 
@@ -79,7 +79,10 @@ impl Decoder {
 
     fn decode(&mut self, data: &str) -> Result<Vec<StreamEvent>> {
         if data == "[DONE]" {
-            return Ok(self.audio.flush());
+            let mut events = Vec::new();
+            self.release(&mut events);
+            events.extend(self.audio.flush());
+            return Ok(events);
         }
         let value: Value = serde_json::from_str(data)?;
         if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
@@ -100,11 +103,43 @@ impl Decoder {
                 push_logprobs(logprobs, &mut events);
             }
             if let Some(finish) = choice.get("finish_reason").and_then(Value::as_str) {
+                self.release(&mut events);
                 events.extend(self.audio.flush());
                 events.push(StreamEvent::Finish(finish_reason(finish)));
             }
         }
         Ok(events)
+    }
+
+    /// Writes what a delta yielded: the visible text first, then each reasoning
+    /// entry behind its start event.
+    fn emit(&mut self, reads: Reads, events: &mut Vec<StreamEvent>) {
+        if let Some(text) = reads.text.filter(|text| !text.is_empty()) {
+            events.push(StreamEvent::TextDelta {
+                index: TEXT_INDEX,
+                text,
+            });
+        }
+        for text in reads.reasoning {
+            if !self.reasoning_started {
+                self.reasoning_started = true;
+                events.push(StreamEvent::ReasoningStart {
+                    index: REASONING_INDEX,
+                    visibility: ReasoningVisibility::Full,
+                });
+            }
+            events.push(StreamEvent::ReasoningDelta {
+                index: REASONING_INDEX,
+                text,
+            });
+        }
+    }
+
+    /// Releases what the reasoning reader held back for a marker that never
+    /// arrived, so the end of the stream loses nothing.
+    fn release(&mut self, events: &mut Vec<StreamEvent>) {
+        let tail = self.reasoning.finish();
+        self.emit(tail, events);
     }
 
     /// The metadata and usage a chunk carries outside its choices.
@@ -127,25 +162,7 @@ impl Decoder {
 
     fn delta(&mut self, delta: &Value, events: &mut Vec<StreamEvent>) -> Result<()> {
         let reads = self.reasoning.read(delta);
-        if let Some(text) = reads.text.filter(|text| !text.is_empty()) {
-            events.push(StreamEvent::TextDelta {
-                index: TEXT_INDEX,
-                text,
-            });
-        }
-        for text in reads.reasoning {
-            if !self.reasoning_started {
-                self.reasoning_started = true;
-                events.push(StreamEvent::ReasoningStart {
-                    index: REASONING_INDEX,
-                    visibility: ReasoningVisibility::Full,
-                });
-            }
-            events.push(StreamEvent::ReasoningDelta {
-                index: REASONING_INDEX,
-                text,
-            });
-        }
+        self.emit(reads, events);
         if let Some(text) = opt_str(delta, "refusal").filter(|text| !text.is_empty()) {
             events.push(StreamEvent::RefusalDelta {
                 index: REFUSAL_INDEX,

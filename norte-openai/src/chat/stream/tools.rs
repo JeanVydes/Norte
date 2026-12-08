@@ -197,27 +197,44 @@ impl ToolCalls {
         }
     }
 
-    /// The key a chunk with neither index nor known id belongs to.
+    /// The key a chunk with no index belongs to.
     ///
-    /// A vendor that omits both after the first delta is still talking about
-    /// the call it opened: with one call in flight that is unambiguous, and
-    /// with several it is not, so guessing a new one would split a call in two.
+    /// Three cases, and only three:
+    ///
+    /// - the id is already known: that call, whatever else is in flight;
+    /// - the id is new (or absent) and nothing is in flight yet: the first call;
+    /// - the id is absent and exactly one call is in flight: that one, because a
+    ///   vendor that stops repeating the id is still talking about it;
+    /// - the id is new and a call is already in flight: a second call, with a
+    ///   key of its own. It is not the first one, even if it is the only one so
+    ///   far.
+    ///
+    /// Anything else is ambiguous: no id, several calls in flight.
     ///
     /// # Errors
     ///
-    /// Returns a codec error when more than one call is in flight.
+    /// Returns a codec error when the chunk names no call and more than one is
+    /// in flight.
     fn correlate(&self, vendor: Option<&str>) -> Result<u32> {
         if let Some(key) = vendor.and_then(|id| self.by_vendor_id.get(id).copied()) {
             return Ok(key);
         }
-        match self.by_key.len() {
-            0 => Ok(0),
-            1 => Ok(self.by_key.keys().next().copied().unwrap_or(0)),
-            _ => Err(norte_core::Error::Codec(
+        if self.by_key.is_empty() {
+            return Ok(0);
+        }
+        match (vendor, self.by_key.len()) {
+            (None, 1) => Ok(self.by_key.keys().next().copied().unwrap_or(0)),
+            (None, _) => Err(norte_core::Error::Codec(
                 "openai chat: a tool call chunk carries neither index nor id, and more than \
                  one call is in flight"
                     .to_owned(),
             )),
+            // A new id is a new call: one past the highest key in use.
+            (Some(_), _) => Ok(self
+                .by_key
+                .keys()
+                .next_back()
+                .map_or(0, |last| last.saturating_add(1))),
         }
     }
 

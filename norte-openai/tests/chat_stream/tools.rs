@@ -105,6 +105,32 @@ async fn done_sentinel_is_ignored() {
 }
 
 #[tokio::test]
+async fn a_new_vendor_id_opens_a_second_call() {
+    // The chunks carry no index, which only a wire that declares it can omit.
+    let quirks: norte_http::Quirks = [norte_http::Quirk::ToolCallIndexOptional]
+        .into_iter()
+        .collect();
+    let data = [
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_A","function":{"name":"read","arguments":"{}"}}]},"finish_reason":null}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_B","function":{"name":"edit","arguments":"{}"}}]},"finish_reason":null}]}"#,
+        r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+    ];
+    let mut stream = decode_with(stream_of(&data), &quirks).expect("adapter");
+    let mut events = Vec::new();
+    while let Some(event) = futures_util::StreamExt::next(&mut stream).await {
+        events.push(event.expect("event"));
+    }
+    let names: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallStart { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, vec!["read", "edit"], "two ids are two calls");
+}
+
+#[tokio::test]
 async fn logprobs_decode_for_the_text_and_refusal_parts() {
     let events = drain_partial(&[
         r#"{"choices":[{"index":0,"delta":{"content":"H"},"logprobs":{"content":[{"token":"H","logprob":-0.25,"bytes":[72],"top_logprobs":[{"token":"h","logprob":-1.5,"bytes":[104],"vendor_field":7}]}]},"finish_reason":null}]}"#,

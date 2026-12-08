@@ -15,8 +15,7 @@ use norte_http::{Quirk, Quirks};
 
 use super::super::types::messages::{ContentBlock, Message as WireMessage, WireRole};
 use super::super::types::request::{CachePoint, SystemContent};
-use super::super::types::tools::{ToolResult, ToolResultContent, ToolResultStatus, ToolUse};
-use super::calls::{CallIndex, vendor_call};
+use super::calls::CallIndex;
 use super::media::media_block;
 use super::reasoning::replay;
 use crate::continuity::BedrockContinuity;
@@ -158,11 +157,7 @@ fn push_assistant_part(
         Part::Text(text) => blocks.push(ContentBlock::text(&text.text)),
         Part::Refusal(refusal) => blocks.push(ContentBlock::text(&refusal.text)),
         Part::Media(media) => blocks.push(media_block(model, media)?),
-        Part::ToolCall(call) => blocks.push(ContentBlock::tool_use(ToolUse {
-            id: vendor_call(calls, call.call_id),
-            name: call.name.to_string(),
-            input: call.arguments.clone(),
-        })),
+        Part::ToolCall(call) => blocks.push(super::tools::tool_use(calls, call)),
         Part::Extension(extension) if extension.namespace.starts_with("bedrock") => {
             blocks.push(ContentBlock::Vendor(extension.data.clone()));
         }
@@ -185,9 +180,12 @@ fn push_user_part(
         Part::Refusal(refusal) => blocks.push(ContentBlock::text(&refusal.text)),
         Part::Media(media) => blocks.push(media_block(model, media)?),
         Part::ToolResult(result) => {
-            blocks.push(ContentBlock::tool_result(tool_result(
-                model, calls, result, quirks,
-            )?));
+            blocks.push(super::tools::tool_result(
+                model,
+                calls,
+                result,
+                accepts_status(quirks),
+            )?);
         }
         Part::Extension(extension) if extension.namespace.starts_with("bedrock") => {
             blocks.push(ContentBlock::Vendor(extension.data.clone()));
@@ -195,61 +193,6 @@ fn push_user_part(
         _ => {}
     }
     Ok(())
-}
-
-/// One tool result, naming the call by its vendor id and keeping its content.
-fn tool_result(
-    model: &ModelRef,
-    calls: &CallIndex,
-    result: &norte_core::ToolResultPart,
-    quirks: &Quirks,
-) -> Result<ToolResult> {
-    let mut content = Vec::new();
-    let mut carries_text = false;
-    for part in &result.parts {
-        match part {
-            Part::Text(text) => {
-                carries_text = true;
-                content.push(ToolResultContent::Text(text.text.clone()));
-            }
-            Part::Refusal(refusal) => {
-                carries_text = true;
-                content.push(ToolResultContent::Text(refusal.text.clone()));
-            }
-            // A tool result on this wire carries text or JSON, not media: the
-            // host has to place the media in the turn itself, so refusing says
-            // so instead of dropping it.
-            Part::Media(_) => {
-                return Err(norte_core::Error::Capability {
-                    model: model.clone(),
-                    feature: "media in a tool result on the converse wire".to_owned(),
-                });
-            }
-            _ => {}
-        }
-    }
-    // Text is authoritative: the host renders what the model reads, so the
-    // structured value only answers for a result with no text at all.
-    if !carries_text {
-        if let Some(structured) = &result.structured {
-            content.push(ToolResultContent::Json(structured.clone()));
-        }
-    }
-    if content.is_empty() {
-        content.push(ToolResultContent::Text(String::new()));
-    }
-    // The status is a field some models reject: it is sent when the host
-    // declares the wire accepts it, which is a quirk of the profile's.
-    let status = match (accepts_status(quirks), result.is_error) {
-        (true, true) => Some(ToolResultStatus::Error),
-        (true, false) => Some(ToolResultStatus::Success),
-        (false, _) => None,
-    };
-    Ok(ToolResult {
-        id: vendor_call(calls, result.call_id),
-        content,
-        status,
-    })
 }
 
 /// Whether the profile declares that this wire's models accept a tool result

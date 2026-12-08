@@ -64,6 +64,28 @@ pub struct Citation {
     pub title: Option<String>,
 }
 
+impl Citation {
+    /// How many bytes this citation holds, for a stream's memory budget.
+    ///
+    /// Every variant is counted: a URL is as real as a title, a provider file
+    /// names two strings, and an extension keeps the vendor's whole object.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        let source = match &self.source {
+            CitationSource::Url(url) => url.len(),
+            CitationSource::Blob(_) => std::mem::size_of::<BlobId>(),
+            CitationSource::ProviderFile { provider, file_id } => {
+                provider.as_str().len().saturating_add(file_id.len())
+            }
+            CitationSource::Range { .. } => std::mem::size_of::<(u32, u32)>(),
+            CitationSource::Extension { namespace, data } => {
+                namespace.len().saturating_add(data.to_string().len())
+            }
+        };
+        source.saturating_add(self.title.as_deref().map_or(0, str::len))
+    }
+}
+
 /// A run of text in a message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextPart {

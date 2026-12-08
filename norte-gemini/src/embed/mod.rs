@@ -183,7 +183,10 @@ impl EmbeddingModel for GeminiEmbeddings {
 }
 
 impl WireAdapter for GeminiEmbeddings {
-    const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
+    /// No quirk changes an embedding body: the wire has one method per input count and no generation settings.
+    fn supports(_quirk: &Quirk) -> bool {
+        false
+    }
     type Capabilities = EmbeddingCapabilities;
 
     fn new(
@@ -191,7 +194,7 @@ impl WireAdapter for GeminiEmbeddings {
         profile: VendorProfile,
         capabilities: EmbeddingCapabilities,
     ) -> Result<Self> {
-        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
+        profile.validate_quirks(Self::supports)?;
         Ok(Self {
             reference,
             capabilities,

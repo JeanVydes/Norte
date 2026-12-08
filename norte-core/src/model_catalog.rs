@@ -65,31 +65,45 @@ impl ModelInfo {
         let object = value
             .as_object()
             .ok_or_else(|| crate::Error::Codec("a model entry is not an object".to_owned()))?;
-        let raw_id = Self::ID_KEYS
+        let (id_key, raw_id) = Self::ID_KEYS
             .iter()
-            .find_map(|key| object.get(*key).and_then(Value::as_str))
+            .find_map(|key| {
+                object
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .map(|id| (*key, id))
+            })
             .ok_or_else(|| crate::Error::Codec("a model entry names no id".to_owned()))?;
         let id = ModelId::new(raw_id.strip_prefix("models/").unwrap_or(raw_id))?;
-        let display_name = Self::DISPLAY_KEYS
+        let (display_key, display) = Self::DISPLAY_KEYS
             .iter()
-            .find_map(|key| object.get(*key).and_then(Value::as_str))
+            .find_map(|key| {
+                object
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .map(|name| (*key, name))
+            })
             .or_else(|| {
                 object
                     .get("name")
                     .and_then(Value::as_str)
                     .filter(|name| *name != raw_id)
+                    .map(|name| ("name", name))
             })
-            .map(ToOwned::to_owned);
+            .unzip();
         let mut vendor: BTreeMap<String, Value> = object
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        for key in Self::ID_KEYS.into_iter().chain(Self::DISPLAY_KEYS) {
+        // Only what was claimed leaves: another spelling of the same thing is
+        // still vendor metadata, and dropping it would lose what we promise to
+        // keep.
+        for key in [Some(id_key), display_key].into_iter().flatten() {
             vendor.remove(key);
         }
         Ok(Self {
             id,
-            display_name,
+            display_name: display.map(ToOwned::to_owned),
             vendor,
         })
     }

@@ -3,21 +3,23 @@ use std::collections::VecDeque;
 use futures_util::{StreamExt, stream};
 use norte_core::{Error, ModelStream, ProviderError, ProviderErrorKind, Result, StreamEvent};
 
-use crate::{SseEvent, SseStream};
+use crate::{Ending, SseEvent, SseStream};
 
 /// Decodes vendor `SSE` events in order, preserving events after `Finish` such as usage.
 ///
 /// EOF without a decoded [`StreamEvent::Finish`] yields one
-/// [`ProviderErrorKind::Decode`] error. The first transport or decoding error is
-/// emitted unchanged and terminates the stream, immediately dropping its source.
-/// Completion is determined by decoded events, not a wire-specific sentinel.
+/// [`ProviderErrorKind::Decode`] error, unless the wire's [`Ending`] accepts end
+/// of input. The first transport or decoding error is emitted unchanged and
+/// terminates the stream, immediately dropping its source. Completion is
+/// determined by decoded events, not a wire-specific sentinel.
 pub fn decode_model_stream(
     sse: SseStream,
+    ending: Ending,
     decode: impl FnMut(&SseEvent) -> Result<Vec<StreamEvent>> + Send + 'static,
 ) -> ModelStream {
-    let state = (Some(sse), decode, VecDeque::new(), false);
+    let state = (Some(sse), decode, VecDeque::new(), false, ending);
     Box::pin(stream::unfold(state, |mut state| async move {
-        let (source, decode, pending, saw_finish) = &mut state;
+        let (source, decode, pending, saw_finish, ending) = &mut state;
         loop {
             if let Some(event) = pending.pop_front() {
                 return Some((Ok(event), state));
@@ -50,7 +52,7 @@ pub fn decode_model_stream(
                 Some(Err(error)) => Err(error),
                 None => {
                     *source = None;
-                    if *saw_finish {
+                    if *saw_finish || *ending == Ending::Eof {
                         return None;
                     }
                     Err(Error::provider(ProviderError::new(
@@ -127,9 +129,20 @@ mod tests {
 
     #[tokio::test]
     async fn empty_eof_emits_one_decode_error() {
-        let mut model = decode_model_stream(source(&[]), |_| panic!("empty source"));
+        let mut model =
+            decode_model_stream(source(&[]), Ending::default(), |_| panic!("empty source"));
         assert_truncated(model.next().await.expect("EOF error"));
         assert!(model.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_wire_that_ends_at_eof_accepts_it_without_a_finish() {
+        let mut model =
+            decode_model_stream(source(&[]), Ending::Eof, |_| panic!("no event to decode"));
+        assert!(
+            model.next().await.is_none(),
+            "an EOF ending promises nothing more"
+        );
     }
 
     #[tokio::test]
@@ -142,13 +155,17 @@ mod tests {
             },
         ];
         let batch = expected.clone();
-        let mut model = decode_model_stream(source(&["ignored", "text"]), move |event| {
-            Ok(if event.data == "text" {
-                batch.clone()
-            } else {
-                Vec::new()
-            })
-        });
+        let mut model = decode_model_stream(
+            source(&["ignored", "text"]),
+            Ending::default(),
+            move |event| {
+                Ok(if event.data == "text" {
+                    batch.clone()
+                } else {
+                    Vec::new()
+                })
+            },
+        );
         for event in expected {
             assert_eq!(model.next().await.expect("event").expect("decoded"), event);
         }
@@ -161,13 +178,17 @@ mod tests {
         let finish = StreamEvent::Finish(FinishReason::Stop);
         let usage = StreamEvent::Usage(Usage::default());
         let expected = vec![finish.clone(), usage.clone(), usage.clone()];
-        let model = decode_model_stream(source(&["finish", "usage"]), move |event| {
-            Ok(if event.data == "finish" {
-                vec![finish.clone(), usage.clone()]
-            } else {
-                vec![usage.clone()]
-            })
-        });
+        let model = decode_model_stream(
+            source(&["finish", "usage"]),
+            Ending::default(),
+            move |event| {
+                Ok(if event.data == "finish" {
+                    vec![finish.clone(), usage.clone()]
+                } else {
+                    vec![usage.clone()]
+                })
+            },
+        );
         let actual: Vec<_> = model.collect().await;
         assert_eq!(
             actual
@@ -191,8 +212,9 @@ mod tests {
                 ..SseEvent::default()
             }),
         ]));
-        let mut model =
-            decode_model_stream(sse, |_| Ok(vec![StreamEvent::Finish(FinishReason::Stop)]));
+        let mut model = decode_model_stream(sse, Ending::default(), |_| {
+            Ok(vec![StreamEvent::Finish(FinishReason::Stop)])
+        });
         assert_eq!(
             model.next().await.expect("metadata").expect("ok"),
             StreamEvent::ResponseMetadata {
@@ -241,7 +263,7 @@ mod tests {
                 tail_polls.fetch_add(1, Ordering::SeqCst);
                 Poll::Pending
             }));
-            let mut model = decode_model_stream(Box::pin(sse), move |_| {
+            let mut model = decode_model_stream(Box::pin(sse), Ending::default(), move |_| {
                 assert!(!transport_failure, "transport errors bypass decode");
                 Err(error())
             });

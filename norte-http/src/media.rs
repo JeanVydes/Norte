@@ -8,7 +8,8 @@ use norte_core::{
     ProviderErrorKind, ProviderFileRef, ProviderFiles, Result,
 };
 
-use crate::client::{HttpClient, MAX_RESPONSE_BYTES};
+use crate::client::HttpClient;
+use crate::limit::MAX_RESPONSE_BYTES;
 
 /// The default media port, shared by the `HTTP` adapters.
 ///

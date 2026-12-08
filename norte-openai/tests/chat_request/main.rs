@@ -4,4 +4,5 @@
 mod media;
 mod messages;
 mod params;
+mod quirks;
 mod shared;

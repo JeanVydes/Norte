@@ -27,7 +27,16 @@ fn stream_of(data: &[&str]) -> SseStream {
 }
 
 async fn drain(data: &[&str]) -> Vec<StreamEvent> {
-    let mut stream = map(stream_of(data), continuity());
+    let mut stream = map(stream_of(data), continuity(), &norte_http::Quirks::new());
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.expect("event"));
+    }
+    events
+}
+
+async fn drain_quirks(data: &[&str], quirks: &norte_http::Quirks) -> Vec<StreamEvent> {
+    let mut stream = map(stream_of(data), continuity(), quirks);
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.expect("event"));
@@ -48,7 +57,9 @@ fn decode_continuity(events: &[StreamEvent]) -> Value {
 }
 
 async fn drain_partial(data: &[&str]) -> Vec<StreamEvent> {
-    let mut results: Vec<_> = map(stream_of(data), continuity()).collect().await;
+    let mut results: Vec<_> = map(stream_of(data), continuity(), &norte_http::Quirks::new())
+        .collect()
+        .await;
     let error = results
         .pop()
         .expect("EOF error")
@@ -108,6 +119,30 @@ async fn reports_the_model_version_from_the_generate_schema() {
         StreamEvent::ResponseMetadata { resolved_model: Some(model), .. }
             if model == "gemini-revision"
     )));
+}
+
+#[tokio::test]
+async fn a_renamed_usage_counter_is_claimed_under_its_neutral_name() {
+    let aliases = [("promptTokenCount".to_owned(), "input_tokens".to_owned())]
+        .into_iter()
+        .collect();
+    let quirks: norte_http::Quirks = [norte_http::Quirk::UsageFieldAliases { fields: aliases }]
+        .into_iter()
+        .collect();
+    let events = drain_quirks(
+        &[r#"{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7}}"#],
+        &quirks,
+    )
+    .await;
+    let usage = events
+        .iter()
+        .find_map(|event| match event {
+            StreamEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .expect("usage");
+    assert_eq!(usage.input_tokens, Some(7));
+    assert!(!usage.vendor.contains_key("promptTokenCount"));
 }
 
 #[tokio::test]
@@ -384,6 +419,7 @@ async fn stream_errors_are_classified() {
             r#"{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"19.104108766s"}]}}"#,
         ]),
         continuity(),
+        &norte_http::Quirks::new(),
     );
     let error = stream.next().await.expect("some").expect_err("error");
     assert_eq!(error.provider_kind(), Some(ProviderErrorKind::RateLimited));

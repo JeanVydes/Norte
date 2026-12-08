@@ -61,7 +61,16 @@ impl Model for GeminiGenerate {
 }
 
 impl WireAdapter for GeminiGenerate {
-    const SUPPORTED_QUIRKS: &'static [Quirk] = &[];
+    /// The quirks this wire honours: the ones that omit a field it would
+    /// otherwise write, and the one that renames a usage counter. Its thinking
+    /// object and its generation config are its own, so a quirk that would
+    /// reshape them is refused at construction.
+    fn supports(quirk: &Quirk) -> bool {
+        matches!(
+            quirk,
+            Quirk::NoSeed | Quirk::NoStopSequences | Quirk::UsageFieldAliases { .. }
+        )
+    }
     type Capabilities = Capabilities;
 
     fn new(
@@ -69,7 +78,7 @@ impl WireAdapter for GeminiGenerate {
         profile: VendorProfile,
         capabilities: Capabilities,
     ) -> Result<Self> {
-        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
+        profile.validate_quirks(Self::supports)?;
         let family = WireFamily::new(WIRE_GENERATE)?;
         Ok(Self {
             continuity: GeminiContinuity::new(family, reference.clone()),
@@ -93,16 +102,14 @@ impl WireAdapter for GeminiGenerate {
     }
 
     /// The exact JSON body for `request`, with `quirks` applied as if the
-    /// profile declared them: this wire has none it can apply, so the argument
-    /// changes nothing (a profile that declared one would have been refused by
-    /// `new`).
+    /// profile declared them: the fields this wire omits when a quirk asks.
     ///
     /// # Errors
     ///
     /// Returns a codec error when a part cannot be expressed on this wire, and a
     /// capability error when the profile does not declare a parameter the
     /// request asks for.
-    fn request_body_with_quirks(&self, request: &ModelRequest, _quirks: &Quirks) -> Result<Value> {
+    fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
         self.capabilities.check_request(&self.reference, request)?;
         self.profile.check_wire_params(
             &self.reference,
@@ -121,7 +128,13 @@ impl WireAdapter for GeminiGenerate {
         } else {
             norte_core::ReasoningRequest::Automatic
         };
-        request::build_with_reasoning(&self.reference, &self.continuity, request, reasoning)
+        request::build_with_quirks(
+            &self.reference,
+            &self.continuity,
+            request,
+            reasoning,
+            quirks,
+        )
     }
 
     fn continuity(&self) -> &dyn ContinuityAdapter {
@@ -129,7 +142,7 @@ impl WireAdapter for GeminiGenerate {
     }
 
     fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone())
+        stream::map(sse, self.continuity.clone(), self.profile.quirks())
     }
 }
 
@@ -144,7 +157,6 @@ impl GeminiGenerate {
     ///
     /// Returns an error when the request cannot be expressed on this wire or the
     /// endpoint fails.
-    #[cfg(not(target_arch = "wasm32"))]
     pub async fn count_tokens(&self, request: &ModelRequest) -> Result<u64> {
         let body = request::build_count(&self.reference, &self.continuity, request)?;
         let path = self
@@ -176,7 +188,6 @@ impl GeminiGenerate {
     ///
     /// Returns an error when the request cannot be expressed on this wire or the
     /// endpoint fails.
-    #[cfg(not(target_arch = "wasm32"))]
     pub async fn create_cached_content(&self, request: &ModelRequest, ttl: &str) -> Result<String> {
         let body = request::build_cache(&self.reference, &self.continuity, request, ttl)?;
         let sent = self.transport.send(HttpRequest::post_json(

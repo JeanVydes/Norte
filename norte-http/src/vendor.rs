@@ -141,11 +141,19 @@ impl VendorProfile {
 
     /// Checks that all declared quirks have a meaning for the adapter.
     ///
+    /// [`Quirk::Host`] is always accepted: it is the host's own description of
+    /// its transport, data the adapters ignore by definition, so no adapter has
+    /// to list it.
+    ///
     /// # Errors
     ///
     /// Returns an error naming the first quirk that the adapter cannot apply.
-    pub fn validate_quirks(&self, supported: &[Quirk]) -> Result<()> {
-        if let Some(quirk) = self.quirks.iter().find(|quirk| !supported.contains(quirk)) {
+    pub fn validate_quirks(&self, supported: fn(&Quirk) -> bool) -> Result<()> {
+        if let Some(quirk) = self
+            .quirks
+            .iter()
+            .find(|quirk| !quirk.is_host() && !supported(quirk))
+        {
             return Err(Error::InvalidInput(format!(
                 "quirk {quirk:?} is not applicable to wire {}",
                 self.wire

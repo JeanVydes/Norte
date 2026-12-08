@@ -1,12 +1,12 @@
 //! The setup the cases share.
 
-use norte_core::{
+pub(super) use norte_core::{
     Message, ModelId, ModelRef, ModelRequest, ProviderId, ReasoningEffort, ToolKind, WireFamily,
 };
-use norte_http::WireAdapter;
-use norte_http::{Quirks, VendorProfile};
-use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
-use serde_json::Value;
+pub(super) use norte_http::WireAdapter;
+pub(super) use norte_http::{Quirks, VendorProfile};
+pub(super) use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
+pub(super) use serde_json::Value;
 
 pub(super) fn model() -> norte_core::Result<ModelRef> {
     Ok(ModelRef::new(

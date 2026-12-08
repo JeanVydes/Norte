@@ -26,11 +26,15 @@ use crate::vendor::VendorProfile;
 
 /// The surface every wire adapter has.
 pub trait WireAdapter: Sized {
-    /// The quirks this wire knows how to apply.
+    /// Whether this wire knows how to apply `quirk`.
     ///
-    /// It is a constant, not a method, because it is a property of the wire:
-    /// a host can check its profile against it before building anything.
-    const SUPPORTED_QUIRKS: &'static [Quirk];
+    /// It is an associated function, not a method, because it is a property of
+    /// the wire: a host can check its profile against it before building
+    /// anything. It is a predicate rather than a list because a quirk carries
+    /// data (the field a wire spells the output limit with, the map that
+    /// renames its usage counters) and support is a property of the variant,
+    /// not of one particular value of it.
+    fn supports(quirk: &Quirk) -> bool;
 
     /// What an adapter needs to be built, which is the port's own: a
     /// generation adapter is built from [`norte_core::Capabilities`], an
@@ -64,8 +68,8 @@ pub trait WireAdapter: Sized {
 
     /// The quirks this adapter can apply, so a profile that declares another
     /// one is refused before a request is built.
-    fn supported_quirks(&self) -> &'static [Quirk] {
-        Self::SUPPORTED_QUIRKS
+    fn supported_quirks(&self) -> fn(&Quirk) -> bool {
+        Self::supports
     }
 
     /// Replaces the transport, and answers with the adapter.

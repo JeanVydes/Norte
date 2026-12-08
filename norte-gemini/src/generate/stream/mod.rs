@@ -16,13 +16,24 @@ mod values;
 
 use values::{
     gemini_logprob, media_kind, media_metadata, mime_of, provider_tool, safety_ratings,
-    stream_error, uri_only, usage_of,
+    stream_error, uri_only, usage_of_with,
 };
 
 /// Maps the vendor `SSE` stream into core stream events.
-pub(crate) fn map(sse: SseStream, continuity: GeminiContinuity) -> ModelStream {
-    let mut decoder = Decoder::new(continuity);
-    decode_model_stream(sse, move |event| decoder.decode(&event.data))
+pub(crate) fn map(
+    sse: SseStream,
+    continuity: GeminiContinuity,
+    quirks: &norte_http::Quirks,
+) -> ModelStream {
+    let mut decoder = Decoder::new(continuity, quirks);
+    decode_model_stream(
+        sse,
+        norte_http::Ending::from_termination(quirks.iter().find_map(|quirk| match quirk {
+            norte_http::Quirk::StreamTermination(termination) => Some(*termination),
+            _ => None,
+        })),
+        move |event| decoder.decode(&event.data),
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -39,10 +50,16 @@ struct Decoder {
     /// The most recent `executableCode` call, so the matching
     /// `codeExecutionResult` correlates with it.
     code_call: Option<CallId>,
+    /// The counters this wire spells its own way, if it declares any.
+    usage_aliases: Option<BTreeMap<String, String>>,
 }
 
 impl Decoder {
-    fn new(continuity: GeminiContinuity) -> Self {
+    fn new(continuity: GeminiContinuity, quirks: &norte_http::Quirks) -> Self {
+        let usage_aliases = quirks.iter().find_map(|quirk| match quirk {
+            norte_http::Quirk::UsageFieldAliases { fields } => Some(fields.clone()),
+            _ => None,
+        });
         Self {
             continuity,
             next_index: 0,
@@ -54,6 +71,7 @@ impl Decoder {
             finished: false,
             pending_finish: None,
             code_call: None,
+            usage_aliases,
         }
     }
 
@@ -86,7 +104,10 @@ impl Decoder {
         self.prompt_feedback(&value);
         self.candidates(&value, &mut events)?;
         if let Some(usage) = value.get("usageMetadata").filter(|usage| !usage.is_null()) {
-            events.push(StreamEvent::Usage(usage_of(usage)));
+            events.push(StreamEvent::Usage(usage_of_with(
+                usage,
+                self.usage_aliases.as_ref(),
+            )));
         }
         if let Some(reason) = self.pending_finish.take() {
             events.push(StreamEvent::Finish(reason));

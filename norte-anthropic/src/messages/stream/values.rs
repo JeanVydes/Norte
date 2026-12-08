@@ -75,8 +75,33 @@ pub(super) fn extension_source(citation: &Value) -> CitationSource {
 /// Anthropic reports `input_tokens` without the tokens served from or written
 /// to the prompt cache; the neutral `input_tokens` is the whole prompt, as on
 /// the other wires, so the two cache counters are folded into it.
-pub(super) fn usage_of(usage: &Value) -> Usage {
+///
+/// `aliases` renames a counter the vendor spells its own way: the vendor name
+/// is the key, the neutral one the value, and the renamed counter is claimed
+/// like any other.
+pub(super) fn usage_of_with(
+    usage: &Value,
+    aliases: Option<&std::collections::BTreeMap<String, String>>,
+) -> Usage {
     let mut vendor = VendorUsage::new(usage);
+    let mut renamed = Vec::new();
+    if let Some(aliases) = aliases {
+        for (vendor_name, neutral) in aliases {
+            if let Some(value) = vendor.take(&[vendor_name.as_str()]) {
+                renamed.push((neutral.clone(), value));
+            }
+        }
+    }
+    let mut mapped = usage_of_claimed(&mut vendor);
+    for (neutral, value) in renamed {
+        claim(&mut mapped, &neutral, value);
+    }
+    mapped.vendor = vendor.remainder();
+    mapped
+}
+
+/// The counters this vocabulary models, claimed from `vendor`.
+fn usage_of_claimed(vendor: &mut VendorUsage) -> Usage {
     let mut mapped = Usage::default();
     let input = vendor.take(&["input_tokens"]);
     let cache_read = vendor.take(&["cache_read_input_tokens"]);
@@ -90,8 +115,26 @@ pub(super) fn usage_of(usage: &Value) -> Usage {
     mapped.reasoning_tokens = vendor.take(&["output_tokens_details", "thinking_tokens"]);
     mapped.cache_read_tokens = cache_read;
     mapped.cache_write_tokens = cache_write;
-    mapped.vendor = vendor.remainder();
     mapped
+}
+
+/// Writes `value` into the neutral counter `field` names, or into the extension
+/// map when the vocabulary has no field by that name.
+fn claim(usage: &mut Usage, field: &str, value: u64) {
+    let slot = match field {
+        "input_tokens" | "prompt_tokens" => &mut usage.input_tokens,
+        "output_tokens" | "completion_tokens" => &mut usage.output_tokens,
+        "reasoning_tokens" => &mut usage.reasoning_tokens,
+        "cache_read_tokens" => &mut usage.cache_read_tokens,
+        "cache_write_tokens" => &mut usage.cache_write_tokens,
+        "audio_input_tokens" => &mut usage.audio_input_tokens,
+        "audio_output_tokens" => &mut usage.audio_output_tokens,
+        other => {
+            usage.extension.insert(other.to_owned(), value);
+            return;
+        }
+    };
+    *slot = Some(value);
 }
 
 pub(super) fn finish_reason(reason: &str) -> FinishReason {

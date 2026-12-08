@@ -4,6 +4,7 @@ use norte_core::{
     ContinuityAdapter, ContinuityFragment, ContinuityScope, ContinuitySemantics, ContinuityToken,
     Error, Message, ModelRef, Part, ReplayDecision, Result, WireFamily,
 };
+use norte_http::{Quirk, Quirks};
 use serde_json::Value;
 
 /// The token schema version this adapter writes and understands.
@@ -19,13 +20,30 @@ pub(crate) const SCHEMA_VERSION: u16 = 1;
 pub struct OpenAiContinuity {
     family: WireFamily,
     model: ModelRef,
+    /// When this wire needs earlier reasoning sent back, if it deviates from the
+    /// reference wire's "output only" rule.
+    replay: Option<norte_http::ReasoningReplay>,
 }
 
 impl OpenAiContinuity {
     /// An adapter for `family`, whose exact-scope tokens are bound to `model`.
     #[must_use]
     pub fn new(family: WireFamily, model: ModelRef) -> Self {
-        Self { family, model }
+        Self {
+            family,
+            model,
+            replay: None,
+        }
+    }
+
+    /// The same adapter, honouring the wire's reasoning replay rule.
+    #[must_use]
+    pub fn with_quirks(mut self, quirks: &Quirks) -> Self {
+        self.replay = quirks.iter().find_map(|quirk| match quirk {
+            Quirk::ReasoningReplay(replay) => Some(*replay),
+            _ => None,
+        });
+        self
     }
 
     /// The wire family whose state this adapter interprets.
@@ -111,7 +129,31 @@ impl ContinuityAdapter for OpenAiContinuity {
         match ReplayDecision::default_for(target, token) {
             ReplayDecision::Replay => ReplayDecision::Replay,
             _ if mid_tool_loop(history) => ReplayDecision::Block(BLOCK_REASON.to_owned()),
+            // A wire that needs its reasoning back keeps a token this one would
+            // drop, as long as the reason it was not replayable is the model,
+            // not a broken loop.
+            _ if self.reasoning_is_needed(history) => ReplayDecision::Replay,
             _ => ReplayDecision::Drop,
+        }
+    }
+}
+
+impl OpenAiContinuity {
+    /// Whether this wire needs the reasoning of `history` replayed, by the rule
+    /// its quirk declares.
+    fn reasoning_is_needed(&self, history: &[Message]) -> bool {
+        let carries_tool_call = history
+            .iter()
+            .any(|message| message.role == norte_core::Role::Assistant && message.has_tool_calls());
+        let has_tools = history.iter().any(norte_core::Message::has_tool_calls);
+        match self.replay {
+            None | Some(norte_http::ReasoningReplay::Never) => false,
+            Some(norte_http::ReasoningReplay::ToolCallTurns) => carries_tool_call,
+            Some(norte_http::ReasoningReplay::CurrentTurn) => history
+                .last()
+                .is_some_and(norte_core::Message::has_tool_calls),
+            Some(norte_http::ReasoningReplay::AllAssistantTurns) => true,
+            Some(norte_http::ReasoningReplay::AllAssistantTurnsWhenToolsPresent) => has_tools,
         }
     }
 }

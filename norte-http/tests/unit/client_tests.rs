@@ -1,6 +1,9 @@
 use super::*;
 
+use crate::client::failure::never_reached_provider;
 use futures_util::FutureExt;
+use norte_core::ProviderErrorKind;
+use std::time::Duration;
 
 use norte_core::{ProviderId, WireFamily};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -4,11 +4,11 @@
 //! API: it wraps the decoder so a fuzz target can feed one payload at a time
 //! without building a transport.
 
-use norte_core::{Result, StreamEvent};
+use norte_core::{Result, StreamEvent, StreamLimits};
 use norte_http::Quirks;
-use norte_http::eventstream::{EventStreamMessage, HeaderValue};
+use norte_http::eventstream::{EventStreamLimits, EventStreamMessage, HeaderValue};
 
-use super::machine::Decoder;
+use super::machine::{Decoder, Limits as NorteLimits};
 use crate::continuity::BedrockContinuity;
 
 /// A stateful entry point the `fuzz` crate drives with arbitrary payloads.
@@ -26,7 +26,11 @@ impl FuzzConverse {
     #[must_use]
     pub fn new(continuity: BedrockContinuity) -> Self {
         Self {
-            decoder: Decoder::new(continuity, &Quirks::new()),
+            decoder: Decoder::with_limits(
+                continuity,
+                &Quirks::new(),
+                NorteLimits::from_stream(&StreamLimits::default(), &EventStreamLimits::default()),
+            ),
         }
     }
 

@@ -8,6 +8,10 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+mod blocks;
+
+pub(crate) use blocks::{ContentBlockStart, Delta, Member, ReasoningDelta, ToolUseStart};
+
 /// One frame's payload, tagged by the event name the framing carried.
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
@@ -39,68 +43,12 @@ impl MessageStart {
     }
 }
 
-/// The start of one content block.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ContentBlockStart {
-    pub content_block_index: u32,
-    pub start: BlockStart,
-}
-
-/// What a new block is, as its one member says.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BlockStart {
-    #[serde(default)]
-    pub tool_use: Option<ToolUseStart>,
-}
-
-/// The vendor identity of a tool call that just started.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ToolUseStart {
-    pub tool_use_id: String,
-    pub name: String,
-}
-
 /// One delta of an open block.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ContentBlockDelta {
     pub content_block_index: u32,
     pub delta: Delta,
-}
-
-/// What arrived, as its one member says.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Delta {
-    #[serde(default)]
-    pub text: Option<String>,
-    #[serde(default)]
-    pub tool_use: Option<ToolUseDelta>,
-    #[serde(default)]
-    pub reasoning_content: Option<ReasoningDelta>,
-    #[serde(default)]
-    pub citation: Option<Value>,
-}
-
-/// A fragment of a tool call's arguments, still a string.
-#[derive(Clone, Debug, Deserialize)]
-pub(crate) struct ToolUseDelta {
-    pub input: String,
-}
-
-/// A fragment of reasoning: its text, its signature or the redacted bytes.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ReasoningDelta {
-    #[serde(default)]
-    pub text: Option<String>,
-    #[serde(default)]
-    pub signature: Option<String>,
-    #[serde(default)]
-    pub redacted_content: Option<String>,
 }
 
 /// The end of one block.

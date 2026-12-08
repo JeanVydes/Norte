@@ -41,7 +41,10 @@ async fn text_reasoning_and_usage_stream_in_order() -> Result<()> {
             _ => None,
         })
         .ok_or_else(|| Error::Codec("no usage event".to_owned()))?;
-    assert_eq!(usage.input_tokens, Some(10));
+    // `norte_core::Usage` counts the cache counters inside the input, and
+    // Bedrock reports them outside it: the neutral input is their sum (10 + 8
+    // + 1), and each counter keeps its own field.
+    assert_eq!(usage.input_tokens, Some(19));
     assert_eq!(usage.output_tokens, Some(2));
     assert_eq!(usage.cache_read_tokens, Some(8));
     assert_eq!(usage.cache_write_tokens, Some(1));

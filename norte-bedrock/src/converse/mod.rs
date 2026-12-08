@@ -68,6 +68,7 @@ impl Model for BedrockConverse {
             stream,
             self.continuity.clone(),
             self.profile.quirks(),
+            &request.limits,
         ))
     }
 }
@@ -168,6 +169,11 @@ impl WireAdapter for BedrockConverse {
     }
 
     fn decode_stream(&self, stream: Self::WireStream) -> ModelStream {
-        stream::map(stream, self.continuity.clone(), self.profile.quirks())
+        stream::map(
+            stream,
+            self.continuity.clone(),
+            self.profile.quirks(),
+            &norte_core::StreamLimits::default(),
+        )
     }
 }

@@ -235,7 +235,7 @@ fn push_assistant_part(
 ) -> Result<()> {
     match part {
         Part::Reasoning(reasoning) => {
-            if let Some(block) = replay(continuity, reasoning)? {
+            if let Some(block) = replay(model, continuity, reasoning)? {
                 blocks.push(block);
             }
         }

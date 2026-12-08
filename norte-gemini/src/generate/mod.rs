@@ -72,6 +72,7 @@ impl WireAdapter for GeminiGenerate {
         )
     }
     type Capabilities = Capabilities;
+    type WireStream = SseStream;
 
     fn new(
         reference: ModelRef,

@@ -76,6 +76,7 @@ impl WireAdapter for AnthropicMessages {
         )
     }
     type Capabilities = Capabilities;
+    type WireStream = SseStream;
 
     fn new(
         reference: ModelRef,

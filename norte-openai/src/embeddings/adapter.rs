@@ -11,7 +11,9 @@ use norte_core::{
     Result, splice_vendor_extensions,
 };
 use norte_http::ported::read_json;
-use norte_http::{Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, VendorProfile, WireAdapter};
+use norte_http::{
+    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter,
+};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -49,6 +51,7 @@ impl WireAdapter for OpenAiEmbeddings {
     }
 
     type Capabilities = EmbeddingCapabilities;
+    type WireStream = SseStream;
 
     fn new(
         reference: ModelRef,

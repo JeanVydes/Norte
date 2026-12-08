@@ -188,6 +188,7 @@ impl WireAdapter for GeminiEmbeddings {
         false
     }
     type Capabilities = EmbeddingCapabilities;
+    type WireStream = SseStream;
 
     fn new(
         reference: ModelRef,

@@ -93,6 +93,7 @@ impl WireAdapter for OpenAiChat {
         )
     }
     type Capabilities = Capabilities;
+    type WireStream = SseStream;
 
     fn new(
         reference: ModelRef,

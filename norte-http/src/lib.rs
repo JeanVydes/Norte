@@ -13,6 +13,7 @@ pub mod client;
 /// The transport a host gets when it names none, chosen per target.
 mod default;
 mod ending;
+mod event;
 mod limit;
 /// Downloading media over HTTP.
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,6 +42,7 @@ pub use auth::AuthScheme;
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{HttpClient, is_transient};
 pub use ending::Ending;
+pub use event::WireEvent;
 #[cfg(not(target_arch = "wasm32"))]
 pub use media::HttpMedia;
 pub use model_stream::decode_model_stream;

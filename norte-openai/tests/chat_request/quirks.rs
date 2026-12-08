@@ -185,6 +185,58 @@ fn a_tool_result_carries_the_tool_name_when_the_wire_requires_it() {
 }
 
 #[test]
+fn a_named_field_writes_its_disabled_value_when_thinking_is_off() {
+    let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
+    request.reasoning = ReasoningRequest::Disabled;
+    let control = Quirk::ThinkingControl(ThinkingControl::Field {
+        name: "enable_thinking".to_owned(),
+        enabled: "true".to_owned(),
+        disabled: Some("false".to_owned()),
+    });
+    let body = build(
+        &model().expect("model"),
+        &continuity().expect("continuity"),
+        &only(control),
+        &request,
+    )
+    .expect("build");
+    assert_eq!(body["enable_thinking"], "false");
+}
+
+#[test]
+fn a_named_field_without_a_disabled_value_is_omitted() {
+    let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
+    request.reasoning = ReasoningRequest::Disabled;
+    let control = Quirk::ThinkingControl(ThinkingControl::Field {
+        name: "enable_thinking".to_owned(),
+        enabled: "true".to_owned(),
+        disabled: None,
+    });
+    let body = build(
+        &model().expect("model"),
+        &continuity().expect("continuity"),
+        &only(control),
+        &request,
+    )
+    .expect("build");
+    assert!(body.get("enable_thinking").is_none());
+}
+
+#[test]
+fn a_split_flag_is_false_when_thinking_is_off() {
+    let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
+    request.reasoning = ReasoningRequest::Disabled;
+    let body = build(
+        &model().expect("model"),
+        &continuity().expect("continuity"),
+        &only(Quirk::ThinkingControl(ThinkingControl::ReasoningSplit)),
+        &request,
+    )
+    .expect("build");
+    assert_eq!(body["reasoning_split"], false);
+}
+
+#[test]
 fn tool_arguments_are_an_object_when_the_wire_takes_one() {
     let assistant = Message::new(
         Role::Assistant,

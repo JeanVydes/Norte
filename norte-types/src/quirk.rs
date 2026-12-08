@@ -139,12 +139,16 @@ pub enum ThinkingControl {
     ReasoningSplit,
     /// Thinking is controlled by the model, with no request field.
     None,
-    /// A field the host names, with the value it takes.
+    /// A field the host names, with the value it takes when thinking is on and
+    /// the value it takes when it is off.
     Field {
         /// The field name.
         name: String,
         /// The value that enables it.
         enabled: String,
+        /// The value that disables it, when the wire has one: a wire that
+        /// only knows the enabling value omits the field to turn thinking off.
+        disabled: Option<String>,
     },
 }
 

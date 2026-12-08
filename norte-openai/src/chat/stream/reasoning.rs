@@ -22,6 +22,17 @@ pub(super) struct Reads {
     pub text: Option<String>,
     /// The reasoning, one entry per block that the delta completed.
     pub reasoning: Vec<String>,
+    /// Vendor blocks of the reasoning list that carry no text of their own (an
+    /// encrypted signature, an id, a format): kept whole so a later turn can
+    /// replay them instead of losing what they hold.
+    pub opaque: Vec<Value>,
+}
+
+impl Reads {
+    /// Whether anything at all was read.
+    pub(super) fn is_empty(&self) -> bool {
+        self.text.is_none() && self.reasoning.is_empty() && self.opaque.is_empty()
+    }
 }
 
 /// Reads reasoning in the shape this wire uses.
@@ -91,7 +102,7 @@ impl ReasoningReader {
         if opening.is_empty() || closing.is_empty() {
             return Reads {
                 text: Some(text.to_owned()),
-                reasoning: Vec::new(),
+                ..Reads::default()
             };
         }
         let mut buffer = std::mem::take(&mut self.held);
@@ -127,6 +138,7 @@ impl ReasoningReader {
         Reads {
             text: (!outside.is_empty()).then_some(outside),
             reasoning: (!inside.is_empty()).then_some(inside).into_iter().collect(),
+            ..Reads::default()
         }
     }
 }
@@ -164,15 +176,24 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
                 .map(ToOwned::to_owned)
                 .into_iter()
                 .collect(),
+            ..Reads::default()
         },
-        Some(ReasoningFormat::Structured { field }) => Reads {
-            text,
-            reasoning: entries(delta, field, |_| true)
-                .filter_map(|block| opt_str(block, "text"))
-                .filter(|part| !part.is_empty())
-                .map(ToOwned::to_owned)
-                .collect(),
-        },
+        Some(ReasoningFormat::Structured { field }) => {
+            let mut reasoning = Vec::new();
+            let mut opaque = Vec::new();
+            for block in entries(delta, field, |_| true) {
+                match opt_str(block, "text").filter(|part| !part.is_empty()) {
+                    Some(part) => reasoning.push(part.to_owned()),
+                    // A block with no text is opaque material: it is kept whole.
+                    None => opaque.push(block.clone()),
+                }
+            }
+            Reads {
+                text,
+                reasoning,
+                opaque,
+            }
+        }
         Some(ReasoningFormat::ContentBlocks { block_type }) => {
             let content = delta.get("content").and_then(Value::as_array);
             let (reasoning, text): (Vec<_>, Vec<_>) = content
@@ -199,6 +220,7 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
             Reads {
                 text: (!text.is_empty()).then(|| text.concat()),
                 reasoning,
+                ..Reads::default()
             }
         }
         Some(ReasoningFormat::InlineTags { .. }) => Reads::default(),
@@ -209,6 +231,7 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
                 .map(ToOwned::to_owned)
                 .into_iter()
                 .collect(),
+            ..Reads::default()
         },
     }
 }

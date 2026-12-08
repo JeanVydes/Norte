@@ -80,7 +80,7 @@ impl Decoder {
     fn decode(&mut self, data: &str) -> Result<Vec<StreamEvent>> {
         if data == "[DONE]" {
             let mut events = Vec::new();
-            self.release(&mut events);
+            self.release(&mut events)?;
             events.extend(self.audio.flush());
             return Ok(events);
         }
@@ -103,7 +103,7 @@ impl Decoder {
                 push_logprobs(logprobs, &mut events);
             }
             if let Some(finish) = choice.get("finish_reason").and_then(Value::as_str) {
-                self.release(&mut events);
+                self.release(&mut events)?;
                 events.extend(self.audio.flush());
                 events.push(StreamEvent::Finish(finish_reason(finish)));
             }
@@ -112,8 +112,12 @@ impl Decoder {
     }
 
     /// Writes what a delta yielded: the visible text first, then each reasoning
-    /// entry behind its start event.
-    fn emit(&mut self, reads: Reads, events: &mut Vec<StreamEvent>) {
+    /// entry behind its start event, then the opaque blocks as continuity.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error when a continuity fragment cannot be built.
+    fn emit(&mut self, reads: Reads, events: &mut Vec<StreamEvent>) -> Result<()> {
         if let Some(text) = reads.text.filter(|text| !text.is_empty()) {
             events.push(StreamEvent::TextDelta {
                 index: TEXT_INDEX,
@@ -133,13 +137,27 @@ impl Decoder {
                 text,
             });
         }
+        for block in reads.opaque {
+            events.push(StreamEvent::Continuity {
+                index: REASONING_INDEX,
+                fragment: self.continuity.fragment(&block)?,
+            });
+        }
+        Ok(())
     }
 
     /// Releases what the reasoning reader held back for a marker that never
     /// arrived, so the end of the stream loses nothing.
-    fn release(&mut self, events: &mut Vec<StreamEvent>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error when a continuity fragment cannot be built.
+    fn release(&mut self, events: &mut Vec<StreamEvent>) -> Result<()> {
         let tail = self.reasoning.finish();
-        self.emit(tail, events);
+        if tail.is_empty() {
+            return Ok(());
+        }
+        self.emit(tail, events)
     }
 
     /// The metadata and usage a chunk carries outside its choices.
@@ -162,7 +180,7 @@ impl Decoder {
 
     fn delta(&mut self, delta: &Value, events: &mut Vec<StreamEvent>) -> Result<()> {
         let reads = self.reasoning.read(delta);
-        self.emit(reads, events);
+        self.emit(reads, events)?;
         if let Some(text) = opt_str(delta, "refusal").filter(|text| !text.is_empty()) {
             events.push(StreamEvent::RefusalDelta {
                 index: REFUSAL_INDEX,

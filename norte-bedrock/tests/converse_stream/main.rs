@@ -11,5 +11,6 @@ mod shared;
 
 mod continuity;
 mod errors;
+mod invariants;
 mod text;
 mod tools;

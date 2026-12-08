@@ -98,7 +98,7 @@ impl Decoder {
                 events.push(StreamEvent::TextStart { index });
             }
         }
-        self.budget.grow(text.len(), "text")?;
+        self.budget.grow(index, text.len(), "text")?;
         events.push(StreamEvent::TextDelta {
             index,
             text: text.to_owned(),
@@ -113,7 +113,7 @@ impl Decoder {
             )));
         };
         let call_id = *call_id;
-        self.budget.grow(fragment.len(), "tool arguments")?;
+        self.budget.grow(index, fragment.len(), "tool arguments")?;
         Ok(vec![StreamEvent::ToolCallDelta {
             index,
             call_id,

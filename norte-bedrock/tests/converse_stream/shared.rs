@@ -23,6 +23,9 @@ pub(super) use norte_http::{HttpHead, HttpResponse, Quirks, WireAdapter};
 /// The fixture frames, as base64.
 #[path = "../fixtures/frames.rs"]
 pub(super) mod frames;
+/// Whole bodies of frames for the decoder's invariants.
+#[path = "../fixtures/invariants.rs"]
+pub(super) mod invariants;
 
 /// The bytes of one base64 fixture frame.
 pub(super) fn bytes(frame: &str) -> Result<Vec<u8>> {
@@ -85,8 +88,35 @@ pub(super) fn body(request: &ModelRequest) -> Result<serde_json::Value> {
 
 /// Every event of the frames, stopping at the first error.
 pub(super) async fn decoded(frames: &[&str]) -> Result<(Vec<StreamEvent>, Option<Error>)> {
-    let stream = norte_bedrock::converse::EventStreamEvent::stream_of(response(frames)?);
-    let model = WireAdapter::decode_stream(&adapter()?, stream);
+    decode_response(response(frames)?, &norte_core::StreamLimits::default()).await
+}
+
+/// Every event of one whole body, under explicit stream limits.
+pub(super) async fn decoded_with(
+    body: &str,
+    limits: &norte_core::StreamLimits,
+) -> Result<(Vec<StreamEvent>, Option<Error>)> {
+    let bytes = bytes(body)?;
+    decode_response(
+        HttpResponse {
+            head: HttpHead {
+                status: 200,
+                request_id: Some("req-1".to_owned()),
+                retry_count: 0,
+            },
+            body: norte_http::ported::body_of(bytes),
+        },
+        limits,
+    )
+    .await
+}
+
+async fn decode_response(
+    response: HttpResponse,
+    limits: &norte_core::StreamLimits,
+) -> Result<(Vec<StreamEvent>, Option<Error>)> {
+    let stream = norte_bedrock::converse::EventStreamEvent::stream_of(response);
+    let model = norte_bedrock::converse::decode(&adapter()?, stream, limits);
     let mut events = Vec::new();
     let mut error = None;
     for event in model.collect::<Vec<_>>().await {

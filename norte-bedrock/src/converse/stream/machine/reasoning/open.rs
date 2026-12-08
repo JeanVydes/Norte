@@ -13,13 +13,24 @@ use super::super::{BlockState, Decoder};
 impl Decoder {
     /// Opens block `index` as reasoning if it is not open yet, and reports the
     /// start once.
+    ///
+    /// # Errors
+    ///
+    /// Returns a decode error when the block is open as something else: a
+    /// block has one kind for its whole life.
     pub(super) fn open_reasoning(
         &mut self,
         index: u32,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
-        if self.blocks.contains_key(&index) {
-            return Ok(());
+        if let Some(open) = self.blocks.get(&index) {
+            return match open {
+                BlockState::Reasoning { .. } => Ok(()),
+                other => Err(Error::Codec(format!(
+                    "bedrock converse stream: reasoning for block {index}, which is {}",
+                    super::super::kind_of(other)
+                ))),
+            };
         }
         self.open(index)?;
         self.blocks.insert(

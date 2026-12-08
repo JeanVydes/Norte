@@ -41,8 +41,6 @@ pub(super) struct Decoder {
     stopped: bool,
     /// The usage payload, merged as it arrives.
     reported: Value,
-    /// The metrics payload, kept verbatim as metadata.
-    metrics: Option<Value>,
     usage_aliases: Option<BTreeMap<String, String>>,
 }
 
@@ -58,7 +56,6 @@ impl Decoder {
             stop_reason: None,
             stopped: false,
             reported: Value::Object(serde_json::Map::new()),
-            metrics: None,
             usage_aliases,
         }
     }
@@ -91,19 +88,32 @@ impl Decoder {
     }
 
     /// Usage and metrics, which follow the end of the message.
+    ///
+    /// The neutral vocabulary has no field for the provider's own measurements
+    /// (its latency, say), and [`Usage::vendor`](norte_core::Usage::vendor) is
+    /// exactly where a vendor's unmodelled extras survive: they are kept there
+    /// verbatim, under their own key, rather than dropped or summed into a
+    /// counter they are not.
     fn metadata(
         &mut self,
         metadata: &crate::converse::types::events::Metadata,
     ) -> Vec<StreamEvent> {
-        let mut events = Vec::new();
+        let mut reported = false;
+        if let Some(metrics) = metadata.metrics() {
+            if let Some(object) = self.reported.as_object_mut() {
+                object.insert("metrics".to_owned(), metrics.clone());
+            }
+            reported = true;
+        }
         if let Some(usage) = metadata.usage() {
             crate::json::merge(&mut self.reported, usage);
-            events.push(StreamEvent::Usage(self.usage()));
+            reported = true;
         }
-        if let Some(metrics) = metadata.metrics() {
-            self.metrics = Some(metrics.clone());
+        if reported {
+            vec![StreamEvent::Usage(self.usage())]
+        } else {
+            Vec::new()
         }
-        events
     }
 
     fn block_start(

@@ -57,6 +57,29 @@ async fn text_reasoning_and_usage_stream_in_order() -> Result<()> {
 }
 
 #[tokio::test]
+async fn the_provider_metrics_are_kept_with_the_usage() -> Result<()> {
+    let (events, error) = decoded(&[frames::STOP_END_TURN, frames::METADATA_USAGE]).await?;
+    assert!(error.is_none(), "{error:?}");
+    let usage = events
+        .iter()
+        .find_map(|event| match event {
+            StreamEvent::Usage(usage) => Some(usage.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| Error::Codec("no usage event".to_owned()))?;
+    assert_eq!(
+        usage
+            .vendor
+            .get("metrics")
+            .and_then(|metrics| metrics.get("latencyMs"))
+            .and_then(serde_json::Value::as_u64),
+        Some(20),
+        "the provider's own measurement survives verbatim"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_citation_is_attached_to_its_block() -> Result<()> {
     let (events, error) =
         decoded(&[frames::TEXT_HELLO, frames::CITATION, frames::STOP_END_TURN]).await?;

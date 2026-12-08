@@ -10,7 +10,10 @@ use std::sync::Arc;
 use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result, WireFamily,
 };
-use norte_http::{Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, VendorProfile, WireAdapter};
+use norte_http::{
+    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, ThinkingControl, VendorProfile,
+    WireAdapter,
+};
 use serde_json::Value;
 
 use crate::WIRE_CONVERSE;
@@ -67,8 +70,27 @@ impl Model for BedrockConverse {
 }
 
 impl WireAdapter for BedrockConverse {
-    /// The quirks this wire honours: the ones that describe a `Converse`
-    /// deviation, and none merely because another wire has them.
+    /// The quirks this wire honours, and what each one changes:
+    ///
+    /// - [`Quirk::NoStopSequences`]: the model rejects `stopSequences`, so they
+    ///   are omitted instead of sent and refused.
+    /// - [`Quirk::NoSeed`]: `Converse` has no seed field at all, so a profile
+    ///   may say so and a seed is then a capability error rather than a
+    ///   silently dropped parameter.
+    /// - [`Quirk::NoPromptCacheBreakpoints`]: the model takes no `cachePoint`,
+    ///   so the boundaries are not placed.
+    /// - [`Quirk::ReasoningEffortMap`]: `outputConfig.effort` spells the levels
+    ///   differently.
+    /// - [`Quirk::ReasoningReplay`]: when a signed block is resent.
+    /// - [`Quirk::UsageFieldAliases`]: the usage counters' vendor names.
+    /// - [`Quirk::MediaByReference`]: media must be an `S3` location, never
+    ///   inline bytes.
+    /// - [`Quirk::ThinkingControl`]: a `None` says the model has no thinking
+    ///   field, so a request to disable reasoning is refused; a `Field` names
+    ///   the model's own control in `additionalModelRequestFields`.
+    ///
+    /// A budget control is not accepted: `Converse` has no budget field, and a
+    /// model's own is an extension, not a wire shape.
     fn supports(quirk: &Quirk) -> bool {
         matches!(
             quirk,
@@ -79,7 +101,7 @@ impl WireAdapter for BedrockConverse {
                 | Quirk::ReasoningReplay(_)
                 | Quirk::UsageFieldAliases { .. }
                 | Quirk::MediaByReference
-                | Quirk::ThinkingControl(_)
+                | Quirk::ThinkingControl(ThinkingControl::None | ThinkingControl::Field { .. })
         )
     }
 

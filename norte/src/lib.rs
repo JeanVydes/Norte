@@ -29,12 +29,13 @@
 //! | `openai` | norte-openai, http |
 //! | `anthropic` | norte-anthropic, http |
 //! | `gemini` | norte-gemini, http |
+//! | `bedrock` | norte-bedrock, http |
 //! | `google` | gemini |
 //! | `tools` | norte-tools |
 //! | `media` | norte-core/media |
 //! | `mcp` | norte-mcp |
 //! | `testing` | norte-testing |
-//! | `full` | openai, anthropic, gemini, tools, media, mcp |
+//! | `full` | openai, anthropic, gemini, bedrock, tools, media, mcp |
 //! <!-- END GENERATED: features -->
 
 #![forbid(unsafe_code)]
@@ -52,6 +53,8 @@ pub use norte_http as http;
 
 #[cfg(feature = "anthropic")]
 pub use norte_anthropic as anthropic;
+#[cfg(feature = "bedrock")]
+pub use norte_bedrock as bedrock;
 #[cfg(feature = "media")]
 pub use norte_core::media_image as media;
 #[cfg(feature = "gemini")]
@@ -91,6 +94,10 @@ pub use norte_openai::{OpenAiChat, OpenAiEmbeddings, OpenAiResponses};
 pub mod presets {
     #[cfg(feature = "anthropic")]
     pub use norte_anthropic::presets::{anthropic, anthropic_profile};
+    #[cfg(feature = "bedrock")]
+    pub use norte_bedrock::presets::{
+        bedrock_converse, bedrock_converse_profile, bedrock_converse_profile_with_api_key,
+    };
     #[cfg(feature = "gemini")]
     pub use norte_gemini::presets::{gemini, gemini_profile};
     #[cfg(feature = "openai")]

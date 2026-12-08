@@ -1,0 +1,71 @@
+//! Frames of a ConverseStream response, as AWS writes them.
+//!
+//! Generated independently of the Rust framing, from the Smithy specification with
+//! Python's `zlib.crc32`: a fixture built by the decoder's own encoder could share
+//! its bugs and still pass. Each constant is one base64 frame.
+
+/// One frame, 121 bytes.
+pub(crate) const MESSAGE_START: &str = "AAAAeQAAAFWK4fisAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAMbWVzc2FnZVN0YXJ0AA06Y29udGVudC10eXBlBwAQYXBwbGljYXRpb24vanNvbnsicm9sZSI6ImFzc2lzdGFudCJ9QkN/Uw==";
+
+/// One frame, 155 bytes.
+pub(crate) const TEXT_HELLO: &str = "AAAAmwAAAFpISnGCAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidGV4dCI6IkhlbGxvICJ9ffBdtj4=";
+
+/// One frame, 154 bytes.
+pub(crate) const TEXT_WORLD: &str = "AAAAmgAAAFp1KlgyAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidGV4dCI6IndvcmxkIn19byF02g==";
+
+/// One frame, 128 bytes.
+pub(crate) const TEXT_STOP: &str = "AAAAgAAAAFnGc4arAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAQY29udGVudEJsb2NrU3RvcAANOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb257ImNvbnRlbnRCbG9ja0luZGV4Ijowfd1iFZY=";
+
+/// One frame, 194 bytes.
+pub(crate) const REASONING_TEXT: &str = "AAAAwgAAAFp9Sdw4AA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MSwiZGVsdGEiOnsicmVhc29uaW5nQ29udGVudCI6eyJ0ZXh0IjoiQW5hbHl6aW5nIHRoZSByZXF1ZXN0Li4uIn19faOKB/Y=";
+
+/// One frame, 191 bytes.
+pub(crate) const REASONING_SIGNATURE: &str = "AAAAvwAAAFp8C/hGAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MSwiZGVsdGEiOnsicmVhc29uaW5nQ29udGVudCI6eyJzaWduYXR1cmUiOiJvcGFxdWVfc2lnbmF0dXJlIn19fSWMEQk=";
+
+/// One frame, 128 bytes.
+pub(crate) const REASONING_STOP: &str = "AAAAgAAAAFnGc4arAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAQY29udGVudEJsb2NrU3RvcAANOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb257ImNvbnRlbnRCbG9ja0luZGV4IjoxfcR5JNc=";
+
+/// One frame, 209 bytes.
+pub(crate) const REDACTED_DELTA: &str = "AAAA0QAAAFpaCTFqAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MiwiZGVsdGEiOnsicmVhc29uaW5nQ29udGVudCI6eyJyZWRhY3RlZENvbnRlbnQiOiJRa0ZUUlRZMFJVNURVbGxRVkVWRVJFRlVRUT09In19fbanLu8=";
+
+/// One frame, 128 bytes.
+pub(crate) const REDACTED_STOP: &str = "AAAAgAAAAFnGc4arAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAQY29udGVudEJsb2NrU3RvcAANOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb257ImNvbnRlbnRCbG9ja0luZGV4Ijoyfe9UdxQ=";
+
+/// One frame, 196 bytes.
+pub(crate) const TOOL_START: &str = "AAAAxAAAAFryCSmYAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrU3RhcnQADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MCwic3RhcnQiOnsidG9vbFVzZSI6eyJ0b29sVXNlSWQiOiJ0b29sdXNlX2FiYyIsIm5hbWUiOiJyZWFkX2ZpbGUifX19fJFQNA==";
+
+/// One frame, 172 bytes.
+pub(crate) const TOOL_INPUT_1: &str = "AAAArAAAAFpbSxUUAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidG9vbFVzZSI6eyJpbnB1dCI6IntcInBhdGhcIjoifX19aIdAMg==";
+
+/// One frame, 177 bytes.
+pub(crate) const TOOL_INPUT_2: &str = "AAAAsQAAAFrDO0YnAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidG9vbFVzZSI6eyJpbnB1dCI6IlwiQ2FyZ28udG9tbFwifSJ9fX2+CoCv";
+
+/// One frame, 128 bytes.
+pub(crate) const TOOL_STOP: &str = "AAAAgAAAAFnGc4arAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAQY29udGVudEJsb2NrU3RvcAANOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb257ImNvbnRlbnRCbG9ja0luZGV4Ijowfd1iFZY=";
+
+/// One frame, 196 bytes.
+pub(crate) const TOOL2_START: &str = "AAAAxAAAAFryCSmYAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrU3RhcnQADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MSwic3RhcnQiOnsidG9vbFVzZSI6eyJ0b29sVXNlSWQiOiJ0b29sdXNlX2RlZiIsIm5hbWUiOiJyZWFkX2ZpbGUifX19Qm4b0Q==";
+
+/// One frame, 186 bytes.
+pub(crate) const TOOL2_INPUT: &str = "AAAAugAAAFq063c2AA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MSwiZGVsdGEiOnsidG9vbFVzZSI6eyJpbnB1dCI6IntcInBhdGhcIjpcIlJFQURNRS5tZFwifSJ9fX1V6l/d";
+
+/// One frame, 128 bytes.
+pub(crate) const TOOL2_STOP: &str = "AAAAgAAAAFnGc4arAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAQY29udGVudEJsb2NrU3RvcAANOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb257ImNvbnRlbnRCbG9ja0luZGV4IjoxfcR5JNc=";
+
+/// One frame, 125 bytes.
+pub(crate) const STOP_END_TURN: &str = "AAAAfQAAAFQIZm76AA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwALbWVzc2FnZVN0b3AADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJzdG9wUmVhc29uIjoiZW5kX3R1cm4ifWoN0e8=";
+
+/// One frame, 125 bytes.
+pub(crate) const STOP_TOOL_USE: &str = "AAAAfQAAAFQIZm76AA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwALbWVzc2FnZVN0b3AADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJzdG9wUmVhc29uIjoidG9vbF91c2Uifah58ZI=";
+
+/// One frame, 127 bytes.
+pub(crate) const STOP_MAX_TOKENS: &str = "AAAAfwAAAFRypj2aAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwALbWVzc2FnZVN0b3AADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJzdG9wUmVhc29uIjoibWF4X3Rva2VucyJ9d0kjpw==";
+
+/// One frame, 237 bytes.
+pub(crate) const METADATA_USAGE: &str = "AAAA7QAAAFGpCr1lAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwAIbWV0YWRhdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJ1c2FnZSI6eyJpbnB1dFRva2VucyI6MTAsIm91dHB1dFRva2VucyI6MiwidG90YWxUb2tlbnMiOjEyLCJjYWNoZVJlYWRJbnB1dFRva2VucyI6OCwiY2FjaGVXcml0ZUlucHV0VG9rZW5zIjoxfSwibWV0cmljcyI6eyJsYXRlbmN5TXMiOjIwfX00lmo+";
+
+/// One frame, 141 bytes.
+pub(crate) const EXCEPTION_THROTTLE: &str = "AAAAjQAAAGKP6Ks+AA06bWVzc2FnZS10eXBlBwAJZXhjZXB0aW9uAA86ZXhjZXB0aW9uLXR5cGUHABN0aHJvdHRsaW5nRXhjZXB0aW9uAA46ZXJyb3ItbWVzc2FnZQcADVJhdGUgZXhjZWVkZWR7Im1lc3NhZ2UiOiJSYXRlIGV4Y2VlZGVkIn2uNtvr";
+
+/// One frame, 199 bytes.
+pub(crate) const CITATION: &str = "AAAAxwAAAFq1qVNIAA06bWVzc2FnZS10eXBlBwAFZXZlbnQACzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGEADTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29ueyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsiY2l0YXRpb24iOnsidGl0bGUiOiJEb2MiLCJ1cmwiOiJodHRwczovL2V4YW1wbGUudGVzdC9kb2MifX19ykCOpQ==";

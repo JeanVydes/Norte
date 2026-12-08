@@ -10,8 +10,12 @@ use std::collections::BTreeSet;
 use norte_core::{ContinuityToken, Message, ModelRef, Part, ReplayDecision};
 
 /// Why a token is refused when a tool turn is still open.
-const BLOCK_REASON: &str =
+const PENDING_REASON: &str =
     "cannot replay vendor continuity across models while a tool result is pending";
+
+/// Why a token is refused when the wire needs reasoning the target cannot take.
+const REQUIRED_REASON: &str =
+    "the wire needs this reasoning back and the target model cannot accept it";
 
 /// What to do with `token` when replaying `history` into `target`.
 pub(super) fn decide(
@@ -26,8 +30,8 @@ pub(super) fn decide(
     }
     match ReplayDecision::default_for(target, token) {
         ReplayDecision::Replay => ReplayDecision::Replay,
-        _ if mid_tool_loop(history) => ReplayDecision::Block(BLOCK_REASON.to_owned()),
-        _ if wants(history, replay) => ReplayDecision::Block(BLOCK_REASON.to_owned()),
+        _ if mid_tool_loop(history) => ReplayDecision::Block(PENDING_REASON.to_owned()),
+        _ if wants(history, replay) => ReplayDecision::Block(REQUIRED_REASON.to_owned()),
         _ => ReplayDecision::Drop,
     }
 }

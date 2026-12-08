@@ -145,6 +145,22 @@ impl WireAdapter for OpenAiChat {
                 feature: format!("reasoning token budget on wire {}", self.profile.wire),
             });
         }
+        // An effort is not a budget: a wire whose only thinking field is a
+        // budget object cannot express one, and writing the object without a
+        // budget would drop the effort instead of sending anything.
+        if matches!(request.reasoning, norte_core::ReasoningRequest::Effort(_))
+            && quirks
+                .iter()
+                .any(|quirk| matches!(quirk, Quirk::ThinkingControl(ThinkingControl::Budget)))
+        {
+            return Err(norte_core::Error::Capability {
+                model: self.reference.clone(),
+                feature: format!(
+                    "an effort level on a wire whose thinking field is a token budget ({})",
+                    self.profile.wire
+                ),
+            });
+        }
         // A model without reasoning already satisfies the disabled mode.
         let mut without_reasoning;
         let request = if request.reasoning == norte_core::ReasoningRequest::Disabled

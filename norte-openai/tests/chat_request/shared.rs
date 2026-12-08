@@ -20,11 +20,20 @@ pub(super) fn continuity() -> norte_core::Result<OpenAiContinuity> {
 }
 
 pub(super) fn profile() -> norte_core::Result<VendorProfile> {
-    VendorProfile::new(
+    profile_with(&Quirks::new())
+}
+
+/// The same profile, with `quirks` declared.
+pub(super) fn profile_with(quirks: &Quirks) -> norte_core::Result<VendorProfile> {
+    let profile = VendorProfile::new(
         model()?.provider,
         WireFamily::new(WIRE_CHAT)?,
         "https://api.openai.com/v1",
-    )
+    )?;
+    Ok(quirks
+        .iter()
+        .cloned()
+        .fold(profile, VendorProfile::with_quirk))
 }
 
 /// The capabilities the tests need: everything the mapping can write.

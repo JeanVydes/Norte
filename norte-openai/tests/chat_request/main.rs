@@ -5,4 +5,5 @@ mod media;
 mod messages;
 mod params;
 mod quirks;
+mod replay;
 mod shared;

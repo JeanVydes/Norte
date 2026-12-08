@@ -1,4 +1,5 @@
 //! Text, reasoning and usage.
+use serde_json::Value;
 
 use super::shared::*;
 use norte_core::ContinuityAdapter;
@@ -126,6 +127,86 @@ async fn an_opaque_block_keeps_its_fields_in_a_token() {
     assert_eq!(replayed["id"], "rs_1");
     assert_eq!(replayed["data"], "cipher");
     assert_eq!(replayed["format"], "openai-responses-v1");
+}
+
+#[tokio::test]
+async fn three_encrypted_blocks_all_survive_in_order() {
+    let blocks = [
+        r#"{"type":"reasoning.encrypted","data":"cipher_A","id":"rs_1","index":0}"#,
+        r#"{"type":"reasoning.encrypted","data":"cipher_B","id":"rs_2","index":1}"#,
+        r#"{"type":"reasoning.encrypted","data":"cipher_C","id":"rs_3","index":2}"#,
+    ];
+    let data = [
+        format!(
+            r#"{{"choices":[{{"index":0,"delta":{{"reasoning_details":[{},{},{}]}},"finish_reason":null}}]}}"#,
+            blocks[0], blocks[1], blocks[2]
+        ),
+        r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#.to_owned(),
+    ];
+    let refs: Vec<&str> = data.iter().map(String::as_str).collect();
+    let quirks: norte_http::Quirks = [norte_http::Quirk::ReasoningFormat(
+        norte_http::ReasoningFormat::Structured {
+            field: "reasoning_details".to_owned(),
+        },
+    )]
+    .into_iter()
+    .collect();
+    let events = drain_with(&refs, &quirks).await.expect("events");
+    let accumulated = accumulate(events).expect("the stream finishes");
+    let replayed: Vec<Value> = accumulated
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            norte_core::Part::Reasoning(reasoning) => reasoning.continuity.as_ref(),
+            _ => None,
+        })
+        .filter_map(|token| continuity().expect("continuity").decode(token).ok())
+        .collect();
+    let ids: Vec<&str> = replayed
+        .iter()
+        .filter_map(|block| block.get("id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(ids, vec!["rs_1", "rs_2", "rs_3"], "every block, in order");
+}
+
+#[tokio::test]
+async fn a_structured_block_with_text_keeps_its_signature() {
+    let block = r#"{"type":"reasoning.text","text":"Analyzing...","id":"rs_1","signature":"sig","index":0}"#;
+    let data = [
+        format!(
+            r#"{{"choices":[{{"index":0,"delta":{{"reasoning_details":[{block}]}},"finish_reason":null}}]}}"#
+        ),
+        r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#.to_owned(),
+    ];
+    let refs: Vec<&str> = data.iter().map(String::as_str).collect();
+    let quirks: norte_http::Quirks = [norte_http::Quirk::ReasoningFormat(
+        norte_http::ReasoningFormat::Structured {
+            field: "reasoning_details".to_owned(),
+        },
+    )]
+    .into_iter()
+    .collect();
+    let events = drain_with(&refs, &quirks).await.expect("events");
+    // The text is streamed as reasoning, and the block is kept whole: both.
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ReasoningDelta { text, .. } if text == "Analyzing..."
+    )));
+    let accumulated = accumulate(events).expect("the stream finishes");
+    let token = accumulated
+        .parts
+        .iter()
+        .find_map(|part| match part {
+            norte_core::Part::Reasoning(reasoning) => reasoning.continuity.as_ref(),
+            _ => None,
+        })
+        .expect("the block is kept");
+    let block = continuity()
+        .expect("continuity")
+        .decode(token)
+        .expect("decode");
+    assert_eq!(block["signature"], "sig");
+    assert_eq!(block["id"], "rs_1");
 }
 
 #[tokio::test]

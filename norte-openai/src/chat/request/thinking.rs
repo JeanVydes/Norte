@@ -46,20 +46,12 @@ pub(super) fn apply(
         ThinkingControl::Budget => {
             // The object is the budget itself, so no budget means no thinking:
             // a zero budget is the wire's own disabled state, not an omission
-            // that would let the model choose.
+            // that would let the model choose. An effort has no budget to write,
+            // and the adapter refuses that combination before reaching here
+            // (`request_body_with_quirks`), so it is not silently downgraded.
             let budget = match reasoning {
                 ReasoningRequest::Budget(budget) => i64::from(budget),
                 ReasoningRequest::Disabled => 0,
-                // An effort is not a budget: writing the object without one
-                // would drop the effort and send no budget at all, so the
-                // combination is refused rather than silently downgraded.
-                ReasoningRequest::Effort(_) => {
-                    body.insert(
-                        "thinking".to_owned(),
-                        serde_json::json!({ "type": "enabled" }),
-                    );
-                    return Effect::Replaces;
-                }
                 _ => return Effect::Replaces,
             };
             body.insert(

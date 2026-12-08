@@ -179,19 +179,19 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
             ..Reads::default()
         },
         Some(ReasoningFormat::Structured { field }) => {
-            let mut reasoning = Vec::new();
-            let mut opaque = Vec::new();
-            for block in entries(delta, field, |_| true) {
-                match opt_str(block, "text").filter(|part| !part.is_empty()) {
-                    Some(part) => reasoning.push(part.to_owned()),
-                    // A block with no text is opaque material: it is kept whole.
-                    None => opaque.push(block.clone()),
-                }
-            }
+            // Every block is kept whole: one with text carries ids and
+            // signatures too, and the text is read from it, not instead of it.
+            let blocks: Vec<Value> = entries(delta, field, |_| true).cloned().collect();
+            let reasoning = blocks
+                .iter()
+                .filter_map(|block| opt_str(block, "text"))
+                .filter(|part| !part.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
             Reads {
                 text,
                 reasoning,
-                opaque,
+                opaque: blocks,
             }
         }
         Some(ReasoningFormat::ContentBlocks { block_type }) => {

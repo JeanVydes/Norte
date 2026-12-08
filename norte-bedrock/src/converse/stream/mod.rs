@@ -40,48 +40,7 @@ pub(crate) fn map(
     )
 }
 
-/// A stateful entry point the `fuzz` crate drives with arbitrary payloads.
-///
-/// Enabled by the `fuzz` feature. It is not part of the supported API.
 #[cfg(feature = "fuzz")]
-#[doc(hidden)]
-pub struct FuzzConverse {
-    decoder: Decoder,
-}
-
+mod fuzz;
 #[cfg(feature = "fuzz")]
-impl FuzzConverse {
-    /// Creates a decoder bound to `continuity`.
-    #[must_use]
-    pub fn new(continuity: BedrockContinuity) -> Self {
-        Self {
-            decoder: Decoder::new(continuity, &norte_http::Quirks::new()),
-        }
-    }
-
-    /// Decodes one event, named as the framing's `:event-type` header names it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a codec error for malformed input.
-    pub fn decode(
-        &mut self,
-        event_type: &str,
-        payload: &str,
-    ) -> norte_core::Result<Vec<norte_core::StreamEvent>> {
-        let message = norte_http::eventstream::EventStreamMessage {
-            headers: std::collections::BTreeMap::from([
-                (
-                    ":message-type".to_owned(),
-                    norte_http::eventstream::HeaderValue::String("event".to_owned()),
-                ),
-                (
-                    ":event-type".to_owned(),
-                    norte_http::eventstream::HeaderValue::String(event_type.to_owned()),
-                ),
-            ]),
-            payload: bytes::Bytes::copy_from_slice(payload.as_bytes()),
-        };
-        self.decoder.decode(&message)
-    }
-}
+pub use fuzz::FuzzConverse;

@@ -43,7 +43,9 @@ pub mod vendor;
 pub mod wire;
 
 pub use auth::AuthScheme;
-pub use aws::{AwsCredentials, AwsSigV4, AwsSigningConfig, SignedHeaders, SigningRequest};
+pub use aws::{
+    AwsCredentials, AwsSigV4, AwsSigningConfig, SignedHeaders, SigningRequest, UriCanonicalization,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{HttpClient, is_transient};
 pub use ending::Ending;

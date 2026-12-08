@@ -19,7 +19,9 @@ mod credentials;
 mod sigv4;
 
 pub use credentials::AwsCredentials;
-pub use sigv4::{AwsSigningConfig, SignedHeaders, SigningRequest, sign, uri_encode};
+pub use sigv4::{
+    AwsSigningConfig, SignedHeaders, SigningRequest, UriCanonicalization, sign, uri_encode,
+};
 
 /// The `SigV4` scheme of a profile: credentials, and the region and service
 /// they sign for.

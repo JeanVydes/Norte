@@ -98,27 +98,68 @@ fn an_arn_path_is_encoded_once_per_segment() {
 }
 
 #[test]
-fn a_canonical_path_keeps_what_is_already_encoded() {
-    // The transport hands the signer the URL's path: a reserved character may
-    // already be an escape there. Re-encoding it would sign `%253A` while the
-    // server canonicalizes `%3A`, and every such request would fail.
+fn an_arn_signs_with_its_escapes_encoded_again() {
+    // The path the transport sends for an ARN model id is encoded once already;
+    // the general rule signs the encoding of that, which is what the AWS SDK
+    // for Rust configures for ConverseStream (`double_uri_encode = true`).
     let request = SigningRequest {
         method: "POST",
-        path: "/model/arn%3Aaws%3Abedrock/model%40profile/converse",
+        path: "/model/arn%3Aaws%3Abedrock%3Aus-east-1%3A123%3Ainference-profile%2Fus.anthropic.claude/converse-stream",
         query: "",
         headers: vec![("host", "bedrock-runtime.us-east-1.amazonaws.com")],
         body: b"{}",
     };
     let config = AwsSigningConfig::new("us-east-1", "bedrock");
-    let encoded = sign(&request, &credentials(), &config, time());
-    let literal = SigningRequest {
-        path: "/model/arn:aws:bedrock/model@profile/converse",
-        ..request
-    };
+    let doubled = sign(&request, &credentials(), &config, time());
+    let kept = sign(
+        &request,
+        &credentials(),
+        &config
+            .clone()
+            .with_uri_canonicalization(UriCanonicalization {
+                double_encode: false,
+                ..UriCanonicalization::default()
+            }),
+        time(),
+    );
+    assert_ne!(
+        doubled.authorization, kept.authorization,
+        "the escapes are signed as `%253A` under the general rule"
+    );
+    // The general rule is the policy of the default configuration.
     assert_eq!(
-        encoded.authorization,
-        sign(&literal, &credentials(), &config, time()).authorization,
-        "an escape and the character it means sign the same"
+        doubled.authorization,
+        sign(
+            &request,
+            &credentials(),
+            &AwsSigningConfig::new("us-east-1", "bedrock"),
+            time()
+        )
+        .authorization
+    );
+}
+
+#[test]
+fn a_configuration_that_keeps_escapes_signs_differently() {
+    let path = "/model/arn%3Aaws/converse";
+    let request = SigningRequest {
+        method: "POST",
+        path,
+        query: "",
+        headers: vec![("host", "bedrock-runtime.us-east-1.amazonaws.com")],
+        body: b"{}",
+    };
+    let general = AwsSigningConfig::new("us-east-1", "bedrock");
+    let keep = general
+        .clone()
+        .with_uri_canonicalization(UriCanonicalization {
+            double_encode: false,
+            ..UriCanonicalization::default()
+        });
+    assert_ne!(
+        sign(&request, &credentials(), &general, time()).authorization,
+        sign(&request, &credentials(), &keep, time()).authorization,
+        "the policy is part of what is signed"
     );
 }
 

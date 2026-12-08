@@ -85,8 +85,15 @@ impl Budget {
         Ok(())
     }
 
-    /// Admits `additional` bytes of block `index`.
-    pub(super) fn grow(&mut self, additional: usize, what: &str) -> Result<()> {
+    /// Admits `additional` bytes of block `index`: at most one block's worth,
+    /// and never past the total every open block shares.
+    ///
+    /// The bytes are charged to the block, so closing it gives them back: a
+    /// long answer is many blocks seen one after another, not all at once.
+    pub(super) fn grow(&mut self, index: u32, additional: usize, what: &str) -> Result<()> {
+        if additional > self.limits.block_bytes {
+            return Err(limit(what, self.limits.block_bytes));
+        }
         let held = self
             .held
             .checked_add(additional)
@@ -95,6 +102,9 @@ impl Budget {
             return Err(limit(what, self.limits.total_bytes));
         }
         self.held = held;
+        if let Some(bytes) = self.blocks.get_mut(&index) {
+            *bytes = bytes.saturating_add(additional);
+        }
         Ok(())
     }
 
@@ -104,11 +114,7 @@ impl Budget {
         if bytes > self.limits.block_bytes {
             return Err(limit("tool call identity", self.limits.block_bytes));
         }
-        self.grow(bytes, "tool call identity")?;
-        if let Some(held) = self.blocks.get_mut(&index) {
-            *held = held.saturating_add(bytes);
-        }
-        Ok(())
+        self.grow(index, bytes, "tool call identity")
     }
 
     /// Admits an opaque value kept whole, measured by its serialized size.
@@ -122,11 +128,7 @@ impl Budget {
         if bytes > self.limits.block_bytes {
             return Err(limit(what, self.limits.block_bytes));
         }
-        self.grow(bytes, what)?;
-        if let Some(held) = self.blocks.get_mut(&index) {
-            *held = held.saturating_add(bytes);
-        }
-        Ok(())
+        self.grow(index, bytes, what)
     }
 
     /// Releases what a closed block held.

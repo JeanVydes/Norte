@@ -47,7 +47,7 @@ impl Decoder {
             _ => None,
         };
         let charged = redacted_bytes.as_ref().map_or(fragment.len(), Vec::len);
-        self.budget.grow(charged, "reasoning")?;
+        self.budget.grow(index, charged, "reasoning")?;
         let Some((text, signature, redacted)) = self.reasoning_of(index) else {
             return Err(Error::Codec(format!(
                 "bedrock converse stream: reasoning for block {index}, which is not reasoning"

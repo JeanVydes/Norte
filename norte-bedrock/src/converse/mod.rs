@@ -22,7 +22,29 @@ use crate::continuity::BedrockContinuity;
 #[cfg(feature = "fuzz")]
 #[doc(hidden)]
 pub use stream::FuzzConverse;
-pub use stream::{EventStreamEvent, WireStream};
+pub use stream::{EventStreamEvent, Limits, WireStream};
+
+/// Decodes an opened `ConverseStream` response under explicit stream limits.
+///
+/// It is [`WireAdapter::decode_stream`] with the limits a request would carry:
+/// the adapter port has no request beside the stream, so a host that wants its
+/// own `StreamLimits` to bound the decoder's state calls this.
+///
+/// # Errors
+///
+/// Returns what building the adapter returns.
+pub fn decode(
+    adapter: &BedrockConverse,
+    stream: WireStream,
+    limits: &norte_core::StreamLimits,
+) -> ModelStream {
+    stream::map(
+        stream,
+        adapter.continuity.clone(),
+        adapter.profile.quirks(),
+        limits,
+    )
+}
 
 /// The `Amazon Bedrock` `Converse` adapter.
 ///

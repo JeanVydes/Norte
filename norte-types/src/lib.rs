@@ -10,5 +10,8 @@ mod supported_param;
 
 pub use endpoint::{Endpoint, Endpoints, path_for};
 pub use generation_support::{GenerationSupport, ParameterSupport};
-pub use quirk::{Quirk, Quirks};
+pub use quirk::{
+    MaxTokensField, Quirk, Quirks, ReasoningFormat, ReasoningReplay, StreamFraming,
+    StreamTermination, StreamUsageMode, ThinkingControl, ToolArgumentsFormat,
+};
 pub use supported_param::SupportedParam;

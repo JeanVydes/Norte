@@ -27,7 +27,7 @@ fn stream_of(data: &[&str]) -> SseStream {
 }
 
 async fn drain(data: &[&str]) -> Vec<StreamEvent> {
-    let mut stream = map(stream_of(data), continuity());
+    let mut stream = map(stream_of(data), continuity(), &norte_http::Quirks::new());
     let mut events = Vec::new();
     while let Some(event) = stream.next().await {
         events.push(event.expect("event"));
@@ -36,7 +36,9 @@ async fn drain(data: &[&str]) -> Vec<StreamEvent> {
 }
 
 async fn drain_partial(data: &[&str]) -> Vec<StreamEvent> {
-    let mut results: Vec<_> = map(stream_of(data), continuity()).collect().await;
+    let mut results: Vec<_> = map(stream_of(data), continuity(), &norte_http::Quirks::new())
+        .collect()
+        .await;
     let error = results
         .pop()
         .expect("EOF error")
@@ -130,6 +132,38 @@ async fn text_and_usage_decode_with_cumulative_accounting() {
         events.last(),
         Some(&StreamEvent::Finish(FinishReason::Stop))
     );
+}
+
+#[tokio::test]
+async fn a_renamed_usage_counter_is_claimed_under_its_neutral_name() {
+    let aliases = [("promptTokenCount".to_owned(), "input_tokens".to_owned())]
+        .into_iter()
+        .collect();
+    let quirks: norte_http::Quirks = [norte_http::Quirk::UsageFieldAliases { fields: aliases }]
+        .into_iter()
+        .collect();
+    let mut stream = map(
+        stream_of(&[
+            r#"{"type":"message_start","message":{"usage":{"promptTokenCount":7}}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
+        ]),
+        continuity(),
+        &quirks,
+    );
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.expect("event"));
+    }
+    let usage = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            StreamEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .expect("usage");
+    assert_eq!(usage.input_tokens, Some(7));
+    assert!(!usage.vendor.contains_key("promptTokenCount"));
 }
 
 #[tokio::test]
@@ -403,7 +437,11 @@ async fn failures_surface_as_provider_errors() {
         ("invalid_request_error", ProviderErrorKind::InvalidRequest),
     ] {
         let payload = format!(r#"{{"type":"error","error":{{"type":"{kind}","message":"busy"}}}}"#);
-        let mut stream = map(stream_of(&[payload.as_str()]), continuity());
+        let mut stream = map(
+            stream_of(&[payload.as_str()]),
+            continuity(),
+            &norte_http::Quirks::new(),
+        );
         let error = stream.next().await.expect("some").expect_err("error");
         assert_eq!(error.provider_kind(), Some(expected), "{kind}");
     }

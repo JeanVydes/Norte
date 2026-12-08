@@ -1,0 +1,51 @@
+//! Reading a response body under the shared cap.
+//!
+//! A hostile or broken server cannot make a client buffer without end: every
+//! body is read through here, whether it came from the native client or from a
+//! port a host supplied.
+
+use bytes::Bytes;
+use futures_util::StreamExt;
+use norte_core::{Error, Result};
+use serde_json::Value;
+
+use crate::port::HttpResponse;
+
+/// How much of a response body is read before it is refused.
+pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads a response body as `JSON`, under the shared cap.
+///
+/// # Errors
+///
+/// Returns the stream's own error, a limit error when the body is too large, and
+/// a `JSON` error when it is not a document.
+pub async fn read_json(response: HttpResponse) -> Result<Value> {
+    let bytes = read_bounded(response).await?;
+    if bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+/// Reads a response body under [`MAX_RESPONSE_BYTES`].
+///
+/// # Errors
+///
+/// Returns the stream's own error, and a limit error when the body is larger
+/// than the cap.
+pub async fn read_bounded(response: HttpResponse) -> Result<Vec<u8>> {
+    let mut body = response.body;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.next().await {
+        let chunk: Bytes = chunk?;
+        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(Error::LimitExceeded {
+                what: "response body".to_owned(),
+                limit: MAX_RESPONSE_BYTES,
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}

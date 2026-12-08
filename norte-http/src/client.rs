@@ -1,23 +1,30 @@
-use std::time::Duration;
-
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT, RETRY_AFTER};
-use reqwest::{Method, RequestBuilder, Response};
+use reqwest::Method;
+use reqwest::header::ACCEPT;
 use serde_json::Value;
 
-use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
+use norte_core::{Error, Result};
 
 use crate::port::{
     HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
 };
-use crate::sse::{SseDecoder, SseEvent, SseStream};
-use crate::status::status_error;
-use crate::transport::{TransportPolicy, parse_retry_after};
+use crate::sse::SseStream;
+use crate::transport::TransportPolicy;
 use crate::vendor::VendorProfile;
+
+mod body;
+mod failure;
+mod send;
+
+use body::{guard_idle, read_json, request_id};
+use failure::transport;
+use send::{deadline, request, send};
+
+pub use failure::is_transient;
 
 /// Names the stage a transport failure happened in, so a retry can tell "never
 /// reached the provider" from "may already be running".
-const STAGE: &str = "transport";
+pub(crate) const STAGE: &str = "transport";
 
 /// The shared transport. It owns the [`TransportPolicy`], auth application and
 /// vendor headers, so adapters only deal with their own wire mapping.
@@ -167,7 +174,7 @@ impl HttpClient {
                 }
             };
         }
-        let builder = self.request(profile, Method::POST, path)?.multipart(form);
+        let builder = request(self, profile, Method::POST, path)?.multipart(form);
         deadline(self.policy.request_timeout, async {
             read_json(send(builder).await?).await
         })
@@ -184,9 +191,8 @@ impl HttpClient {
     /// Returns a mapped [`Error::Provider`] for any non-success status or
     /// transport failure.
     pub async fn send_get_bytes(&self, profile: &VendorProfile, path: &str) -> Result<Vec<u8>> {
-        let builder = self
-            .request(profile, Method::GET, path)?
-            .header(ACCEPT, "application/octet-stream");
+        let builder =
+            request(self, profile, Method::GET, path)?.header(ACCEPT, "application/octet-stream");
         deadline(self.policy.request_timeout, async {
             let bytes = send(builder)
                 .await?
@@ -226,82 +232,23 @@ impl HttpClient {
         .await?;
         let (response, retry_count) = (opened.response, opened.retry_count);
         let status = response.status().as_u16();
+        let request_id = request_id(response.headers());
+        let body = HttpResponse {
+            head: HttpHead {
+                status,
+                request_id,
+                retry_count,
+            },
+            body: Box::pin(
+                response
+                    .bytes_stream()
+                    .map(|chunk| chunk.map_err(|error| transport(&error))),
+            ),
+        };
         Ok(guard_idle(
-            decode_sse(response, status, retry_count),
+            crate::ported::decode_for(body, profile),
             self.policy.stream_idle_timeout,
         ))
-    }
-
-    /// The delay before retrying `error`, or `None` when the transport does not
-    /// retry it or the policy is exhausted.
-    fn backoff(&self, retries: u32, error: &Error) -> Option<Duration> {
-        if !never_reached_provider(error) {
-            return None;
-        }
-        self.policy.delay(retries)
-    }
-
-    fn request(
-        &self,
-        profile: &VendorProfile,
-        method: Method,
-        path: &str,
-    ) -> Result<RequestBuilder> {
-        let url = profile.endpoint(path)?;
-        let mut builder = self.inner.request(method, url);
-        for (name, value) in profile.auth.headers()? {
-            builder = builder.header(name, value);
-        }
-        for (name, value) in &profile.headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        if let Some((name, value)) = profile.auth.query_param() {
-            builder = builder.query(&[(name, value)]);
-        }
-        Ok(builder)
-    }
-
-    async fn send_retry(
-        &self,
-        profile: &VendorProfile,
-        method: Method,
-        path: &str,
-        body: Option<&Value>,
-        accept: &str,
-    ) -> Result<RetryResponse> {
-        let mut retries = 0;
-        loop {
-            let builder = self
-                .request(profile, method.clone(), path)?
-                .header(ACCEPT, accept);
-            let builder = match body {
-                Some(body) => builder.json(body),
-                None => builder,
-            };
-            match send(builder).await {
-                Ok(response) => {
-                    return Ok(RetryResponse {
-                        response,
-                        retry_count: retries,
-                    });
-                }
-                Err(error) => match self.backoff(retries, &error) {
-                    Some(delay) => {
-                        tracing::debug!(retries, delay = ?delay, "retrying HTTP connection");
-                        tokio::time::sleep(delay).await;
-                        retries = retries.saturating_add(1);
-                    }
-                    None => {
-                        return Err(match error {
-                            Error::Provider(provider) => {
-                                Error::Provider(Box::new(provider.with_transport_retries(retries)))
-                            }
-                            other => other,
-                        });
-                    }
-                },
-            }
-        }
     }
 }
 
@@ -338,255 +285,6 @@ impl HttpTransport for HttpClient {
             })
         })
     }
-}
-
-struct RetryResponse {
-    response: Response,
-    retry_count: u32,
-}
-
-async fn deadline<T>(
-    timeout: Option<Duration>,
-    future: impl std::future::Future<Output = Result<T>>,
-) -> Result<T> {
-    match timeout {
-        Some(timeout) => tokio::time::timeout(timeout, future)
-            .await
-            .unwrap_or_else(|_| {
-                Err(Error::provider(
-                    ProviderError::new(
-                        ProviderErrorKind::Transport,
-                        "HTTP request deadline elapsed",
-                    )
-                    .with_extension(STAGE, Value::from("timeout")),
-                ))
-            }),
-        None => future.await,
-    }
-}
-
-async fn send(builder: RequestBuilder) -> Result<Response> {
-    let response = builder.send().await.map_err(|error| transport(&error))?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    let retry_after = response
-        .headers()
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(parse_retry_after);
-    let text =
-        String::from_utf8_lossy(&read_bounded(response).await.unwrap_or_default()).into_owned();
-    Err(status_error(status.as_u16(), &text, retry_after))
-}
-
-async fn read_json(response: Response) -> Result<Value> {
-    let bytes = read_bounded(response).await?;
-    if bytes.is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice(&bytes).map_err(Error::from)
-}
-
-/// How much of a response body is read before it is refused: a hostile or
-/// broken server cannot make the client buffer without end.
-pub(crate) const MAX_RESPONSE_BYTES: usize = crate::ported::MAX_RESPONSE_BYTES;
-
-/// Reads a response body under [`MAX_RESPONSE_BYTES`].
-///
-/// # Errors
-///
-/// Returns a transport error when the body cannot be read, and a limit error
-/// when it is larger than the cap.
-async fn read_bounded(response: Response) -> Result<Vec<u8>> {
-    let mut body = response;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = body.chunk().await.map_err(|error| transport(&error))? {
-        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Err(Error::LimitExceeded {
-                what: "response body".to_owned(),
-                limit: MAX_RESPONSE_BYTES,
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
-}
-
-/// The headers a provider names its request with, in the order they are tried.
-/// `OpenAI` (and the routers that copy it) use `x-request-id`, `Anthropic`
-/// `request-id`, and `Google` `x-goog-request-id`.
-const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
-
-/// The provider's request id, whichever of its usual headers carries it.
-fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
-    REQUEST_ID_HEADERS.iter().find_map(|name| {
-        headers
-            .get(*name)
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-    })
-}
-
-fn decode_sse(response: Response, status: u16, retry_count: u32) -> SseStream {
-    let provider_request_id = std::sync::Arc::new(request_id(response.headers()));
-    Box::pin(futures_util::stream::unfold(
-        Some((
-            response.bytes_stream(),
-            SseDecoder::new(),
-            std::collections::VecDeque::<Result<SseEvent>>::new(),
-            false,
-        )),
-        move |state| {
-            let provider_request_id = std::sync::Arc::clone(&provider_request_id);
-            async move {
-                let (mut stream, mut decoder, mut pending, mut attached_metadata) = state?;
-                loop {
-                    if let Some(event) = pending.pop_front() {
-                        let mut event = match event {
-                            Ok(event) => event,
-                            Err(error) => {
-                                let event = response_error(error, status, retry_count);
-                                return Some((Err(event), None));
-                            }
-                        };
-                        if !attached_metadata {
-                            event.response_status = Some(status);
-                            event.transport_retries = Some(retry_count);
-                            event.request_id.clone_from(provider_request_id.as_ref());
-                            attached_metadata = true;
-                        }
-                        return Some((
-                            Ok(event),
-                            Some((stream, decoder, pending, attached_metadata)),
-                        ));
-                    }
-                    match stream.next().await {
-                        Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
-                        Some(Err(error)) => {
-                            return Some((
-                                Err(response_error(transport(&error), status, retry_count)),
-                                None,
-                            ));
-                        }
-                        None => {
-                            if let Err(error) = decoder.finish() {
-                                return Some((
-                                    Err(response_error(error, status, retry_count)),
-                                    None,
-                                ));
-                            }
-                            if !attached_metadata {
-                                return Some((
-                                    Ok(SseEvent {
-                                        response_status: Some(status),
-                                        transport_retries: Some(retry_count),
-                                        request_id: provider_request_id.as_ref().clone(),
-                                        ..SseEvent::default()
-                                    }),
-                                    None,
-                                ));
-                            }
-                            return None;
-                        }
-                    }
-                }
-            }
-        },
-    ))
-}
-
-fn response_error(error: Error, status: u16, retry_count: u32) -> Error {
-    match error {
-        Error::Provider(provider) => Error::Provider(Box::new(
-            provider
-                .with_status(status)
-                .with_transport_retries(retry_count),
-        )),
-        other => other,
-    }
-}
-
-/// Fails the stream with a transport error when the provider stays silent for
-/// longer than `idle`, so a stalled answer cannot hang a turn forever.
-fn guard_idle(stream: SseStream, idle: Option<Duration>) -> SseStream {
-    let Some(idle) = idle else {
-        return stream;
-    };
-    Box::pin(futures_util::stream::unfold(
-        Some(stream),
-        move |state| async move {
-            let mut stream = state?;
-            match tokio::time::timeout(idle, stream.next()).await {
-                Ok(Some(item)) => Some((item, Some(stream))),
-                Ok(None) => None,
-                Err(_elapsed) => Some((Err(stalled(idle)), None)),
-            }
-        },
-    ))
-}
-
-/// The error for a provider that went silent mid-stream. It is a transport
-/// failure the transport does not retry, because the provider may still be
-/// working on the request.
-fn stalled(idle: Duration) -> Error {
-    Error::provider(
-        ProviderError::new(
-            ProviderErrorKind::Transport,
-            format!("no event from the provider for {idle:?}"),
-        )
-        .with_extension(STAGE, Value::from("timeout")),
-    )
-}
-
-/// Whether a failure may clear on its own, so a host may retry the call: a rate
-/// limit, an overloaded model, a server error, or a transport failure.
-///
-/// This is the host's helper, not the transport's rule. The transport itself
-/// retries only a connection that never reached the provider (see
-/// [`TransportPolicy`]), since a retry after the provider started working can
-/// make it work twice. The host decides whether retrying is safe for its own
-/// operation and should respect any [`retry_after`](Error::retry_after) the
-/// provider asked for. This classification does not promise resumable sessions.
-#[must_use]
-pub fn is_transient(error: &Error) -> bool {
-    matches!(
-        error.provider_kind(),
-        Some(
-            ProviderErrorKind::RateLimited
-                | ProviderErrorKind::ServerError
-                | ProviderErrorKind::ModelOverloaded
-                | ProviderErrorKind::Transport
-        )
-    )
-}
-
-/// Whether the request failed before reaching the provider, so retrying it
-/// cannot make the provider work twice.
-fn never_reached_provider(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Provider(provider)
-            if provider.kind == ProviderErrorKind::Transport
-                && provider.extensions.get(STAGE).and_then(Value::as_str) == Some("connect")
-    )
-}
-
-fn transport(error: &reqwest::Error) -> Error {
-    let (kind, stage) = if error.is_timeout() {
-        (ProviderErrorKind::Transport, "timeout")
-    } else if error.is_connect() {
-        (ProviderErrorKind::Transport, "connect")
-    } else if error.is_decode() {
-        (ProviderErrorKind::Decode, "decode")
-    } else {
-        (ProviderErrorKind::Transport, "stream")
-    };
-    Error::provider(
-        ProviderError::new(kind, error.to_string()).with_extension(STAGE, Value::from(stage)),
-    )
 }
 
 #[cfg(test)]

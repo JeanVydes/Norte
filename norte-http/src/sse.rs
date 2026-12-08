@@ -4,7 +4,7 @@ use std::time::Duration;
 use futures_core::Stream;
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
-const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
 /// A stream of decoded `SSE` events, whatever opened it.
 ///
@@ -139,7 +139,7 @@ impl SseDecoder {
     }
 }
 
-fn oversized() -> Error {
+pub(crate) fn oversized() -> Error {
     Error::provider(ProviderError::new(
         ProviderErrorKind::Decode,
         "SSE frame exceeds the 8 MiB limit",
@@ -194,3 +194,5 @@ fn parse_block(block: &[u8]) -> Option<SseEvent> {
 #[cfg(test)]
 #[path = "../tests/unit/sse_tests.rs"]
 mod tests;
+
+pub mod json;

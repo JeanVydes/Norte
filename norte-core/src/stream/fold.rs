@@ -36,14 +36,15 @@ enum Partial {
 
 impl Partial {
     /// How many bytes this partial holds, for the stream's total budget.
+    ///
+    /// A citation costs what it carries, not just its title: a URL citation
+    /// has no title and is not free, and a source can be a vendor extension
+    /// whose whole payload is kept.
     fn held(&self) -> usize {
         match self {
-            Self::Text { text, citations } => text.len().saturating_add(
-                citations
-                    .iter()
-                    .map(|c| c.title.as_deref().map_or(0, str::len))
-                    .sum(),
-            ),
+            Self::Text { text, citations } => text
+                .len()
+                .saturating_add(citations.iter().map(Citation::held).sum()),
             Self::Reasoning { text, .. } | Self::Refusal { text } => text.len(),
             Self::ToolCall {
                 name, arguments, ..
@@ -310,11 +311,16 @@ impl StreamAccumulator {
         {
             return Ok(());
         }
+        // The union, not the sum of the lengths: one index can be in two maps
+        // (a closed part with a continuity token), and counting it twice would
+        // refuse a stream that fits.
         let known = self
             .partials
-            .len()
-            .saturating_add(self.complete.len())
-            .saturating_add(self.continuity.len());
+            .keys()
+            .chain(self.complete.keys())
+            .chain(self.continuity.keys())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
         if known >= self.limits.max_parts {
             return Err(Error::LimitExceeded {
                 what: "streamed parts".to_owned(),
@@ -343,7 +349,16 @@ impl StreamAccumulator {
 
     fn add_citation(&mut self, index: u32, citation: Citation) -> Result<Option<Part>> {
         self.ensure_part_capacity(index)?;
-        self.charge(citation.title.as_deref().map_or(0, str::len))?;
+        // The transition is validated first: a refused citation must not have
+        // charged the budget it was never allowed to spend.
+        if let Some(other) = self.partials.get(&index) {
+            if !matches!(other, Partial::Text { .. }) {
+                return Err(Error::Codec(format!(
+                    "citation for a non-text part: {other:?}"
+                )));
+            }
+        }
+        self.charge(citation.held())?;
         match self.partials.entry(index).or_insert_with(|| Partial::Text {
             text: String::new(),
             citations: Vec::new(),

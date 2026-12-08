@@ -11,7 +11,9 @@ use std::sync::Arc;
 use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result, WireFamily,
 };
-use norte_http::{Endpoint, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter};
+use norte_http::{
+    Endpoint, HttpTransport, Quirk, Quirks, SseStream, ThinkingControl, VendorProfile, WireAdapter,
+};
 use serde_json::Value;
 
 use crate::WIRE_CHAT;
@@ -64,7 +66,29 @@ impl Model for OpenAiChat {
 }
 
 impl WireAdapter for OpenAiChat {
-    const SUPPORTED_QUIRKS: &'static [Quirk] = &[Quirk::NoStreamUsage, Quirk::NoPromptCacheKey];
+    fn supports(quirk: &Quirk) -> bool {
+        matches!(
+            quirk,
+            Quirk::NoStreamUsage
+                | Quirk::NoPromptCacheKey
+                | Quirk::MaxTokensField(_)
+                | Quirk::ReasoningEffortMap(_)
+                | Quirk::ThinkingControl(_)
+                | Quirk::NoSeed
+                | Quirk::NoStopSequences
+                | Quirk::AssistantContentRequired
+                | Quirk::ToolResultNameRequired
+                | Quirk::ToolCallIndexOptional
+                | Quirk::ToolCallContinuityField { .. }
+                | Quirk::ReasoningFormat(_)
+                | Quirk::ReasoningReplay(_)
+                | Quirk::StreamTermination(_)
+                | Quirk::StreamUsageMode(_)
+                | Quirk::UsageFieldAliases { .. }
+                | Quirk::ToolCallArgumentsFormat(_)
+                | Quirk::MediaByReference
+        )
+    }
     type Capabilities = Capabilities;
 
     fn new(
@@ -72,10 +96,11 @@ impl WireAdapter for OpenAiChat {
         profile: VendorProfile,
         capabilities: Capabilities,
     ) -> Result<Self> {
-        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
+        profile.validate_quirks(Self::supports)?;
         let family = WireFamily::new(WIRE_CHAT)?;
         Ok(Self {
-            continuity: OpenAiContinuity::new(family, reference.clone()),
+            continuity: OpenAiContinuity::new(family, reference.clone())
+                .with_quirks(profile.quirks()),
             reference,
             capabilities,
             profile,
@@ -105,7 +130,13 @@ impl WireAdapter for OpenAiChat {
     /// capability error when a field the quirks forbid was requested.
     fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
         self.capabilities.check_request(&self.reference, request)?;
-        if matches!(request.reasoning, norte_core::ReasoningRequest::Budget(_)) {
+        // A budget is a capability of the wire only when it has a field for it:
+        // the thinking control is that field, so a wire without it refuses.
+        let has_budget_field = quirks
+            .iter()
+            .any(|quirk| matches!(quirk, Quirk::ThinkingControl(ThinkingControl::Budget)));
+        if matches!(request.reasoning, norte_core::ReasoningRequest::Budget(_)) && !has_budget_field
+        {
             return Err(norte_core::Error::Capability {
                 model: self.reference.clone(),
                 feature: format!("reasoning token budget on wire {}", self.profile.wire),
@@ -130,6 +161,6 @@ impl WireAdapter for OpenAiChat {
     }
 
     fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone())
+        stream::map(sse, self.continuity.clone(), self.profile.quirks())
     }
 }

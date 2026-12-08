@@ -12,6 +12,8 @@ pub mod auth;
 pub mod client;
 /// The transport a host gets when it names none, chosen per target.
 mod default;
+mod ending;
+mod limit;
 /// Downloading media over HTTP.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod media;
@@ -38,6 +40,7 @@ pub mod wire;
 pub use auth::AuthScheme;
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{HttpClient, is_transient};
+pub use ending::Ending;
 #[cfg(not(target_arch = "wasm32"))]
 pub use media::HttpMedia;
 pub use model_stream::decode_model_stream;
@@ -46,7 +49,10 @@ pub use port::{
     Body, BodyStream, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport,
     MultipartField,
 };
-pub use quirk::{Quirk, Quirks};
+pub use quirk::{
+    MaxTokensField, Quirk, Quirks, ReasoningFormat, ReasoningReplay, StreamFraming,
+    StreamTermination, StreamUsageMode, ThinkingControl, ToolArgumentsFormat,
+};
 pub use secret::Secret;
 pub use sse::{SseDecoder, SseEvent, SseStream};
 pub use transport::{TransportPolicy, parse_retry_after, parse_retry_delay};

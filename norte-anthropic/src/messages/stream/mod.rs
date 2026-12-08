@@ -14,13 +14,24 @@ use crate::json::{opt_str, str_field, u32_field};
 mod values;
 
 use values::{
-    block_citations, citation_of, finish_reason, provider_result_tool, stream_error, usage_of,
+    block_citations, citation_of, finish_reason, provider_result_tool, stream_error, usage_of_with,
 };
 
 /// Maps the vendor `SSE` stream into core stream events.
-pub(crate) fn map(sse: SseStream, continuity: AnthropicContinuity) -> ModelStream {
-    let mut decoder = Decoder::new(continuity);
-    decode_model_stream(sse, move |event| decoder.decode(&event.data))
+pub(crate) fn map(
+    sse: SseStream,
+    continuity: AnthropicContinuity,
+    quirks: &norte_http::Quirks,
+) -> ModelStream {
+    let mut decoder = Decoder::new(continuity, quirks);
+    decode_model_stream(
+        sse,
+        norte_http::Ending::from_termination(quirks.iter().find_map(|quirk| match quirk {
+            norte_http::Quirk::StreamTermination(termination) => Some(*termination),
+            _ => None,
+        })),
+        move |event| decoder.decode(&event.data),
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -45,10 +56,16 @@ struct Decoder {
     /// The neutral counters are read out of it on demand, and whatever no
     /// counter claims stays in [`Usage::vendor`] instead of being dropped.
     reported: Value,
+    /// The counters this wire spells its own way, if it declares any.
+    usage_aliases: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl Decoder {
-    fn new(continuity: AnthropicContinuity) -> Self {
+    fn new(continuity: AnthropicContinuity, quirks: &norte_http::Quirks) -> Self {
+        let usage_aliases = quirks.iter().find_map(|quirk| match quirk {
+            norte_http::Quirk::UsageFieldAliases { fields } => Some(fields.clone()),
+            _ => None,
+        });
         Self {
             continuity,
             calls: BTreeMap::new(),
@@ -56,6 +73,7 @@ impl Decoder {
             opaque: BTreeMap::new(),
             vendor_tools: BTreeMap::new(),
             reported: Value::Object(serde_json::Map::new()),
+            usage_aliases,
         }
     }
 
@@ -319,7 +337,7 @@ impl Decoder {
 
     /// The neutral reading of the merged payload reported so far.
     fn usage(&self) -> Usage {
-        usage_of(&self.reported)
+        usage_of_with(&self.reported, self.usage_aliases.as_ref())
     }
 
     /// Folds one usage payload into the merged one. The neutral counters are not

@@ -1,4 +1,10 @@
 use super::*;
+use crate::SseEvent;
+use crate::client::failure::never_reached_provider;
+use crate::client::send::delay;
+use crate::status::status_error;
+use norte_core::{ProviderError, ProviderErrorKind};
+use std::time::Duration;
 
 #[test]
 fn the_request_id_comes_from_whichever_header_carries_it() {
@@ -122,27 +128,27 @@ fn only_a_connection_that_never_reached_the_provider_is_retried() {
     let connect = transport_error("connect");
     assert!(never_reached_provider(&connect));
     assert_eq!(
-        client.backoff(0, &connect),
+        delay(&client, 0, &connect),
         Some(Duration::from_millis(500))
     );
-    assert_eq!(client.backoff(3, &connect), None, "the policy is exhausted");
+    assert_eq!(delay(&client, 3, &connect), None, "the policy is exhausted");
 
     let timeout = transport_error("timeout");
     assert!(!never_reached_provider(&timeout));
     assert_eq!(
-        client.backoff(0, &timeout),
+        delay(&client, 0, &timeout),
         None,
         "the request may be running"
     );
 
     let rate_limit = status_error(429, "", None);
-    assert_eq!(client.backoff(0, &rate_limit), None, "the host owns it");
+    assert_eq!(delay(&client, 0, &rate_limit), None, "the host owns it");
 }
 
 #[test]
 fn a_policy_without_retries_never_backs_off() {
     let client = HttpClient::with_policy(TransportPolicy::without_retries()).expect("client");
-    assert_eq!(client.backoff(0, &transport_error("connect")), None);
+    assert_eq!(delay(&client, 0, &transport_error("connect")), None);
     assert_eq!(
         client.policy().stream_idle_timeout,
         TransportPolicy::default().stream_idle_timeout,

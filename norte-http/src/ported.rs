@@ -16,11 +16,13 @@ use serde_json::Value;
 
 use crate::port::{HttpRequest, HttpResponse, HttpTransport};
 use crate::sse::{SseDecoder, SseEvent, SseStream};
-use crate::vendor::VendorProfile;
 
-/// How much of a response body is read before it is refused: a hostile or
-/// broken server cannot make the client buffer without end.
-pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+mod decode;
+
+pub use crate::limit::{MAX_RESPONSE_BYTES, read_bounded, read_json};
+pub use decode::{decode, decode_for};
+
+use crate::vendor::VendorProfile;
 
 /// A transport-agnostic client: it owns a port, and the decoding around it.
 #[derive(Clone)]
@@ -208,7 +210,7 @@ pub async fn open_stream(
 ) -> Result<SseStream> {
     let request = HttpRequest::post_json(profile, path, body);
     let response = transport.send(request).await?;
-    Ok(PortedClient::decode(response))
+    Ok(decode_for(response, profile))
 }
 
 /// Lists the models a vendor offers, through the profile's `models` endpoint.
@@ -244,42 +246,6 @@ pub async fn list_models(
     let response = transport.send(request).await?;
     let body = read_json(response).await?;
     norte_core::model_catalog::ModelPage::from_value(&body)
-}
-
-/// Reads a response body as `JSON`, under the shared cap.
-///
-/// # Errors
-///
-/// Returns the stream's own error, a limit error when the body is too large, and
-/// a `JSON` error when it is not a document.
-pub async fn read_json(response: HttpResponse) -> Result<Value> {
-    let bytes = read_bounded(response).await?;
-    if bytes.is_empty() {
-        return Ok(Value::Null);
-    }
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
-/// Reads a response body under [`MAX_RESPONSE_BYTES`].
-///
-/// # Errors
-///
-/// Returns the stream's own error, and a limit error when the body is larger
-/// than the cap.
-pub async fn read_bounded(response: HttpResponse) -> Result<Vec<u8>> {
-    let mut body = response.body;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = body.next().await {
-        let chunk: Bytes = chunk?;
-        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Err(Error::LimitExceeded {
-                what: "response body".to_owned(),
-                limit: MAX_RESPONSE_BYTES,
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 /// Fails the stream with a transport error when the provider stays silent for

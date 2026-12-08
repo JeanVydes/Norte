@@ -61,7 +61,15 @@ impl Model for AnthropicMessages {
 }
 
 impl WireAdapter for AnthropicMessages {
-    const SUPPORTED_QUIRKS: &'static [Quirk] = &[Quirk::NoPromptCacheBreakpoints];
+    /// The quirks this wire honours: omitting a cache marker, and renaming a
+    /// usage counter. Its thinking object is its own, so a quirk that would
+    /// reshape it is refused at construction.
+    fn supports(quirk: &Quirk) -> bool {
+        matches!(
+            quirk,
+            Quirk::NoPromptCacheBreakpoints | Quirk::UsageFieldAliases { .. }
+        )
+    }
     type Capabilities = Capabilities;
 
     fn new(
@@ -69,7 +77,7 @@ impl WireAdapter for AnthropicMessages {
         profile: VendorProfile,
         capabilities: Capabilities,
     ) -> Result<Self> {
-        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
+        profile.validate_quirks(Self::supports)?;
         let family = WireFamily::new(WIRE_MESSAGES)?;
         Ok(Self {
             continuity: AnthropicContinuity::new(family, reference.clone()),
@@ -134,7 +142,7 @@ impl WireAdapter for AnthropicMessages {
     }
 
     fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone())
+        stream::map(sse, self.continuity.clone(), self.profile.quirks())
     }
 }
 
@@ -150,7 +158,6 @@ impl AnthropicMessages {
     ///
     /// Returns an error when the request cannot be expressed on this wire or the
     /// endpoint fails.
-    #[cfg(not(target_arch = "wasm32"))]
     pub async fn count_tokens(&self, request: &ModelRequest) -> Result<u64> {
         let body = request::build_with_quirks(
             &self.reference,

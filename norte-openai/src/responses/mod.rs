@@ -60,8 +60,12 @@ impl Model for OpenAiResponses {
 }
 
 impl WireAdapter for OpenAiResponses {
-    const SUPPORTED_QUIRKS: &'static [Quirk] =
-        &[Quirk::NoPromptCacheKey, Quirk::NoPromptCacheBreakpoints];
+    fn supports(quirk: &Quirk) -> bool {
+        matches!(
+            quirk,
+            Quirk::NoPromptCacheKey | Quirk::NoPromptCacheBreakpoints
+        )
+    }
     type Capabilities = Capabilities;
 
     fn new(
@@ -69,7 +73,7 @@ impl WireAdapter for OpenAiResponses {
         profile: VendorProfile,
         capabilities: Capabilities,
     ) -> Result<Self> {
-        profile.validate_quirks(Self::SUPPORTED_QUIRKS)?;
+        profile.validate_quirks(Self::supports)?;
         let family = WireFamily::new(WIRE_RESPONSES)?;
         Ok(Self {
             continuity: OpenAiContinuity::new(family, reference.clone()),

@@ -3,6 +3,7 @@ use norte_core::{
     ReasoningRequest, Result, Role, ToolChoice, ToolKind, ToolResultPart, ToolSpec,
     splice_vendor_extensions,
 };
+use norte_http::{Quirk, Quirks};
 use serde_json::Value;
 
 use crate::WIRE_GENERATE;
@@ -37,16 +38,28 @@ pub(crate) fn build(
     continuity: &GeminiContinuity,
     request: &ModelRequest,
 ) -> Result<Value> {
-    build_with_reasoning(model, continuity, request, request.reasoning)
+    build_with_quirks(
+        model,
+        continuity,
+        request,
+        request.reasoning,
+        &Quirks::new(),
+    )
 }
 
-pub(crate) fn build_with_reasoning(
+/// Builds the wire body honouring the quirks the host declared.
+///
+/// # Errors
+///
+/// Returns an error when a part cannot be expressed on this wire.
+pub(crate) fn build_with_quirks(
     model: &ModelRef,
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     reasoning: ReasoningRequest,
+    quirks: &Quirks,
 ) -> Result<Value> {
-    build_body(model, continuity, request, Some(reasoning))
+    build_body(model, continuity, request, Some(reasoning), quirks)
 }
 
 /// Builds the wire body for a `countTokens` call, which accepts the prompt but
@@ -55,13 +68,12 @@ pub(crate) fn build_with_reasoning(
 /// # Errors
 ///
 /// Returns an error when a part cannot be expressed on this wire.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_count(
     model: &ModelRef,
     continuity: &GeminiContinuity,
     request: &ModelRequest,
 ) -> Result<Value> {
-    build_body(model, continuity, request, None)
+    build_body(model, continuity, request, None, &Quirks::new())
 }
 
 /// Builds the wire body that creates an explicit cached content: the prompt
@@ -71,21 +83,19 @@ pub(crate) fn build_count(
 /// # Errors
 ///
 /// Returns an error when a part cannot be expressed on this wire.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn build_cache(
     model: &ModelRef,
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     ttl: &str,
 ) -> Result<Value> {
-    let mut cache = build_generate(model, continuity, request, None)?;
+    let mut cache = build_generate(model, continuity, request, None, &Quirks::new())?;
     cache.model = Some(qualified_model(model));
     cache.ttl = Some(ttl.to_owned());
     to_value(&cache)
 }
 
 /// The fully qualified `models/...` resource name a request body requires.
-#[cfg(not(target_arch = "wasm32"))]
 fn qualified_model(model: &ModelRef) -> String {
     let name = model.model.as_str();
     if name.starts_with("models/") {
@@ -100,8 +110,9 @@ fn build_body(
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     reasoning: Option<ReasoningRequest>,
+    quirks: &Quirks,
 ) -> Result<Value> {
-    let body = build_generate(model, continuity, request, reasoning)?;
+    let body = build_generate(model, continuity, request, reasoning, quirks)?;
     let mut body = to_value(&body)?;
     let object = body
         .as_object_mut()
@@ -116,6 +127,7 @@ fn build_generate(
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     reasoning: Option<ReasoningRequest>,
+    quirks: &Quirks,
 ) -> Result<GenerateBody> {
     if reasoning.is_some() {
         request.params.validate()?;
@@ -151,7 +163,7 @@ fn build_generate(
             build_tools(model, &request.tools)?
         },
         tool_config: tool_config(model, &request.tools, &request.params)?,
-        generation_config: reasoning.map(|reasoning| generation_config(request, reasoning)),
+        generation_config: reasoning.map(|reasoning| generation_config(request, reasoning, quirks)),
     };
     Ok(body)
 }
@@ -473,15 +485,25 @@ fn tool_config(
     }))
 }
 
-fn generation_config(request: &ModelRequest, reasoning: ReasoningRequest) -> GenerationConfig {
+fn generation_config(
+    request: &ModelRequest,
+    reasoning: ReasoningRequest,
+    quirks: &Quirks,
+) -> GenerationConfig {
     let schema = request.params.output_schema.as_ref().map(gemini_schema);
     GenerationConfig {
         temperature: request.params.temperature,
         top_p: request.params.top_p,
         top_k: request.params.top_k,
-        seed: request.params.seed,
+        seed: (!quirks.contains(&Quirk::NoSeed))
+            .then_some(request.params.seed)
+            .flatten(),
         max_output_tokens: request.params.max_output_tokens,
-        stop_sequences: request.params.stop_sequences.clone(),
+        stop_sequences: if quirks.contains(&Quirk::NoStopSequences) {
+            Vec::new()
+        } else {
+            request.params.stop_sequences.clone()
+        },
         response_mime_type: schema.as_ref().map(|_| ResponseMimeType::Json),
         response_schema: schema,
         thinking_config: thinking_config(reasoning),

@@ -1,10 +1,10 @@
 //! The signer against AWS's published vectors.
 //!
 //! The values are AWS's own example, from its Signature Version 4 test suite
-//! (`get-vanilla` and the `IAM` example of the documentation): a fixed time, a
-//! fixed key and a fixed request. A signer that agrees with one of them for the
-//! wrong reason is still wrong, so the request, the scope and the expected
-//! signature all come from the published example rather than from this code.
+//! (`get-vanilla`): a fixed time, a fixed key and a fixed request. A signer
+//! that agrees with one of them for the wrong reason is still wrong, so the
+//! request, the scope and the expected signature all come from the published
+//! example rather than from this code.
 
 use chrono::{TimeZone, Utc};
 
@@ -21,18 +21,20 @@ fn credentials() -> AwsCredentials {
     AwsCredentials::new("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")
 }
 
-#[test]
-fn the_get_vanilla_vector_signs() {
-    // AWS's `get-vanilla` example: a GET of / with Host and an empty body.
-    let request = SigningRequest {
+fn vanilla() -> SigningRequest<'static> {
+    SigningRequest {
         method: "GET",
         path: "/",
         query: "",
         headers: vec![("host", "example.amazonaws.com")],
         body: b"",
-    };
+    }
+}
+
+#[test]
+fn the_get_vanilla_vector_signs() {
     let config = AwsSigningConfig::new("us-east-1", "service");
-    let signed = sign(&request, &credentials(), &config, time());
+    let signed = sign(&vanilla(), &credentials(), &config, time());
     assert_eq!(signed.amz_date, "20150830T123600Z");
     assert_eq!(
         signed.authorization,
@@ -44,16 +46,9 @@ fn the_get_vanilla_vector_signs() {
 
 #[test]
 fn a_session_token_is_signed_and_reported() {
-    let request = SigningRequest {
-        method: "GET",
-        path: "/",
-        query: "",
-        headers: vec![("host", "example.amazonaws.com")],
-        body: b"",
-    };
     let config = AwsSigningConfig::new("us-east-1", "service");
     let temporary = credentials().with_session_token("token");
-    let signed = sign(&request, &temporary, &config, time());
+    let signed = sign(&vanilla(), &temporary, &config, time());
     assert_eq!(signed.security_token.as_deref(), Some("token"));
     assert!(
         signed
@@ -66,18 +61,11 @@ fn a_session_token_is_signed_and_reported() {
 
 #[test]
 fn another_timestamp_is_another_signature() {
-    let request = SigningRequest {
-        method: "GET",
-        path: "/",
-        query: "",
-        headers: vec![("host", "example.amazonaws.com")],
-        body: b"",
-    };
     let config = AwsSigningConfig::new("us-east-1", "service");
     let later = time() + chrono::Duration::seconds(1);
     assert_ne!(
-        sign(&request, &credentials(), &config, time()).authorization,
-        sign(&request, &credentials(), &config, later).authorization
+        sign(&vanilla(), &credentials(), &config, time()).authorization,
+        sign(&vanilla(), &credentials(), &config, later).authorization
     );
 }
 
@@ -106,6 +94,31 @@ fn an_arn_path_is_encoded_once_per_segment() {
     assert_eq!(
         uri_encode("us.anthropic.claude-sonnet-4-5-v1:0"),
         "us.anthropic.claude-sonnet-4-5-v1%3A0"
+    );
+}
+
+#[test]
+fn a_canonical_path_keeps_what_is_already_encoded() {
+    // The transport hands the signer the URL's path: a reserved character may
+    // already be an escape there. Re-encoding it would sign `%253A` while the
+    // server canonicalizes `%3A`, and every such request would fail.
+    let request = SigningRequest {
+        method: "POST",
+        path: "/model/arn%3Aaws%3Abedrock/model%40profile/converse",
+        query: "",
+        headers: vec![("host", "bedrock-runtime.us-east-1.amazonaws.com")],
+        body: b"{}",
+    };
+    let config = AwsSigningConfig::new("us-east-1", "bedrock");
+    let encoded = sign(&request, &credentials(), &config, time());
+    let literal = SigningRequest {
+        path: "/model/arn:aws:bedrock/model@profile/converse",
+        ..request
+    };
+    assert_eq!(
+        encoded.authorization,
+        sign(&literal, &credentials(), &config, time()).authorization,
+        "an escape and the character it means sign the same"
     );
 }
 

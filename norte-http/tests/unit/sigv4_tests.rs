@@ -1,0 +1,122 @@
+//! The signer against AWS's published vectors.
+//!
+//! The values are AWS's own example, from its Signature Version 4 test suite
+//! (`get-vanilla` and the `IAM` example of the documentation): a fixed time, a
+//! fixed key and a fixed request. A signer that agrees with one of them for the
+//! wrong reason is still wrong, so the request, the scope and the expected
+//! signature all come from the published example rather than from this code.
+
+use chrono::{TimeZone, Utc};
+
+use super::*;
+use crate::aws::AwsSigV4;
+
+fn time() -> chrono::DateTime<Utc> {
+    Utc.with_ymd_and_hms(2015, 8, 30, 12, 36, 0)
+        .single()
+        .expect("time")
+}
+
+fn credentials() -> AwsCredentials {
+    AwsCredentials::new("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY")
+}
+
+#[test]
+fn the_get_vanilla_vector_signs() {
+    // AWS's `get-vanilla` example: a GET of / with Host and an empty body.
+    let request = SigningRequest {
+        method: "GET",
+        path: "/",
+        query: "",
+        headers: vec![("host", "example.amazonaws.com")],
+        body: b"",
+    };
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let signed = sign(&request, &credentials(), &config, time());
+    assert_eq!(signed.amz_date, "20150830T123600Z");
+    assert_eq!(
+        signed.authorization,
+        "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, \
+         SignedHeaders=host;x-amz-date, \
+         Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
+    );
+}
+
+#[test]
+fn a_session_token_is_signed_and_reported() {
+    let request = SigningRequest {
+        method: "GET",
+        path: "/",
+        query: "",
+        headers: vec![("host", "example.amazonaws.com")],
+        body: b"",
+    };
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let temporary = credentials().with_session_token("token");
+    let signed = sign(&request, &temporary, &config, time());
+    assert_eq!(signed.security_token.as_deref(), Some("token"));
+    assert!(
+        signed
+            .authorization
+            .contains("SignedHeaders=host;x-amz-date;x-amz-security-token"),
+        "{}",
+        signed.authorization
+    );
+}
+
+#[test]
+fn another_timestamp_is_another_signature() {
+    let request = SigningRequest {
+        method: "GET",
+        path: "/",
+        query: "",
+        headers: vec![("host", "example.amazonaws.com")],
+        body: b"",
+    };
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let later = time() + chrono::Duration::seconds(1);
+    assert_ne!(
+        sign(&request, &credentials(), &config, time()).authorization,
+        sign(&request, &credentials(), &config, later).authorization
+    );
+}
+
+#[test]
+fn the_body_is_part_of_the_signature() {
+    let request = |body: &'static [u8]| SigningRequest {
+        method: "POST",
+        path: "/model/x/converse",
+        query: "",
+        headers: vec![("host", "bedrock-runtime.us-east-1.amazonaws.com")],
+        body,
+    };
+    let config = AwsSigningConfig::new("us-east-1", "bedrock");
+    let first = sign(&request(b"{\"a\":1}"), &credentials(), &config, time());
+    let second = sign(&request(b"{\"a\":2}"), &credentials(), &config, time());
+    assert_ne!(first.authorization, second.authorization);
+}
+
+#[test]
+fn an_arn_path_is_encoded_once_per_segment() {
+    // The slashes stay, every other reserved character is encoded once.
+    assert_eq!(
+        uri_encode("arn:aws:bedrock:us-east-1:123:inference-profile/us.anthropic.claude"),
+        "arn%3Aaws%3Abedrock%3Aus-east-1%3A123%3Ainference-profile%2Fus.anthropic.claude"
+    );
+    assert_eq!(
+        uri_encode("us.anthropic.claude-sonnet-4-5-v1:0"),
+        "us.anthropic.claude-sonnet-4-5-v1%3A0"
+    );
+}
+
+#[test]
+fn the_secrets_never_reach_debug() {
+    let signed = AwsSigV4::new(
+        credentials().with_session_token("secret-token"),
+        AwsSigningConfig::new("us-east-1", "bedrock"),
+    );
+    let rendered = format!("{signed:?}");
+    assert!(rendered.contains("AKIDEXAMPLE"), "{rendered}");
+    assert!(!rendered.contains("wJalrXUtnFEMI"), "{rendered}");
+    assert!(!rendered.contains("secret-token"), "{rendered}");
+}

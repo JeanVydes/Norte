@@ -1,0 +1,167 @@
+//! AWS authentication for a profile: the credentials, the signing scope and
+//! the request-time signing they imply.
+//!
+//! It is an [`AuthScheme`] because that is where a vendor's authentication
+//! lives, but it is not a header the transport can set once: `SigV4` covers the
+//! method, the path, the query, the headers and the body's hash, so it is
+//! computed per request, after everything else is final. The transports call
+//! [`AuthScheme::sign`] for that, and the adapter never signs anything itself.
+
+use std::fmt::{Debug, Formatter};
+
+use chrono::{DateTime, Utc};
+use norte_core::Result;
+
+use crate::auth::AuthScheme;
+use crate::vendor::VendorProfile;
+
+mod credentials;
+mod sigv4;
+
+pub use credentials::AwsCredentials;
+pub use sigv4::{AwsSigningConfig, SignedHeaders, SigningRequest, sign, uri_encode};
+
+/// The `SigV4` scheme of a profile: credentials, and the region and service
+/// they sign for.
+#[derive(Clone)]
+pub struct AwsSigV4 {
+    credentials: AwsCredentials,
+    config: AwsSigningConfig,
+}
+
+impl AwsSigV4 {
+    /// `SigV4` over `credentials` for `config`.
+    #[must_use]
+    pub fn new(credentials: AwsCredentials, config: AwsSigningConfig) -> Self {
+        Self {
+            credentials,
+            config,
+        }
+    }
+
+    /// The credentials this scheme signs with.
+    #[must_use]
+    pub fn credentials(&self) -> &AwsCredentials {
+        &self.credentials
+    }
+
+    /// The region and service it signs for.
+    #[must_use]
+    pub fn config(&self) -> &AwsSigningConfig {
+        &self.config
+    }
+
+    /// The signature of `request` at `now`.
+    #[must_use]
+    pub fn sign(&self, request: &SigningRequest<'_>, now: DateTime<Utc>) -> SignedHeaders {
+        sign(request, &self.credentials, &self.config, now)
+    }
+}
+
+/// Reports the scope and the redacted credentials, never the secret.
+impl Debug for AwsSigV4 {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AwsSigV4")
+            .field("credentials", &self.credentials)
+            .field("config", &self.config)
+            .finish()
+    }
+}
+
+impl AuthScheme {
+    /// Signs `request` when this scheme is [`AwsSigV4`], at `now`.
+    ///
+    /// It is the one hook a transport needs: a scheme that sets a header is
+    /// applied as data, and a scheme that covers the whole request is applied
+    /// here, once everything else is final.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error when the scheme is `SigV4` and a header it adds
+    /// is not valid for `HTTP`.
+    pub fn sign(
+        &self,
+        request: &SigningRequest<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<Option<SignedHeaders>> {
+        match self {
+            AuthScheme::AwsSigV4(scheme) => Ok(Some(scheme.sign(request, now))),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The signing scope a profile implies, when it signs with `SigV4`.
+impl VendorProfile {
+    /// The `SigV4` scheme of this profile, if it authenticates with one.
+    #[must_use]
+    pub fn sigv4(&self) -> Option<&AwsSigV4> {
+        match &self.auth {
+            AuthScheme::AwsSigV4(scheme) => Some(scheme),
+            _ => None,
+        }
+    }
+}
+
+/// One request as it is about to be sent: where it goes, how, and what it
+/// carries.
+///
+/// A transport resolves the `URL`, sets the headers and then asks
+/// [`apply_auth`] for whatever authentication needs all of that final. It
+/// borrows the pieces rather than owning them, so signing never copies a body.
+pub struct Outgoing<'a> {
+    /// The method, uppercase, as the signature spells it.
+    pub method: &'a str,
+    /// The final `URL`, joined onto the profile's base.
+    pub url: &'a url::Url,
+    /// The headers the transport will send, by their lowercase name, in the
+    /// spelling the wire uses.
+    pub headers: Vec<(String, String)>,
+    /// The body, exactly as it will be sent.
+    pub body: &'a [u8],
+}
+
+/// Applies a profile's authentication to a request that is otherwise final.
+///
+/// A header scheme is returned as the headers it sets; `SigV4` is computed over
+/// the whole request and returned with the headers it adds. The caller sends
+/// exactly this, so the signature covers what the transport sends and not
+/// what it meant to send.
+///
+/// # Errors
+///
+/// Returns an input error when a header is not valid for `HTTP`.
+pub fn apply_auth(
+    profile: &VendorProfile,
+    outgoing: &Outgoing<'_>,
+    now: DateTime<Utc>,
+) -> Result<Vec<(String, String)>> {
+    let mut headers = Vec::new();
+    for (name, value) in profile.auth.headers()? {
+        headers.push((
+            name.as_str().to_owned(),
+            value.to_str().unwrap_or_default().to_owned(),
+        ));
+    }
+    let mut signed = outgoing.headers.clone();
+    signed.extend(headers.iter().cloned());
+    let request = SigningRequest {
+        method: outgoing.method,
+        path: outgoing.url.path(),
+        query: outgoing.url.query().unwrap_or_default(),
+        headers: signed
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect(),
+        body: outgoing.body,
+    };
+    if let Some(signature) = profile.auth.sign(&request, now)? {
+        headers.push(("x-amz-date".to_owned(), signature.amz_date));
+        if let Some(token) = signature.security_token {
+            headers.push(("x-amz-security-token".to_owned(), token));
+        }
+        headers.push(("authorization".to_owned(), signature.authorization));
+    }
+    Ok(headers)
+}

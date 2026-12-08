@@ -51,7 +51,10 @@ impl NativeTransport {
     /// Returns [`Error::InvalidInput`] when the path cannot be joined onto the
     /// base `URL`, or when an auth header is not a valid header.
     pub fn builder(&self, request: &HttpRequest) -> Result<RequestBuilder> {
-        let url = request.profile.endpoint(&request.path)?;
+        let mut url = request.profile.endpoint(&request.path)?;
+        if let Some((name, value)) = request.profile.auth.query_param() {
+            url.query_pairs_mut().append_pair(name, value);
+        }
         let method = match request.method {
             HttpMethod::Get => Method::GET,
             HttpMethod::Post => Method::POST,
@@ -59,18 +62,37 @@ impl NativeTransport {
             HttpMethod::Patch => Method::PATCH,
             HttpMethod::Delete => Method::DELETE,
         };
-        let mut builder = self
-            .client
-            .request(method, url)
-            .header(reqwest::header::ACCEPT, request.accept.as_str());
-        for (name, value) in request.profile.auth.headers()? {
+        let mut headers: Vec<(String, String)> = request
+            .profile
+            .headers
+            .iter()
+            .map(|(name, value)| (name.to_lowercase(), value.clone()))
+            .collect();
+        headers.push(("accept".to_owned(), request.accept.clone()));
+        // The host is a header the signer must cover, even though the HTTP
+        // client writes it from the URL rather than from this list.
+        headers.push(("host".to_owned(), host_of(&url)));
+        if let Body::Bytes { content_type, .. } = &request.body {
+            headers.push(("content-type".to_owned(), content_type.clone()));
+        }
+        let body = match &request.body {
+            Body::Bytes { bytes, .. } => bytes.as_ref(),
+            Body::Empty | Body::Multipart(_) => &[],
+        };
+        let outgoing = crate::aws::Outgoing {
+            method: method.as_str(),
+            url: &url,
+            headers: headers.clone(),
+            body,
+        };
+        headers.extend(crate::aws::apply_auth(
+            &request.profile,
+            &outgoing,
+            chrono::Utc::now(),
+        )?);
+        let mut builder = self.client.request(method, url);
+        for (name, value) in headers {
             builder = builder.header(name, value);
-        }
-        for (name, value) in &request.profile.headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        if let Some((name, value)) = request.profile.auth.query_param() {
-            builder = builder.query(&[(name, value)]);
         }
         Ok(builder)
     }
@@ -86,12 +108,7 @@ impl NativeTransport {
         let builder = self.builder(&request)?;
         let builder = match &request.body {
             Body::Empty => builder,
-            Body::Bytes {
-                content_type,
-                bytes,
-            } => builder
-                .header(reqwest::header::CONTENT_TYPE, content_type.as_str())
-                .body(bytes.clone()),
+            Body::Bytes { bytes, .. } => builder.body(bytes.clone()),
             Body::Multipart(fields) => builder.multipart(form(fields)?),
         };
         let response = builder.send().await.map_err(|error| transport(&error))?;
@@ -200,3 +217,11 @@ pub(crate) fn transport(error: &reqwest::Error) -> Error {
 /// Names the chunk type the response stream yields, so the body's type is
 /// written down once.
 type _Chunk = Bytes;
+
+/// The host header value of `url`: the authority, port included when it has one.
+fn host_of(url: &url::Url) -> String {
+    match url.port() {
+        Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
+        None => url.host_str().unwrap_or_default().to_owned(),
+    }
+}

@@ -120,3 +120,47 @@ async fn an_error_status_is_a_provider_error_with_its_message() {
     );
     assert!(error.to_string().contains("slow down"), "{error}");
 }
+
+#[tokio::test]
+async fn a_sigv4_profile_is_signed_over_what_is_sent() -> norte_core::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let mut request = vec![0_u8; 8192];
+        let read = socket.read(&mut request).await.expect("read");
+        let text = String::from_utf8_lossy(request.get(..read).unwrap_or_default()).into_owned();
+        let _ = socket
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+            .await;
+        let _ = socket.shutdown().await;
+        text
+    });
+    let base = format!("http://{address}");
+    let profile = VendorProfile::new(
+        ProviderId::new("aws")?,
+        WireFamily::new("bedrock.converse")?,
+        &base,
+    )?
+    .with_endpoint(Endpoint::Inference, "model/x/converse")
+    .with_auth(norte_http::AuthScheme::AwsSigV4(norte_http::AwsSigV4::new(
+        norte_http::AwsCredentials::new("AKIDEXAMPLE", "secret"),
+        norte_http::AwsSigningConfig::new("us-east-1", "bedrock"),
+    )));
+    let transport = NativeTransport::new()?;
+    let request = HttpRequest::post_json(&profile, "model/x/converse", &serde_json::json!({}));
+    transport.send(request).await?;
+    let sent = server.await.expect("server");
+    assert!(
+        sent.contains("authorization: AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"),
+        "{sent}"
+    );
+    assert!(sent.contains("x-amz-date: "), "{sent}");
+    // Every header that was sent, host included, is what the signature covers.
+    assert!(
+        sent.contains("SignedHeaders=accept;content-type;host;x-amz-date, "),
+        "{sent}"
+    );
+    assert!(!sent.contains("secret"), "{sent}");
+    Ok(())
+}

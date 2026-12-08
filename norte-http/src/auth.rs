@@ -28,6 +28,9 @@ pub enum AuthScheme {
         /// The parameter's value, held as a secret.
         value: Secret<String>,
     },
+    /// AWS Signature Version 4, which covers the whole request and so is
+    /// computed per attempt rather than set as one header.
+    AwsSigV4(crate::aws::AwsSigV4),
 }
 
 impl AuthScheme {
@@ -72,7 +75,7 @@ impl AuthScheme {
                     .map_err(|error| Error::InvalidInput(format!("auth header name: {error}")))?,
                 header_value(value.expose())?,
             )]),
-            AuthScheme::None | AuthScheme::Query { .. } => Ok(Vec::new()),
+            AuthScheme::None | AuthScheme::Query { .. } | AuthScheme::AwsSigV4(_) => Ok(Vec::new()),
         }
     }
 

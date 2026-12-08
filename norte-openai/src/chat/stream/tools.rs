@@ -68,7 +68,8 @@ impl ToolCalls {
     /// Reads one entry of a `tool_calls` array.
     ///
     /// `continuity_path` is where the vendor keeps opaque material of the call
-    /// inside its own object, when it keeps any ([`Quirk::ToolCallContinuityField`]):
+    /// inside its own object, when it keeps any
+    /// ([`Quirk::ToolCallContinuityField`](norte_http::Quirk::ToolCallContinuityField)):
     /// the material is decoded from the call and merged into the fragment under
     /// that path, so a later turn replays it exactly where it came from.
     ///

@@ -8,9 +8,10 @@ key, or AWS credentials the profile signs with).
 \nThe streaming response is an AWS `EventStream`, a binary framing of headers
 and a `JSON` payload, decoded by [`norte_http::eventstream`] before this crate
 reads the `Converse` events from it.
-[`Capabilities`]: `norte_core::Capabilities`
-[`ModelRef`]: `norte_core::ModelRef`
-[`VendorProfile`]: `norte_http::VendorProfile`"]
+
+[`Capabilities`]: norte_core::Capabilities
+[`ModelRef`]: norte_core::ModelRef
+[`VendorProfile`]: norte_http::VendorProfile"]
 
 /// Continuity interpreted by the `Bedrock` adapter.
 pub mod continuity;

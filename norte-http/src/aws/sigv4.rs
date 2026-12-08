@@ -144,19 +144,57 @@ pub fn sign(
     }
 }
 
-/// The canonical `URI`: each path segment encoded once, the slashes kept.
+/// The canonical `URI` of a path as the transport will send it.
 ///
-/// Bedrock's model id is a path segment that may be an ARN full of `:` and `/`,
-/// so it is encoded per segment and never twice: the same path the transport
-/// sends is the one the signature covers.
+/// The path a `URL` carries is already percent-encoded once, and AWS signs the
+/// encoding of the path it *means*: the resource path with every segment in its
+/// own encoding. So each escape is kept as it is (it decodes to a byte AWS would
+/// encode exactly the same way) and every literal character is encoded. Slashes
+/// stay, because they separate segments.
+///
+/// This is what makes an ARN model id signable: `:` and `@` travel literally on
+/// the wire, and both the signature and the server's own canonicalization turn
+/// them into `%3A` and `%40`.
 fn canonical_uri(path: &str) -> String {
     if path.is_empty() {
         return "/".to_owned();
     }
     path.split('/')
-        .map(uri_encode)
+        .map(canonical_segment)
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// One path segment, keeping the escapes it already carries.
+///
+/// A `%` followed by two hex digits is one escape of the transport's encoding,
+/// so it is copied as it is; anything else is a literal character of the
+/// segment and is encoded on its own. Working over `char_indices` means a
+/// multi-byte character is never split between two steps.
+fn canonical_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    let mut position = 0;
+    for (start, character) in segment.char_indices() {
+        if start < position {
+            continue;
+        }
+        if character == '%' {
+            if let Some(escape) = segment.get(start..start.saturating_add(3)) {
+                let digits = escape.get(1..);
+                if digits.is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                    && digits.is_some_and(|digits| digits.len() == 2)
+                {
+                    out.push_str(escape);
+                    position = start.saturating_add(3);
+                    continue;
+                }
+            }
+        }
+        let mut buffer = [0; 4];
+        out.push_str(&uri_encode(character.encode_utf8(&mut buffer)));
+        position = start.saturating_add(character.len_utf8());
+    }
+    out
 }
 
 /// The AWS URI encoding: everything but the unreserved characters, uppercase

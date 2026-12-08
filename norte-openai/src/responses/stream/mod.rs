@@ -195,7 +195,8 @@ impl Decoder {
         }])
     }
 
-    /// Maps a URL/file citation annotation onto the neutral [`Citation`].
+    /// Maps a URL/file citation annotation onto the neutral
+    /// [`Citation`](norte_core::Citation).
     fn annotation(value: &Value) -> Vec<StreamEvent> {
         let Ok(index) = u32_field(value, "output_index") else {
             return Vec::new();

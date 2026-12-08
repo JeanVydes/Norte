@@ -5,9 +5,10 @@
 //! payload and a final `CRC32` over everything before it. All integers are
 //! big-endian and the fixed overhead is 16 bytes.
 //!
-//! It is framing only: nothing here knows what a payload means. That is the
-//! wire's business ([`ConverseStream`](crate::EventStreamEvent) consumers), and
-//! keeping the two apart is what lets any AWS binary stream reuse it.
+//! It is framing only: nothing here knows what a payload means. That is each
+//! wire's business, in its own crate (`norte-bedrock` reads `Converse` events
+//! from it), and keeping the two apart is what lets any AWS binary stream
+//! reuse it.
 //!
 //! The decoder is incremental, like [`SseDecoder`](crate::SseDecoder): bytes
 //! arrive in arbitrary chunks, and a frame is decoded only once all of it is

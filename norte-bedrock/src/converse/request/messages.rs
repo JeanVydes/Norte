@@ -168,7 +168,6 @@ fn push_assistant_part(
         }
         _ => {}
     }
-    let _ = model;
     Ok(())
 }
 
@@ -217,8 +216,10 @@ fn tool_result(
                 carries_text = true;
                 content.push(ToolResultContent::Text(refusal.text.clone()));
             }
-            Part::Media(media) => {
-                let _ = media;
+            // A tool result on this wire carries text or JSON, not media: the
+            // host has to place the media in the turn itself, so refusing says
+            // so instead of dropping it.
+            Part::Media(_) => {
                 return Err(norte_core::Error::Capability {
                     model: model.clone(),
                     feature: "media in a tool result on the converse wire".to_owned(),

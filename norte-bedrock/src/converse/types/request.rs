@@ -72,7 +72,7 @@ impl CachePoint {
 }
 
 /// The sampling and output limits of the request.
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InferenceConfig {
     #[serde(skip_serializing_if = "Option::is_none")]

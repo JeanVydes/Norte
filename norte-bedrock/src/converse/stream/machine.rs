@@ -39,8 +39,6 @@ pub(super) struct Decoder {
     stop_reason: Option<String>,
     /// Whether `messageStop` arrived: nothing new may follow it.
     stopped: bool,
-    /// Whether the finish event was emitted with the last frame.
-    finished: bool,
     /// The usage payload, merged as it arrives.
     reported: Value,
     /// The metrics payload, kept verbatim as metadata.
@@ -59,7 +57,6 @@ impl Decoder {
             blocks: BTreeMap::new(),
             stop_reason: None,
             stopped: false,
-            finished: false,
             reported: Value::Object(serde_json::Map::new()),
             metrics: None,
             usage_aliases,
@@ -81,18 +78,19 @@ impl Decoder {
         }
     }
 
+    /// The end of the model's answer: the finish is emitted here, and
+    /// `metadata` may still follow it with usage and metrics, which the
+    /// pipeline keeps after a finish.
     fn message_stop(&mut self, reason: &str) -> Result<Vec<StreamEvent>> {
         if self.stopped {
             return Err(decode_error("messageStop arrived twice"));
         }
         self.stopped = true;
         self.stop_reason = Some(reason.to_owned());
-        Ok(Vec::new())
+        Ok(vec![StreamEvent::Finish(finish_reason(Some(reason)))])
     }
 
-    /// Usage and metrics, and the finish they complete: `metadata` is the last
-    /// event of a `ConverseStream`, so the finish is emitted with it, after the
-    /// counters it reports.
+    /// Usage and metrics, which follow the end of the message.
     fn metadata(
         &mut self,
         metadata: &crate::converse::types::events::Metadata,
@@ -104,12 +102,6 @@ impl Decoder {
         }
         if let Some(metrics) = metadata.metrics() {
             self.metrics = Some(metrics.clone());
-        }
-        if self.stopped && !self.finished {
-            self.finished = true;
-            events.push(StreamEvent::Finish(finish_reason(
-                self.stop_reason.as_deref(),
-            )));
         }
         events
     }

@@ -27,7 +27,7 @@ use messages::{Boundaries, build_messages, system_blocks, system_messages};
 use params::{check_reasoning, inference_config, output_config};
 use tools::tool_config;
 
-use super::types::request::ConverseRequest;
+use super::types::request::{ConverseRequest, InferenceConfig};
 
 /// Builds the wire body of one `ConverseStream` request.
 ///
@@ -69,7 +69,12 @@ pub(crate) fn build(
             quirks,
         )?,
         system: (!system.is_empty()).then_some(system),
-        inference_config: Some(inference_config(request, quirks)),
+        // No parameters at all is no object: the wire omits what the host did
+        // not ask for, rather than sending an empty configuration.
+        inference_config: {
+            let config = inference_config(request, quirks);
+            (config != InferenceConfig::default()).then_some(config)
+        },
         tool_config: tool_config(
             model,
             &request.tools,

@@ -11,6 +11,7 @@
 | `norte-anthropic` | Anthropic client: the Messages API with streaming, tool use, citations and prompt caching |
 | `norte-openai` | OpenAI client: the Responses and Chat Completions APIs with streaming, tool calls and reasoning |
 | `norte-gemini` | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content |
+| `norte-bedrock` | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity |
 | `norte-tools` | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited |
 | `norte-mcp` | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools |
 <!-- END GENERATED: crates -->

@@ -118,19 +118,22 @@ pub(super) fn merged(
         return Ok(fragment.to_vec());
     };
     for (key, value) in new {
-        match fields.remove(&key) {
-            // The two strings of one block are fragments of the same field
-            // when both arrive: a signature split across deltas appends.
-            Some(Value::String(mut held)) if value.is_string() => {
-                if let Some(part) = value.as_str() {
-                    held.push_str(part);
-                }
-                fields.insert(key, Value::String(held));
+        let folded = match (fields.remove(&key), value) {
+            // The text and the signature may arrive as fragments of the same
+            // field, so a later one follows the earlier.
+            (Some(Value::String(mut held)), Value::String(part))
+                if matches!(key.as_str(), "text" | "signature") =>
+            {
+                held.push_str(&part);
+                Value::String(held)
             }
-            _ => {
-                fields.insert(key, value);
-            }
-        }
+            // Everything else is a whole value the vendor sent again: a
+            // redacted block is base64, and concatenating two encodings is not
+            // the same as concatenating the bytes they mean, so the later one
+            // replaces rather than guesses.
+            (_, value) => value,
+        };
+        fields.insert(key, folded);
     }
     Ok(serde_json::to_vec(&Value::Object(fields))?)
 }

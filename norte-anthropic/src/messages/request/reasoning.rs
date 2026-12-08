@@ -33,7 +33,14 @@ pub(super) fn thinking_config(
     capabilities: &Capabilities,
     request: &ModelRequest,
     max_tokens: u64,
+    quirks: &norte_http::Quirks,
 ) -> Result<Option<Thinking>> {
+    // A wire with no thinking field at all takes none, whatever was asked.
+    if quirks.contains(&norte_http::Quirk::ThinkingControl(
+        norte_http::ThinkingControl::None,
+    )) {
+        return Ok(None);
+    }
     let reasoning = &capabilities.reasoning;
     match request.reasoning {
         ReasoningRequest::Automatic => Ok(None),

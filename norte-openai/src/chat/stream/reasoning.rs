@@ -4,8 +4,11 @@
 //! may keep it in another field, in a list of blocks, in a block type inside the
 //! content list, or inline in the text between tags. Which one it is, is a
 //! [`Quirk::ReasoningFormat`] the host declared; this module is the one place
-//! that turns it into text, and the only state it keeps across chunks is whether
-//! an inline tag is still open.
+//! that turns it into text.
+//!
+//! The inline-tag form is the stateful one: a marker may be split across
+//! chunks, so the reader keeps a bounded tail that could still be the start of
+//! one, and releases it once the next chunk says it is not.
 
 use norte_http::{Quirk, Quirks, ReasoningFormat};
 use serde_json::Value;
@@ -27,6 +30,8 @@ pub(super) struct ReasoningReader {
     format: Option<ReasoningFormat>,
     /// Whether an inline reasoning tag was opened and not yet closed.
     tag_open: bool,
+    /// The tail held back because it may be the start of the next marker.
+    held: String,
 }
 
 impl ReasoningReader {
@@ -39,87 +44,141 @@ impl ReasoningReader {
         Self {
             format,
             tag_open: false,
+            held: String::new(),
         }
     }
 
     /// Reads one delta, splitting text from reasoning.
     pub(super) fn read(&mut self, delta: &Value) -> Reads {
-        // The tags borrow from the format, and `tagged` needs `self` mutably for
-        // the open-tag state, so the text is split first and the markers are
-        // read from the clone the enum's own `Clone` gives.
         let content = opt_str(delta, "content").unwrap_or_default();
         match self.format.clone() {
             Some(ReasoningFormat::InlineTags { opening, closing }) => {
                 self.tagged(content, &opening, &closing)
             }
-            format => Reads {
-                text: opt_str(delta, "content").map(ToOwned::to_owned),
-                reasoning: blocks(delta, format.as_ref()),
-            },
+            format => blocks(delta, format.as_ref()),
         }
     }
 
-    /// Splits `text` into what is outside the tags and what is inside, carrying
-    /// an open tag across chunks: a stream may split `<thinking>` anywhere.
+    /// Splits `text` into what is outside the tags and what is inside, across
+    /// chunks.
+    ///
+    /// An empty marker would never advance the scan, so it is refused rather
+    /// than looped on: the profile that declared it is the thing to fix.
     fn tagged(&mut self, text: &str, opening: &str, closing: &str) -> Reads {
-        let mut reads = Reads::default();
-        let (mut outside, mut inside) = (String::new(), String::new());
-        let mut rest = text;
-        loop {
-            let (open, marker) = if self.tag_open {
-                (true, closing)
-            } else {
-                (false, opening)
+        if opening.is_empty() || closing.is_empty() {
+            return Reads {
+                text: Some(text.to_owned()),
+                reasoning: Vec::new(),
             };
-            let Some(at) = rest.find(marker) else {
-                if open {
-                    inside.push_str(rest);
-                } else {
-                    outside.push_str(rest);
-                }
-                break;
-            };
-            let (head, tail) = rest.split_at(at);
-            if open {
-                inside.push_str(head);
-            } else {
-                outside.push_str(head);
-            }
-            self.tag_open = !open;
-            rest = tail.get(marker.len()..).unwrap_or_default();
         }
-        reads.text = (!outside.is_empty()).then_some(outside);
-        reads.reasoning = (!inside.is_empty()).then_some(inside).into_iter().collect();
-        reads
+        let mut buffer = std::mem::take(&mut self.held);
+        buffer.push_str(text);
+        let (mut outside, mut inside) = (String::new(), String::new());
+        let mut rest = buffer.as_str();
+        loop {
+            let marker = if self.tag_open { closing } else { opening };
+            if let Some(at) = rest.find(marker) {
+                let (head, tail) = rest.split_at(at);
+                if self.tag_open {
+                    inside.push_str(head);
+                } else {
+                    outside.push_str(head);
+                }
+                self.tag_open = !self.tag_open;
+                rest = tail.get(marker.len()..).unwrap_or_default();
+            } else {
+                // The tail may be the beginning of the marker, split across
+                // chunks: hold back its longest suffix that is a prefix of it,
+                // and release the rest now.
+                let (ready, held) = split_partial(rest, marker);
+                if self.tag_open {
+                    inside.push_str(ready);
+                } else {
+                    outside.push_str(ready);
+                }
+                self.held.clear();
+                self.held.push_str(held);
+                break;
+            }
+        }
+        Reads {
+            text: (!outside.is_empty()).then_some(outside),
+            reasoning: (!inside.is_empty()).then_some(inside).into_iter().collect(),
+        }
     }
 }
 
-/// The reasoning a delta carries in a field of its own.
-fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Vec<String> {
-    let texts: Vec<String> = match format {
-        Some(ReasoningFormat::Field { name }) => opt_str(delta, name)
-            .map(ToOwned::to_owned)
-            .into_iter()
-            .collect(),
-        Some(ReasoningFormat::Structured { field }) => entries(delta, field, |_| true)
-            .filter_map(|block| opt_str(block, "text"))
-            .map(ToOwned::to_owned)
-            .collect(),
-        Some(ReasoningFormat::ContentBlocks { block_type }) => entries(delta, "content", |block| {
-            opt_str(block, "type") == Some(block_type.as_str())
+/// Splits `text` into the part that cannot be a marker prefix and the suffix
+/// that still could be.
+///
+/// The suffix is the longest one that is a proper prefix of `marker`: a whole
+/// marker would have been found by `find`, so only an incomplete one is held.
+fn split_partial<'a>(text: &'a str, marker: &str) -> (&'a str, &'a str) {
+    let longest = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(std::iter::once(text.len()))
+        .find(|at| {
+            text.get(*at..)
+                .is_some_and(|tail| !tail.is_empty() && marker.starts_with(tail))
         })
-        .filter_map(|block| opt_str(block, "text"))
-        .map(ToOwned::to_owned)
-        .collect(),
-        // The tags are the text itself, handled by `tagged`.
-        Some(ReasoningFormat::InlineTags { .. }) => Vec::new(),
-        None => opt_str(delta, "reasoning_content")
-            .or_else(|| opt_str(delta, "reasoning"))
-            .map(ToOwned::to_owned)
-            .into_iter()
-            .collect(),
-    };
-    texts.into_iter().filter(|text| !text.is_empty()).collect()
+        .unwrap_or(text.len());
+    text.split_at(longest)
+}
+
+/// What a delta carries: visible text, and reasoning.
+fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
+    match format {
+        Some(ReasoningFormat::Field { name }) => Reads {
+            text: opt_str(delta, name).map(ToOwned::to_owned),
+            reasoning: Vec::new(),
+        },
+        Some(ReasoningFormat::Structured { field }) => Reads {
+            text: None,
+            reasoning: entries(delta, field, |_| true)
+                .filter_map(|block| opt_str(block, "text"))
+                .filter(|text| !text.is_empty())
+                .map(ToOwned::to_owned)
+                .collect(),
+        },
+        Some(ReasoningFormat::ContentBlocks { block_type }) => {
+            let content = delta.get("content").and_then(Value::as_array);
+            let (reasoning, text): (Vec<_>, Vec<_>) = content
+                .into_iter()
+                .flatten()
+                .map(|block| {
+                    (
+                        opt_str(block, "type") == Some(block_type.as_str()),
+                        opt_str(block, "text").unwrap_or_default(),
+                    )
+                })
+                .filter(|(_, text)| !text.is_empty())
+                .fold(
+                    (Vec::new(), Vec::new()),
+                    |(mut reasoning, mut text), (is_reasoning, part)| {
+                        if is_reasoning {
+                            reasoning.push(part.to_owned());
+                        } else {
+                            text.push(part.to_owned());
+                        }
+                        (reasoning, text)
+                    },
+                );
+            Reads {
+                text: (!text.is_empty()).then(|| text.concat()),
+                reasoning,
+            }
+        }
+        Some(ReasoningFormat::InlineTags { .. }) => Reads::default(),
+        None => Reads {
+            text: opt_str(delta, "content").map(ToOwned::to_owned),
+            reasoning: opt_str(delta, "reasoning_content")
+                .or_else(|| opt_str(delta, "reasoning"))
+                .map(ToOwned::to_owned)
+                .into_iter()
+                .collect(),
+        },
+    }
 }
 
 /// The entries of the array at `field` that `keep` selects.
@@ -135,3 +194,7 @@ fn entries<'a>(
         .flatten()
         .filter(move |block| keep(block))
 }
+
+#[cfg(test)]
+#[path = "reasoning_tests.rs"]
+mod tests;

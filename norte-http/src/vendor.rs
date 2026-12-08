@@ -143,21 +143,36 @@ impl VendorProfile {
     ///
     /// [`Quirk::Host`] is always accepted: it is the host's own description of
     /// its transport, data the adapters ignore by definition, so no adapter has
-    /// to list it.
+    /// to list it. A quirk that carries data is checked by its variant, and the
+    /// adapter's predicate sees the value: a wire that only knows one field
+    /// name refuses the other.
     ///
     /// # Errors
     ///
-    /// Returns an error naming the first quirk that the adapter cannot apply.
+    /// Returns an error naming the first quirk that the adapter cannot apply,
+    /// and one for a second quirk of a variant already declared: two framings,
+    /// or two replay rules, describe contradictory wires, and choosing between
+    /// them by enum order would be a silent guess.
     pub fn validate_quirks(&self, supported: fn(&Quirk) -> bool) -> Result<()> {
-        if let Some(quirk) = self
-            .quirks
-            .iter()
-            .find(|quirk| !quirk.is_host() && !supported(quirk))
-        {
-            return Err(Error::InvalidInput(format!(
-                "quirk {quirk:?} is not applicable to wire {}",
-                self.wire
-            )));
+        let mut seen: Vec<std::mem::Discriminant<Quirk>> = Vec::new();
+        for quirk in &self.quirks {
+            if quirk.is_host() {
+                continue;
+            }
+            let variant = std::mem::discriminant(quirk);
+            if seen.contains(&variant) {
+                return Err(Error::InvalidInput(format!(
+                    "quirk {quirk:?} repeats a variant already declared on wire {}",
+                    self.wire
+                )));
+            }
+            seen.push(variant);
+            if !supported(quirk) {
+                return Err(Error::InvalidInput(format!(
+                    "quirk {quirk:?} is not applicable to wire {}",
+                    self.wire
+                )));
+            }
         }
         Ok(())
     }

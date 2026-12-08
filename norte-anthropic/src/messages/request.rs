@@ -86,8 +86,15 @@ pub(crate) fn build_with_quirks(
     } else {
         request.cache_boundaries.as_slice()
     };
-    let body =
-        build_body_with_boundaries(model, continuity, capabilities, request, stream, boundaries)?;
+    let body = build_body_with_boundaries(
+        model,
+        continuity,
+        capabilities,
+        request,
+        stream,
+        boundaries,
+        quirks,
+    )?;
     if omit_breakpoints && has_cache_control(&body) {
         return Err(Error::Capability {
             model: model.clone(),
@@ -136,6 +143,7 @@ fn build_body(
         request,
         stream,
         &request.cache_boundaries,
+        &Quirks::new(),
     )
 }
 
@@ -146,6 +154,7 @@ fn build_body_with_boundaries(
     request: &ModelRequest,
     stream: bool,
     boundaries: &[u32],
+    quirks: &Quirks,
 ) -> Result<Value> {
     if stream {
         request.params.validate()?;
@@ -163,13 +172,21 @@ fn build_body_with_boundaries(
         .messages
         .split_at(instructions.min(request.messages.len()));
     let system = system_blocks(leading, boundaries, ttl);
-    let messages = build_messages(continuity, &calls, rest, instructions, boundaries, ttl)?;
+    let messages = build_messages(
+        continuity,
+        &calls,
+        rest,
+        instructions,
+        boundaries,
+        ttl,
+        quirks,
+    )?;
     let tools = build_tools(model, &request.tools)?;
     let tool_choice = tool_choice(model, &request.tools, &request.params)?;
     let (thinking, output_config) = if stream {
         (
-            thinking_config(model, capabilities, request, max_tokens)?,
-            output_config(request),
+            thinking_config(model, capabilities, request, max_tokens, quirks)?,
+            output_config(request, quirks),
         )
     } else {
         (None, None)
@@ -203,7 +220,10 @@ fn build_body_with_boundaries(
 }
 
 /// The generation settings that are not sampling, when the request has any.
-fn output_config(request: &ModelRequest) -> Option<OutputConfig> {
+///
+/// The effort is the neutral name, or the one the wire's rename map gives it
+/// ([`Quirk::ReasoningEffortMap`]).
+fn output_config(request: &ModelRequest, quirks: &Quirks) -> Option<OutputConfig> {
     let effort = effort_name(request.reasoning);
     let format = request
         .params
@@ -213,7 +233,29 @@ fn output_config(request: &ModelRequest) -> Option<OutputConfig> {
             kind: OutputFormatKind::JsonSchema,
             schema: schema.clone(),
         });
-    (effort.is_some() || format.is_some()).then_some(OutputConfig { effort, format })
+    let spelled = effort.map(|name| rename(quirks, name));
+    (spelled.is_some() || format.is_some()).then_some(OutputConfig {
+        effort: spelled,
+        format,
+    })
+}
+
+/// The effort name as the wire spells it: the rename map's value, or the
+/// neutral name when the map has no entry for it.
+///
+/// The answer is owned because it may come from either the map (borrowed from
+/// `quirks`) or the neutral name (a constant): a single borrowed lifetime could
+/// not cover both.
+fn rename(quirks: &Quirks, name: &str) -> String {
+    quirks
+        .iter()
+        .find_map(|quirk| match quirk {
+            Quirk::ReasoningEffortMap(map) => Some(map),
+            _ => None,
+        })
+        .and_then(|map| map.get(name))
+        .cloned()
+        .unwrap_or_else(|| name.to_owned())
 }
 
 fn instruction_count(messages: &[Message]) -> usize {

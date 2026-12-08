@@ -33,17 +33,21 @@ pub(super) fn build_tools(model: &ModelRef, tools: &[ToolSpec]) -> Result<Vec<To
 pub(super) fn tool_result_block(
     calls: &CallIndex,
     result: &ToolResultPart,
+    quirks: &norte_http::Quirks,
 ) -> Result<ToolResultBlock> {
     Ok(ToolResultBlock {
         kind: ToolResultKind::ToolResult,
         tool_use_id: vendor_call(calls, result.call_id),
-        content: tool_result_content(result)?,
+        content: tool_result_content(result, quirks)?,
         is_error: result.is_error,
         cache_control: None,
     })
 }
 
-pub(super) fn tool_result_content(result: &ToolResultPart) -> Result<ToolResultContent> {
+pub(super) fn tool_result_content(
+    result: &ToolResultPart,
+    quirks: &norte_http::Quirks,
+) -> Result<ToolResultContent> {
     if result.parts.iter().any(|part| part.as_media().is_some()) {
         let mut blocks = Vec::new();
         let mut carries_text = false;
@@ -57,7 +61,7 @@ pub(super) fn tool_result_content(result: &ToolResultPart) -> Result<ToolResultC
                     blocks.push(Block::Text(text_block(&refusal.text)));
                     carries_text = true;
                 }
-                Part::Media(media) => blocks.push(media_block(media)?),
+                Part::Media(media) => blocks.push(media_block(media, quirks)?),
                 _ => {}
             }
         }
@@ -81,7 +85,14 @@ pub(super) fn tool_result_content(result: &ToolResultPart) -> Result<ToolResultC
     Ok(ToolResultContent::Text(text))
 }
 
-pub(super) fn media_block(media: &MediaPart) -> Result<Block> {
+pub(super) fn media_block(media: &MediaPart, quirks: &norte_http::Quirks) -> Result<Block> {
+    if quirks.contains(&norte_http::Quirk::MediaByReference)
+        && matches!(media.source, MediaSource::Inline(_))
+    {
+        return Err(Error::InvalidInput(
+            "anthropic: this wire takes media by reference, not inline bytes".to_owned(),
+        ));
+    }
     let source = media_source(media)?;
     Ok(match media.kind {
         MediaKind::Image => Block::Image(ImageBlock {

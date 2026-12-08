@@ -15,7 +15,9 @@ use crate::WIRE_CONVERSE;
 /// The TTL a breakpoint may carry: the two lifetimes the wire documents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CacheTtl {
+    /// The default lifetime, five minutes.
     FiveMinutes,
+    /// One hour, for a prefix reused less often.
     OneHour,
 }
 

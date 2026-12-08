@@ -217,7 +217,7 @@ jobs:
         run: cargo fuzz build
       - name: Smoke-run every target
         run: |
-          for target in anthropic_messages openai_responses openai_chat gemini_generate sse; do
+          for target in anthropic_messages openai_responses openai_chat gemini_generate bedrock_eventstream bedrock_converse_events sse; do
             cargo fuzz run "$target" -- -runs=20000 -max_total_time=30
           done
 

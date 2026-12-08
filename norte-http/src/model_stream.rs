@@ -54,7 +54,7 @@ where
                             provider_response_id: None,
                         });
                     }
-                    if has_transport_metadata && event.payload().is_empty() {
+                    if has_transport_metadata && event.is_empty() {
                         Ok(Vec::new())
                     } else {
                         decode(&event).map_err(|error| {
@@ -173,7 +173,7 @@ mod tests {
             source(&["ignored", "text"]),
             Ending::default(),
             move |event| {
-                Ok(if event.payload() == "text" {
+                Ok(if event.data == "text" {
                     batch.clone()
                 } else {
                     Vec::new()
@@ -196,7 +196,7 @@ mod tests {
             source(&["finish", "usage"]),
             Ending::default(),
             move |event| {
-                Ok(if event.payload() == "finish" {
+                Ok(if event.data == "finish" {
                     vec![finish.clone(), usage.clone()]
                 } else {
                     vec![usage.clone()]

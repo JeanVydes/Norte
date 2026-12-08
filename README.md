@@ -108,6 +108,7 @@ models for tests.
 | [`norte-openai`](norte-openai/) | OpenAI Responses and Chat Completions adapters. |
 | [`norte-anthropic`](norte-anthropic/) | Anthropic Messages adapter. |
 | [`norte-gemini`](norte-gemini/) | Google Gemini adapter. |
+| [`norte-bedrock`](norte-bedrock/) | Amazon Bedrock Converse adapter. |
 | [`norte-http`](norte-http/) | Shared HTTP transport and vendor profiles. |
 | [`norte-tools`](norte-tools/) | Optional built-in tools. |
 | [`norte-mcp`](norte-mcp/) | Optional MCP client integration. |

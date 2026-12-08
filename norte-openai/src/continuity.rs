@@ -135,34 +135,14 @@ impl ContinuityAdapter for OpenAiContinuity {
         if token.family != self.family {
             return ReplayDecision::Drop;
         }
+        // Two questions, answered separately: may this material go to that
+        // model at all, and does this conversation need its reasoning back.
+        // A wire that needs reasoning cannot make a token from another model
+        // compatible, so the scope decides first.
         match ReplayDecision::default_for(target, token) {
             ReplayDecision::Replay => ReplayDecision::Replay,
             _ if mid_tool_loop(history) => ReplayDecision::Block(BLOCK_REASON.to_owned()),
-            // A wire that needs its reasoning back keeps a token this one would
-            // drop, as long as the reason it was not replayable is the model,
-            // not a broken loop.
-            _ if self.reasoning_is_needed(history) => ReplayDecision::Replay,
             _ => ReplayDecision::Drop,
-        }
-    }
-}
-
-impl OpenAiContinuity {
-    /// Whether this wire needs the reasoning of `history` replayed, by the rule
-    /// its quirk declares.
-    fn reasoning_is_needed(&self, history: &[Message]) -> bool {
-        let carries_tool_call = history
-            .iter()
-            .any(|message| message.role == norte_core::Role::Assistant && message.has_tool_calls());
-        let has_tools = history.iter().any(norte_core::Message::has_tool_calls);
-        match self.replay {
-            None | Some(norte_http::ReasoningReplay::Never) => false,
-            Some(norte_http::ReasoningReplay::ToolCallTurns) => carries_tool_call,
-            Some(norte_http::ReasoningReplay::CurrentTurn) => history
-                .last()
-                .is_some_and(norte_core::Message::has_tool_calls),
-            Some(norte_http::ReasoningReplay::AllAssistantTurns) => true,
-            Some(norte_http::ReasoningReplay::AllAssistantTurnsWhenToolsPresent) => has_tools,
         }
     }
 }

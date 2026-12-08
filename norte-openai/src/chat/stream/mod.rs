@@ -29,6 +29,9 @@ mod usage;
 const REASONING_INDEX: u32 = 0;
 const TEXT_INDEX: u32 = 1;
 const REFUSAL_INDEX: u32 = 2;
+/// Where opaque reasoning blocks start: past the text, refusal and tool slots,
+/// so a block never shares an index with them.
+const OPAQUE_BASE: u32 = 10_000;
 
 /// Maps the vendor `SSE` stream into core stream events.
 ///
@@ -53,7 +56,10 @@ struct Decoder {
     /// Where the vendor keeps opaque material of a tool call, if it keeps any.
     continuity_path: Option<String>,
     reasoning: ReasoningReader,
-    reasoning_started: bool,
+    /// The reasoning part indices already opened, so each one starts once.
+    started: std::collections::BTreeSet<u32>,
+    /// The next free index for an opaque reasoning block.
+    next_block: u32,
     tools: ToolCalls,
     audio: AudioStream,
     usage: UsageReader,
@@ -71,7 +77,8 @@ impl Decoder {
             usage: UsageReader::new(quirks),
             continuity,
             continuity_path,
-            reasoning_started: false,
+            started: std::collections::BTreeSet::new(),
+            next_block: OPAQUE_BASE,
             audio: AudioStream::default(),
         }
     }
@@ -117,6 +124,11 @@ impl Decoder {
     /// an encrypted block still produced reasoning, and the continuity has to
     /// hang off a part or the accumulator drops it at the end.
     ///
+    /// Each block gets a part index of its own. A block is independent material
+    /// with its own id and signature, so sharing one index would make each block
+    /// overwrite the one before it in the token; one index each is what keeps all
+    /// of them, in order.
+    ///
     /// # Errors
     ///
     /// Returns a codec error when a continuity fragment cannot be built.
@@ -127,39 +139,46 @@ impl Decoder {
                 text,
             });
         }
-        let opaque = !reads.opaque.is_empty();
         for text in reads.reasoning {
-            self.start_reasoning(events, ReasoningVisibility::Full);
+            self.start_reasoning(events, REASONING_INDEX, ReasoningVisibility::Full);
             events.push(StreamEvent::ReasoningDelta {
                 index: REASONING_INDEX,
                 text,
             });
         }
-        if opaque {
+        for block in reads.opaque {
             // Encrypted or structured material is not text a reader can see:
             // it is reasoning the vendor redacted, and it says so.
-            self.start_reasoning(events, ReasoningVisibility::Redacted);
-        }
-        for block in reads.opaque {
+            let index = self.next_block_index();
+            self.start_reasoning(events, index, ReasoningVisibility::Redacted);
             events.push(StreamEvent::Continuity {
-                index: REASONING_INDEX,
+                index,
                 fragment: self.continuity.fragment(&block)?,
             });
         }
         Ok(())
     }
 
-    /// Opens the reasoning part once, with the visibility the first content
-    /// has.
-    fn start_reasoning(&mut self, events: &mut Vec<StreamEvent>, visibility: ReasoningVisibility) {
-        if self.reasoning_started {
+    /// The next free index for an opaque reasoning block: past the text and
+    /// tool indices, so a block never shares a slot with either.
+    fn next_block_index(&mut self) -> u32 {
+        let index = self.next_block;
+        self.next_block = self.next_block.saturating_add(1);
+        index
+    }
+
+    /// Opens a reasoning part once per index, with the visibility its first
+    /// content has.
+    fn start_reasoning(
+        &mut self,
+        events: &mut Vec<StreamEvent>,
+        index: u32,
+        visibility: ReasoningVisibility,
+    ) {
+        if !self.started.insert(index) {
             return;
         }
-        self.reasoning_started = true;
-        events.push(StreamEvent::ReasoningStart {
-            index: REASONING_INDEX,
-            visibility,
-        });
+        events.push(StreamEvent::ReasoningStart { index, visibility });
     }
 
     /// Releases what the reasoning reader held back for a marker that never

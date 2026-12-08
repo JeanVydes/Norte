@@ -89,6 +89,19 @@ pub(super) fn accumulate(
     accumulator.finish()
 }
 
+/// The events of a stream decoded under `quirks`.
+pub(super) async fn drain_with(
+    data: &[&str],
+    quirks: &norte_http::Quirks,
+) -> norte_core::Result<Vec<StreamEvent>> {
+    let mut stream = decode_with(stream_of(data), quirks)?;
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event?);
+    }
+    Ok(events)
+}
+
 pub(super) fn stream_of(data: &[&str]) -> SseStream {
     let events: Vec<std::result::Result<SseEvent, norte_core::Error>> = data
         .iter()

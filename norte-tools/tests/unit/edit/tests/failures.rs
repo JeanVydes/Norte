@@ -1,6 +1,5 @@
 //! One behaviour of the edit executor, with the cases that pin it.
 
-use super::super::*;
 use super::shared::*;
 
 #[tokio::test]

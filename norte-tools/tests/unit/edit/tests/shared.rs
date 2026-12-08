@@ -1,7 +1,9 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::super::*;
+
+pub(super) use norte_core::Part;
 
 pub(super) const SOURCE: &str = concat!(
     "use std::fmt;\n",

@@ -290,7 +290,3 @@ impl HttpTransport for HttpClient {
 #[cfg(test)]
 #[path = "../tests/unit/client_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/client/transport_tests.rs"]
-mod transport_tests;

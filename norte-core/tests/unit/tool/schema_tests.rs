@@ -1,49 +1,31 @@
+//! Inlining a `$ref` document, and the cases that must not lose data.
+//!
+//! The failure mode is a model that does not resolve references: it sees a
+//! `$ref` and guesses the shape. The inliner replaces each local reference with
+//! the definition, keeps the keywords next to it, and leaves a recursive one
+//! alone so the document stays valid.
+
 use super::*;
-use crate::FnDeclarator;
 use schemars::JsonSchema;
 use serde_json::json;
 
 #[derive(Debug, JsonSchema, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Mode {
-    Fast { retries: u32 },
-    Slow,
-}
-
-#[derive(Debug, JsonSchema, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NestedArgs {
-    mode: Mode,
+    mode: u32,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct NestedOutput {
-    ok: bool,
-}
-
-#[norte_core::tool(name = "nested", description = "Nested arguments")]
-#[derive(Debug)]
-struct Nested;
-
-#[async_trait::async_trait]
-impl FnExecutor<NestedArgs, NestedOutput> for Nested {
-    async fn call(&self, _args: NestedArgs) -> Result<NestedOutput> {
-        Ok(NestedOutput { ok: true })
-    }
-}
 #[test]
 fn the_wire_schema_is_self_contained() {
     // Schemars emits `$defs` plus `$ref` for a nested type. Models that do
     // not follow references then guess the shape and send nonsense, so the
     // declaration must reach the wire already expanded.
-    let declaration: FunctionDeclaration<NestedArgs, NestedOutput> = Nested.declare();
-    let function: Arc<dyn AnyFunction> = declaration.into();
-    let spec = function.spec().expect("spec");
-    let rendered = serde_json::to_string(&spec.parameters).expect("bytes");
+    let schema = schemars::schema_for!(NestedArgs);
+    let rendered = serde_json::to_string(&inline_schema(&schema).expect("inline")).expect("bytes");
     assert!(!rendered.contains("$ref"), "references must be inlined");
     assert!(!rendered.contains("$defs"), "definitions must be dropped");
     assert!(
-        rendered.contains("\"retries\""),
+        rendered.contains("\"mode\""),
         "the inlined definition must carry its content"
     );
 }

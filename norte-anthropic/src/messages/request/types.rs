@@ -11,9 +11,10 @@
 //! carry. Those travel as [`Block::Vendor`], the one documented remainder
 //! variant of an open-ended block list.
 
-use norte_core::ToolChoice;
 use serde::Serialize;
 use serde_json::Value;
+
+use super::{CacheControl, OutputConfig, ToolChoiceBody};
 
 /// The body of one `POST /v1/messages`.
 #[derive(Clone, Debug, Serialize)]
@@ -186,22 +187,6 @@ pub(crate) enum MediaSourceBlock {
     File { file_id: String },
 }
 
-/// A cache breakpoint.
-#[derive(Clone, Copy, Debug, Serialize)]
-pub(crate) struct CacheControl {
-    #[serde(rename = "type")]
-    pub kind: CacheControlKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ttl: Option<&'static str>,
-}
-
-/// The only breakpoint kind the API has.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CacheControlKind {
-    Ephemeral,
-}
-
 /// The `thinking` object: which of the two thinking APIs the request selects.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -224,60 +209,6 @@ pub(crate) enum ThinkingDisplay {
     Summarized,
 }
 
-/// The `tool_choice` of a request: a tagged object, not a string, and the only
-/// wire of the four with `disable_parallel_tool_use`.
-#[derive(Clone, Debug, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub(crate) enum ToolChoiceBody {
-    Auto {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        disable_parallel_tool_use: Option<bool>,
-    },
-    None {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        disable_parallel_tool_use: Option<bool>,
-    },
-    Any {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        disable_parallel_tool_use: Option<bool>,
-    },
-    Tool {
-        name: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        disable_parallel_tool_use: Option<bool>,
-    },
-}
-
-impl ToolChoiceBody {
-    /// The choice for `choice`, with `disable_parallel_tool_use` set when the
-    /// request asked for it.
-    pub(crate) fn new(
-        choice: &ToolChoice,
-        name: Option<String>,
-        disable_parallel: bool,
-    ) -> Option<Self> {
-        let parallel = disable_parallel.then_some(true);
-        match choice {
-            ToolChoice::Auto => Some(Self::Auto {
-                disable_parallel_tool_use: parallel,
-            }),
-            ToolChoice::None => Some(Self::None {
-                disable_parallel_tool_use: parallel,
-            }),
-            ToolChoice::Required => Some(Self::Any {
-                disable_parallel_tool_use: parallel,
-            }),
-            ToolChoice::Tool(_) => Some(Self::Tool {
-                name: name?,
-                disable_parallel_tool_use: parallel,
-            }),
-            // A variant a future core adds: the vendor's default is the only
-            // honest answer, not a guess at what it meant.
-            _ => None,
-        }
-    }
-}
-
 /// A tool declaration, verbatim: a function's schema or the vendor's own.
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
@@ -292,26 +223,4 @@ pub(crate) struct FunctionTool {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
-}
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct OutputConfig {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub format: Option<OutputFormat>,
-}
-
-/// The structured-output request.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct OutputFormat {
-    #[serde(rename = "type")]
-    pub kind: OutputFormatKind,
-    pub schema: Value,
-}
-
-/// The structured-output spelling this wire has.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum OutputFormatKind {
-    JsonSchema,
 }

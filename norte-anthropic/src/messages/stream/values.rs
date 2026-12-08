@@ -1,9 +1,12 @@
 //! Decoding of the values a Messages stream event carries: citations and usage.
 
-use super::{
+use norte_core::{
     Citation, CitationSource, Error, FinishReason, ProviderError, ProviderErrorKind, StreamEvent,
-    Usage, Value, VendorUsage, opt_str,
+    Usage, VendorUsage,
 };
+use serde_json::Value;
+
+use crate::json::opt_str;
 
 /// Extracts the citations a text block already carries at its start.
 pub(super) fn block_citations(index: u32, block: &Value) -> Vec<StreamEvent> {
@@ -182,6 +185,15 @@ pub(super) fn stream_error(value: &Value) -> Error {
     Error::provider(provider)
 }
 
+#[cfg(feature = "fuzz")]
+use norte_core::Result;
+
+#[cfg(feature = "fuzz")]
+use crate::continuity::AnthropicContinuity;
+
+#[cfg(feature = "fuzz")]
+use super::decoder::Decoder;
+
 /// A stateful entry point the `fuzz` crate drives with arbitrary `SSE` payloads.
 ///
 /// Enabled by the `fuzz` feature. It is not part of the supported API.
@@ -197,7 +209,7 @@ impl FuzzMessages {
     #[must_use]
     pub fn new(continuity: AnthropicContinuity) -> Self {
         Self {
-            decoder: Decoder::new(continuity),
+            decoder: Decoder::new(continuity, &norte_http::Quirks::new()),
         }
     }
 

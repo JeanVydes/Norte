@@ -1,99 +1,10 @@
 //! Flattening a JSON Schema so a tool's declaration is self-contained.
 
+use super::inline::inline_schema;
 use super::{
     Arc, Debug, DeserializeOwned, Error, FnExecutor, ModelRef, Result, Schema, Serialize, ToolArgs,
     ToolContext, ToolKind, ToolName, ToolOutput, Value,
 };
-
-/// Expands a schemars document into a self-contained one.
-///
-/// Every local `$ref` is replaced by the definition it points at and the
-/// definition block is dropped, so a model that does not resolve references
-/// still sees the whole shape — the failure mode is a model sending a string
-/// where the object belongs. Keywords sitting next to a `$ref` (a `default`,
-/// say) are kept.
-///
-/// A reference that cannot be inlined — an unknown name, or a type that is
-/// recursive and therefore infinite — is left alone, and then the definition
-/// block stays so the document remains valid.
-fn inline_schema(schema: &Schema) -> Result<Value> {
-    let value = serde_json::to_value(schema)?;
-    let mut expanded = expand_refs(&value, &value, &mut Vec::new());
-    if !has_ref(&expanded) {
-        if let Some(object) = expanded.as_object_mut() {
-            object.remove("$defs");
-            object.remove("definitions");
-        }
-    }
-    Ok(expanded)
-}
-
-/// Recursively replaces a local reference with the definition it points at,
-/// keeping any sibling keywords. `open` holds the references currently being
-/// expanded, which is how a recursive type terminates instead of looping
-/// forever.
-fn expand_refs(value: &Value, root: &Value, open: &mut Vec<String>) -> Value {
-    match value {
-        Value::Object(object) => {
-            if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
-                if !open.iter().any(|entry| entry == reference) {
-                    if let Some(target) = lookup(root, reference) {
-                        open.push(reference.to_owned());
-                        let mut resolved = expand_refs(target, root, open);
-                        open.pop();
-                        if let Some(fields) = resolved.as_object_mut() {
-                            for (key, sibling) in object {
-                                if key != "$ref" {
-                                    fields.insert(key.clone(), expand_refs(sibling, root, open));
-                                }
-                            }
-                        }
-                        return resolved;
-                    }
-                }
-            }
-            Value::Object(
-                object
-                    .iter()
-                    .map(|(key, item)| (key.clone(), expand_refs(item, root, open)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| expand_refs(item, root, open))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
-/// Resolves a local reference such as `#/$defs/CommandLine` against the
-/// document. Both spellings of the definition block are honoured: `$defs`, what
-/// schemars emits, and `definitions`, what a draft-07 document such as an MCP
-/// server's input schema may publish. Anything else (a remote reference, `#`
-/// itself) resolves to nothing and is left alone.
-fn lookup<'a>(root: &'a Value, reference: &str) -> Option<&'a Value> {
-    let (block, name) = reference
-        .strip_prefix("#/$defs/")
-        .map(|name| ("$defs", name))
-        .or_else(|| {
-            reference
-                .strip_prefix("#/definitions/")
-                .map(|name| ("definitions", name))
-        })?;
-    root.get(block)?.get(name)
-}
-
-/// Whether any `$ref` survived expansion.
-fn has_ref(value: &Value) -> bool {
-    match value {
-        Value::Object(object) => object.contains_key("$ref") || object.values().any(has_ref),
-        Value::Array(items) => items.iter().any(has_ref),
-        _ => false,
-    }
-}
 
 /// Everything the engine and adapters need to know about one tool.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -383,23 +294,3 @@ where
         Arc::new(declaration)
     }
 }
-
-/// Declares a typed tool as a `FunctionDeclaration`.
-#[macro_export]
-macro_rules! declare_function {
-    ($name:expr, $description:expr, $args:ty, $result:ty, $executor:expr) => {
-        $crate::FunctionDeclaration::new($name, $description, ::std::sync::Arc::new($executor))
-    };
-}
-
-/// Declares a rich tool as a `ToolDeclaration`.
-#[macro_export]
-macro_rules! declare_tool {
-    ($name:expr, $description:expr, $args:ty, $executor:expr) => {
-        $crate::ToolDeclaration::new($name, $description, ::std::sync::Arc::new($executor))
-    };
-}
-
-#[cfg(test)]
-#[path = "../../tests/unit/tool/schema_tests.rs"]
-mod tests;

@@ -259,6 +259,7 @@ pub enum StructuredOutputMode {
 
 mod builder;
 mod descriptor;
+mod request;
 
 pub use builder::*;
 pub use descriptor::*;

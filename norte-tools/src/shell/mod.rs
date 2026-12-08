@@ -41,19 +41,24 @@ use norte_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::time::timeout as with_timeout;
 
 mod capture;
 mod decode;
+mod detached;
 mod exec;
 mod redact;
 mod waiting;
 
+mod limits;
+mod renderer;
 mod types;
 
-pub use types::{ShellCode, ShellOutput, ShellRequest};
+pub use limits::ShellLimits;
+pub use renderer::{PlainShellRenderer, ShellRenderer};
+pub use types::{DEFAULT_SHELL, ShellCode, ShellOutput, ShellRequest};
 mod audit;
 mod process;
 mod results;
@@ -68,121 +73,6 @@ pub use runner::{CommandRunner, GroupTerminator, LocalRunner, Spawned, Terminato
 use capture::{Captured, Decode, Decoded, SharedCapture, StreamReader, StreamRole};
 use decode::{Clock, decode};
 use redact::{redact, redact_bytes, redact_value};
-
-/// The shell [`ShellRequest::shell`] runs with unless it names another one.
-pub const DEFAULT_SHELL: &str = "sh";
-
-/// The shell a [`ShellRequest::shell`] field gets when it is omitted.
-fn default_shell() -> String {
-    DEFAULT_SHELL.to_owned()
-}
-
-/// What a redacted secret becomes in output, progress and the audit record.
-const REDACTED: &[u8] = b"[redacted]";
-
-/// How much one read from a pipe asks for.
-const READ_BUFFER: usize = 8192;
-
-/// Packs a [`ShellOutput`] into the text and structure the model receives.
-pub trait ShellRenderer: Send + Sync {
-    /// Packs `output` into the text the model receives.
-    fn render(&self, output: &ShellOutput) -> String;
-}
-
-/// The default context renderer: enough for a model to decide what to do next.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PlainShellRenderer;
-
-impl ShellRenderer for PlainShellRenderer {
-    fn render(&self, output: &ShellOutput) -> String {
-        use std::fmt::Write as _;
-
-        let mut rendered = String::new();
-        let _ = writeln!(rendered, "code: {:?}", output.code);
-        let _ = writeln!(rendered, "exit_code: {:?}", output.exit_code);
-        if let Some(signal) = output.signal {
-            let _ = writeln!(rendered, "signal: {signal}");
-        }
-        let _ = writeln!(rendered, "duration_ms: {}", output.duration_ms);
-        let _ = writeln!(rendered, "bytes_read: {}", output.bytes_read);
-        if output.truncated {
-            rendered.push_str("truncated: true\n");
-        }
-        if let Some(cwd) = &output.cwd {
-            let _ = writeln!(rendered, "cwd: {}", cwd.display());
-        }
-        if let Some(reason) = &output.reason {
-            let _ = writeln!(rendered, "reason: {reason}");
-        }
-        if !output.stdout.is_empty() {
-            rendered.push_str("stdout:\n");
-            rendered.push_str(&output.stdout);
-            if !output.stdout.ends_with('\n') {
-                rendered.push('\n');
-            }
-        }
-        if !output.stderr.is_empty() {
-            rendered.push_str("stderr:\n");
-            rendered.push_str(&output.stderr);
-            if !output.stderr.ends_with('\n') {
-                rendered.push('\n');
-            }
-        }
-        if let Some(summary) = &output.summary {
-            rendered.push_str("summary:\n");
-            rendered.push_str(summary);
-        }
-        rendered
-    }
-}
-
-/// The host's bounds for every invocation: the executor's answers to "how long
-/// may this run", "how much may it write" and "how long do I wait for the pipes
-/// once it is gone".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShellLimits {
-    /// Used when the request does not ask for a time bound.
-    pub default_timeout: Duration,
-    /// Ceiling for a request's `timeout_ms`.
-    pub max_timeout: Duration,
-    /// Whether a request of `0` is granted, meaning no bound at all.
-    ///
-    /// On by default. A call with no bound cannot be told from a hung one by
-    /// whoever is waiting, so a host that needs that distinction turns this off
-    /// and every zero gets the host's default bound. The process stays the
-    /// host's to kill: the group guard, the cancellation token and the detach
-    /// token reach it exactly as they do a bounded call.
-    pub allow_indefinite: bool,
-    /// How long a signalled process group has to leave before it is killed.
-    pub grace: Duration,
-    /// How long to wait for the output pipes once the process has been reaped.
-    /// A process that leaves a child holding them cannot stall the call.
-    pub drain: Duration,
-    /// Bytes kept per stream, and the ceiling for a request's
-    /// `max_output_bytes`.
-    pub max_output_bytes: usize,
-    /// Bytes of each stream (and of the summary) that reach the model; what is
-    /// left out is elided around both ends with a marker.
-    pub max_model_bytes: usize,
-    /// Bytes of the *last* output kept for the summary's tail, whatever
-    /// [`Self::max_output_bytes`] kept at the front.
-    pub tail_bytes: usize,
-}
-
-impl Default for ShellLimits {
-    fn default() -> Self {
-        Self {
-            default_timeout: Duration::from_secs(120),
-            max_timeout: Duration::from_secs(600),
-            allow_indefinite: true,
-            grace: Duration::from_secs(2),
-            drain: Duration::from_secs(2),
-            max_output_bytes: 1024 * 1024,
-            max_model_bytes: 32 * 1024,
-            tail_bytes: 64 * 1024,
-        }
-    }
-}
 
 /// The flagship tool of the default suite: a production-grade command executor.
 ///
@@ -362,87 +252,13 @@ impl ShellTool {
         command
     }
 
-    /// The answer to a call that was detached while it ran.
-    ///
-    /// It reports what has arrived, not what the process will produce: the
-    /// process is still alive and its output belongs to whoever detached it.
-    /// The exit status is absent because there is none yet — the call did not
-    /// end, it was let go of.
-    #[allow(clippy::too_many_arguments)]
-    fn detached_output(
-        &self,
-        request: &ShellRequest,
-        snapshot: &(Arc<Mutex<Captured>>, Arc<Mutex<Captured>>),
-        cap: usize,
-        clock: &Clock,
-        command_line: &str,
-    ) -> Result<ToolOutput> {
-        let stdout = lock_or_recover(&snapshot.0).clone();
-        let stderr = lock_or_recover(&snapshot.1).clone();
-        // A detached call does not report the merged view: its reader is still
-        // writing into it, and two streams reported apart say more than one
-        // that is still filling up.
-        let merged = None;
-        let decoded = decode(&Decode {
-            request,
-            stdout: &stdout,
-            stderr: &stderr,
-            merged: merged.as_ref(),
-            cap,
-            budget: self.limits.max_model_bytes,
-        });
-        let mut output_hash = decoded.stdout.as_bytes().to_vec();
-        output_hash.extend_from_slice(decoded.stderr.as_bytes());
-        let output = ShellOutput {
-            code: ShellCode::Detached,
-            exit_code: None,
-            signal: None,
-            stdout: decoded.stdout,
-            stderr: decoded.stderr,
-            duration_ms: clock.elapsed_ms(),
-            bytes_read: decoded.bytes_read,
-            truncated: decoded.truncated,
-            cwd: request.cwd.clone(),
-            summary: decoded.summary,
-            reason: Some(
-                "the caller stopped waiting; the process is still running and what it \
-                 writes from now on is not part of this result"
-                    .to_owned(),
-            ),
-            request_digest: clock.digest,
-            output_hash: Digest::of(&output_hash),
-            started_at: clock.started_at,
-            ended_at: Utc::now(),
-        };
-        self.report(&output, command_line)
-    }
-
     fn report(&self, output: &ShellOutput, command_line: &str) -> Result<ToolOutput> {
         audit(output, command_line);
         render(&*self.renderer, output)
     }
 }
 
-impl Default for ShellTool {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait::async_trait]
-impl FnExecutor<ShellRequest, ToolOutput> for ShellTool {
-    async fn call(&self, request: ShellRequest) -> Result<ToolOutput> {
-        self.run(&ToolContext::new(), &request).await
-    }
-
-    async fn call_with_context(
-        &self,
-        context: &ToolContext,
-        request: ShellRequest,
-    ) -> Result<ToolOutput> {
-        self.run(context, &request).await
-    }
-}
+mod tool;
 
 #[cfg(test)]
 #[path = "../../tests/unit/shell/tests/mod.rs"]

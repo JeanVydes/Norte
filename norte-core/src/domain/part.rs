@@ -2,8 +2,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::domain::continuity::ContinuityToken;
-use crate::domain::media::{MediaPart, MediaSource};
-use crate::id::{BlobId, CallId, ProviderId, ToolName};
+use crate::domain::media::MediaPart;
+use crate::id::{CallId, ToolName};
+
+pub use crate::domain::citation::{Citation, CitationSource};
+
+mod access;
 
 /// How much of a model's reasoning the provider made available.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,72 +22,6 @@ pub enum ReasoningVisibility {
     Redacted,
     /// The provider returned no reasoning for this part.
     Omitted,
-}
-
-/// Where a citation's source lives.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum CitationSource {
-    /// A URL.
-    Url(String),
-    /// Bytes held in the blob store.
-    Blob(BlobId),
-    /// A file the provider holds.
-    ProviderFile {
-        /// The provider that holds the file.
-        provider: ProviderId,
-        /// The provider's id for the file.
-        file_id: String,
-    },
-    /// A character range in the cited document, `start` included and `end`
-    /// excluded.
-    Range {
-        /// The first character of the range.
-        start: u32,
-        /// One past the last character of the range.
-        end: u32,
-    },
-    /// A vendor citation the neutral model does not structure; the payload is the
-    /// vendor's own citation object, kept so attribution survives without a
-    /// lossy guess.
-    Extension {
-        /// The vendor's namespace.
-        namespace: String,
-        /// The vendor's citation object, kept verbatim.
-        data: Value,
-    },
-}
-
-/// A provider-neutral reference attached to text.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Citation {
-    /// Where the citation points.
-    pub source: CitationSource,
-    /// A display title, where the provider gives one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-impl Citation {
-    /// How many bytes this citation holds, for a stream's memory budget.
-    ///
-    /// Every variant is counted: a URL is as real as a title, a provider file
-    /// names two strings, and an extension keeps the vendor's whole object.
-    #[must_use]
-    pub fn held(&self) -> usize {
-        let source = match &self.source {
-            CitationSource::Url(url) => url.len(),
-            CitationSource::Blob(_) => std::mem::size_of::<BlobId>(),
-            CitationSource::ProviderFile { provider, file_id } => {
-                provider.as_str().len().saturating_add(file_id.len())
-            }
-            CitationSource::Range { .. } => std::mem::size_of::<(u32, u32)>(),
-            CitationSource::Extension { namespace, data } => {
-                namespace.len().saturating_add(data.to_string().len())
-            }
-        };
-        source.saturating_add(self.title.as_deref().map_or(0, str::len))
-    }
 }
 
 /// A run of text in a message.
@@ -255,156 +193,4 @@ pub enum Part {
     Refusal(RefusalPart),
     /// A block the neutral model does not structure.
     Extension(ExtensionPart),
-}
-
-impl Part {
-    /// A text part.
-    #[must_use]
-    pub fn text(text: impl Into<String>) -> Self {
-        Self::Text(TextPart::new(text))
-    }
-
-    /// The text of a text, reasoning or refusal part.
-    #[must_use]
-    pub fn as_text(&self) -> Option<&str> {
-        match self {
-            Part::Text(text) => Some(&text.text),
-            Part::Reasoning(reasoning) => Some(&reasoning.text),
-            Part::Refusal(refusal) => Some(&refusal.text),
-            Part::ToolCall(_)
-            | Part::ToolResult(_)
-            | Part::Media(_)
-            | Part::ProviderToolCall(_)
-            | Part::ProviderToolResult(_)
-            | Part::Extension(_) => None,
-        }
-    }
-
-    /// The part, when it is a call to a host tool.
-    #[must_use]
-    pub fn as_tool_call(&self) -> Option<&ToolCallPart> {
-        match self {
-            Part::ToolCall(call) => Some(call),
-            Part::Text(_)
-            | Part::Reasoning(_)
-            | Part::Refusal(_)
-            | Part::ToolResult(_)
-            | Part::Media(_)
-            | Part::ProviderToolCall(_)
-            | Part::ProviderToolResult(_)
-            | Part::Extension(_) => None,
-        }
-    }
-
-    /// The part, when it is the result of a host tool call.
-    #[must_use]
-    pub fn as_tool_result(&self) -> Option<&ToolResultPart> {
-        match self {
-            Part::ToolResult(result) => Some(result),
-            Part::Text(_)
-            | Part::Reasoning(_)
-            | Part::Refusal(_)
-            | Part::ToolCall(_)
-            | Part::Media(_)
-            | Part::ProviderToolCall(_)
-            | Part::ProviderToolResult(_)
-            | Part::Extension(_) => None,
-        }
-    }
-
-    /// The part, when it is media.
-    #[must_use]
-    pub fn as_media(&self) -> Option<&MediaPart> {
-        match self {
-            Part::Media(media) => Some(media),
-            Part::Text(_)
-            | Part::Reasoning(_)
-            | Part::Refusal(_)
-            | Part::ToolCall(_)
-            | Part::ToolResult(_)
-            | Part::ProviderToolCall(_)
-            | Part::ProviderToolResult(_)
-            | Part::Extension(_) => None,
-        }
-    }
-
-    /// The continuity token the part carries, when it carries one.
-    #[must_use]
-    pub fn continuity(&self) -> Option<&ContinuityToken> {
-        match self {
-            Part::Text(part) => part.continuity.as_ref(),
-            Part::Reasoning(part) => part.continuity.as_ref(),
-            Part::ToolCall(part) => part.continuity.as_ref(),
-            Part::ProviderToolCall(part) => part.continuity.as_ref(),
-            Part::ProviderToolResult(part) => part.continuity.as_ref(),
-            Part::Media(_) | Part::ToolResult(_) | Part::Refusal(_) | Part::Extension(_) => None,
-        }
-    }
-
-    /// Whether this part carries media bytes that must be checked against the
-    /// inline threshold.
-    #[must_use]
-    pub fn inline_media_len(&self) -> usize {
-        match self {
-            Part::Media(media) => media.inline_len(),
-            Part::Text(_)
-            | Part::Reasoning(_)
-            | Part::Refusal(_)
-            | Part::ToolCall(_)
-            | Part::ToolResult(_)
-            | Part::ProviderToolCall(_)
-            | Part::ProviderToolResult(_)
-            | Part::Extension(_) => 0,
-        }
-    }
-
-    /// The same part with its continuity token removed, used when an adapter
-    /// decides the token cannot be replayed.
-    #[must_use]
-    pub fn without_continuity(self) -> Self {
-        match self {
-            Part::Text(mut part) => {
-                part.continuity = None;
-                Part::Text(part)
-            }
-            Part::Reasoning(mut part) => {
-                part.continuity = None;
-                Part::Reasoning(part)
-            }
-            Part::ToolCall(mut part) => {
-                part.continuity = None;
-                Part::ToolCall(part)
-            }
-            Part::ProviderToolCall(mut part) => {
-                part.continuity = None;
-                Part::ProviderToolCall(part)
-            }
-            Part::ProviderToolResult(mut part) => {
-                part.continuity = None;
-                Part::ProviderToolResult(part)
-            }
-            Part::Refusal(part) => Part::Refusal(part),
-            Part::ToolResult(part) => Part::ToolResult(part),
-            Part::Media(part) => Part::Media(part),
-            Part::Extension(part) => Part::Extension(part),
-        }
-    }
-
-    /// Maps every inline media source through `f`, used when the engine
-    /// externalizes bytes above the inline threshold.
-    ///
-    /// # Errors
-    ///
-    /// Propagates any error returned by `f`.
-    pub fn map_inline_media(
-        self,
-        mut f: impl FnMut(MediaPart) -> Result<MediaPart, crate::Error>,
-    ) -> Result<Self, crate::Error> {
-        match self {
-            Part::Media(media) if matches!(media.source, MediaSource::Inline(_)) => {
-                f(media).map(Part::Media)
-            }
-            other => Ok(other),
-        }
-    }
 }

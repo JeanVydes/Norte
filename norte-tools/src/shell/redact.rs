@@ -1,9 +1,10 @@
 //! Keeping a host secret out of the model's view: the byte-level replacement and
 //! the redaction of the retained output.
 
-use super::{
-    Arc, Captured, Mutex, REDACTED, ToolContext, ToolProgress, ToolStream, Value, lock_or_recover,
-};
+use super::{Arc, Captured, Mutex, ToolContext, ToolProgress, ToolStream, Value, lock_or_recover};
+
+/// What a redacted secret becomes in output, progress and the audit record.
+const REDACTED: &[u8] = b"[redacted]";
 
 /// Closes the streams whose reader was abandoned mid-way, so a consumer waiting
 /// for the end of the stream still sees it.

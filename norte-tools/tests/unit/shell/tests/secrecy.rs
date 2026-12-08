@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::shared::*;
-use crate::shell::capture::Redactor;
+use crate::shell::capture::reader::Redactor;
 
 #[tokio::test]
 async fn secrets_are_redacted_out_of_the_model_text() {

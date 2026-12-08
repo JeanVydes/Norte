@@ -1,5 +1,6 @@
 use super::*;
 use crate::id::{CallId, ModelId, ProviderId};
+use serde_json::Value;
 
 #[test]
 fn text_is_the_concatenation_of_text_parts() {

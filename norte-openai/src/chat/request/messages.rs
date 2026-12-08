@@ -9,15 +9,14 @@ use std::collections::BTreeMap;
 
 use norte_core::{CallId, Message, ModelRef, Part, Result, Role, ToolResultPart};
 use norte_http::{Quirk, Quirks};
-use serde_json::Value;
 
-use super::super::AUDIO_ID_KEY;
 use super::super::types::{
-    AudioReference, CalledFunction, ChatMessage, Content, ContentBlock, Message as WireMessage,
-    RoleName, ToolCallItem, ToolCallKind,
+    AudioReference, ChatMessage, Content, ContentBlock, Message as WireMessage, RoleName,
 };
-use super::calls::{CallIndex, call_index, material, nested, vendor_call};
+use super::calls::{CallIndex, call_index, vendor_call};
+use super::calls_items::{assistant_audio_id, assistant_tool_calls};
 use super::media::media_block;
+use super::replay::assistant_reasoning;
 use crate::continuity::OpenAiContinuity;
 
 /// Renders the neutral conversation as the wire's message array.
@@ -56,7 +55,7 @@ pub(super) fn build(
         }
     }
     for message in rest {
-        push(&calls, &names, model, quirks, message, &mut out)?;
+        push(&calls, &names, model, quirks, continuity, message, &mut out)?;
     }
     Ok(out)
 }
@@ -70,6 +69,7 @@ fn system(text: String) -> WireMessage {
         tool_calls: Vec::new(),
         tool_call_id: None,
         name: None,
+        reasoning: None,
     })
 }
 
@@ -78,11 +78,12 @@ fn push(
     names: &BTreeMap<CallId, String>,
     model: &ModelRef,
     quirks: &Quirks,
+    continuity: &OpenAiContinuity,
     message: &Message,
     out: &mut Vec<WireMessage>,
 ) -> Result<()> {
     match message.role {
-        Role::Assistant => push_assistant(calls, quirks, message, out),
+        Role::Assistant => push_assistant(calls, quirks, continuity, message, out),
         Role::Tool => push_tool_results(calls, names, model, quirks, message, out)?,
         role => push_user(calls, names, model, quirks, role, message, out)?,
     }
@@ -106,6 +107,7 @@ fn push_user(
         tool_calls: Vec::new(),
         tool_call_id: None,
         name: None,
+        reasoning: None,
     }));
     push_tool_results(calls, names, model, quirks, message, out)
 }
@@ -129,6 +131,7 @@ fn chat_role(role: Role) -> RoleName {
 fn push_assistant(
     calls: &CallIndex,
     quirks: &Quirks,
+    continuity: &OpenAiContinuity,
     message: &Message,
     out: &mut Vec<WireMessage>,
 ) {
@@ -153,6 +156,7 @@ fn push_assistant(
     } else {
         Content::Text(text)
     };
+    let reasoning = assistant_reasoning(continuity, quirks, message);
     out.push(WireMessage::Chat(ChatMessage {
         role: RoleName::Assistant,
         content,
@@ -161,55 +165,21 @@ fn push_assistant(
         tool_calls,
         tool_call_id: None,
         name: None,
+        reasoning,
     }));
 }
 
-/// The vendor id of a previous audio response, replayed by reference.
-fn assistant_audio_id(message: &Message) -> Option<&str> {
-    message.parts.iter().find_map(|part| match part {
-        Part::Media(media) => media
-            .metadata
-            .extension
-            .get(AUDIO_ID_KEY)
-            .and_then(Value::as_str),
-        _ => None,
-    })
-}
-
-fn assistant_tool_calls(
-    calls: &CallIndex,
-    message: &Message,
-    quirks: &Quirks,
-) -> Vec<ToolCallItem> {
-    // Where the vendor keeps opaque material of a call, when it keeps any.
-    let path = quirks.iter().find_map(|quirk| match quirk {
-        Quirk::ToolCallContinuityField { path } => Some(path.as_str()),
-        _ => None,
-    });
-    message
-        .parts
-        .iter()
-        .filter_map(Part::as_tool_call)
-        .map(|call| {
-            let mut item = ToolCallItem {
-                id: vendor_call(calls, call.call_id),
-                kind: ToolCallKind::Function,
-                function: CalledFunction {
-                    name: call.name.to_string(),
-                    arguments: super::tools::arguments(quirks, &call.arguments),
-                },
-                extra: None,
-            };
-            if let Some(path) = path {
-                if let Some(value) = material(calls, call.call_id, path) {
-                    item.extra = nested(path, value);
-                }
-            }
-            item
-        })
-        .collect()
-}
-
+/// The reasoning of an assistant turn, replayed in the shape the wire reads.
+///
+/// A reasoning part carries the vendor's own block in its continuity token, and
+/// that block is what a wire that wants its reasoning back accepts: the text
+/// alone loses the signature. Whether a token is replayed at all is decided
+/// before the request is built ([`ReasoningReplay`](norte_http::ReasoningReplay)),
+/// so a part that still carries a token is one the wire may send.
+///
+/// A field format writes the text under the field it names; a structured one
+/// writes the blocks themselves, since they are what carries the id and the
+/// signature beside the text.
 /// The tool name of each call, by its neutral id, for a wire that repeats the
 /// name on the result.
 ///
@@ -246,6 +216,7 @@ fn push_tool_results(
             tool_calls: Vec::new(),
             tool_call_id: Some(vendor_call(calls, result.call_id)),
             name,
+            reasoning: None,
         }));
     }
     Ok(())

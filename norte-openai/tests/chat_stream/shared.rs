@@ -45,6 +45,50 @@ pub(super) fn decode_with(
     )
 }
 
+/// The profile of the chat wire, with `quirks` declared.
+pub(super) fn profile_with(
+    quirks: &norte_http::Quirks,
+) -> norte_core::Result<norte_http::VendorProfile> {
+    let profile = norte_http::VendorProfile::new(
+        ProviderId::new("openai")?,
+        WireFamily::new(WIRE_CHAT)?,
+        "https://api.openai.com/v1",
+    )?;
+    Ok(quirks
+        .iter()
+        .cloned()
+        .fold(profile, norte_http::VendorProfile::with_quirk))
+}
+
+/// Folds decoded events the way the engine does, so a test sees exactly what a
+/// host would keep.
+///
+/// Continuity is merged and attached as it arrives, not applied: it belongs to a
+/// part, and the accumulator keeps it beside the part's content.
+pub(super) fn accumulate(
+    events: Vec<StreamEvent>,
+) -> norte_core::Result<norte_core::stream::Accumulated> {
+    let mut accumulator =
+        norte_core::stream::StreamAccumulator::new(norte_core::model::StreamLimits::default());
+    let continuity = continuity()?;
+    let mut tokens: std::collections::BTreeMap<u32, norte_core::ContinuityToken> =
+        std::collections::BTreeMap::new();
+    for event in events {
+        if let StreamEvent::Continuity { index, fragment } = &event {
+            let merged = norte_core::ContinuityAdapter::merge(
+                &continuity,
+                tokens.get(index).cloned(),
+                fragment.clone(),
+            )?;
+            tokens.insert(*index, merged.clone());
+            accumulator.attach_continuity(*index, merged)?;
+            continue;
+        }
+        accumulator.apply(event)?;
+    }
+    accumulator.finish()
+}
+
 pub(super) fn stream_of(data: &[&str]) -> SseStream {
     let events: Vec<std::result::Result<SseEvent, norte_core::Error>> = data
         .iter()

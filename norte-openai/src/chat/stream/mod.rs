@@ -6,16 +6,13 @@
 //! and the audio output ([`audio`]). This file reads the envelope and calls
 //! them.
 
-use norte_core::{
-    Citation, CitationSource, Error, FinishReason, ModelStream, ReasoningVisibility, Result,
-    StreamEvent, TokenLogprob,
-};
+use norte_core::{ModelStream, ReasoningVisibility, Result, StreamEvent};
 use norte_http::{Ending, Quirk, Quirks, SseStream, decode_model_stream};
 use serde_json::Value;
 
+use self::chunk::{chat_citation, finish_reason, push_logprobs, stream_error};
 use crate::continuity::OpenAiContinuity;
 use crate::json::opt_str;
-use crate::stream_shared::{provider_error, token_logprob};
 
 use self::audio::AudioStream;
 use self::reasoning::{Reads, ReasoningReader};
@@ -23,6 +20,8 @@ use self::tools::ToolCalls;
 use self::usage::UsageReader;
 
 mod audio;
+mod chunk;
+mod path;
 mod reasoning;
 mod tools;
 mod usage;
@@ -114,6 +113,10 @@ impl Decoder {
     /// Writes what a delta yielded: the visible text first, then each reasoning
     /// entry behind its start event, then the opaque blocks as continuity.
     ///
+    /// An opaque block opens the reasoning part too: a vendor that sends only
+    /// an encrypted block still produced reasoning, and the continuity has to
+    /// hang off a part or the accumulator drops it at the end.
+    ///
     /// # Errors
     ///
     /// Returns a codec error when a continuity fragment cannot be built.
@@ -124,18 +127,18 @@ impl Decoder {
                 text,
             });
         }
+        let opaque = !reads.opaque.is_empty();
         for text in reads.reasoning {
-            if !self.reasoning_started {
-                self.reasoning_started = true;
-                events.push(StreamEvent::ReasoningStart {
-                    index: REASONING_INDEX,
-                    visibility: ReasoningVisibility::Full,
-                });
-            }
+            self.start_reasoning(events, ReasoningVisibility::Full);
             events.push(StreamEvent::ReasoningDelta {
                 index: REASONING_INDEX,
                 text,
             });
+        }
+        if opaque {
+            // Encrypted or structured material is not text a reader can see:
+            // it is reasoning the vendor redacted, and it says so.
+            self.start_reasoning(events, ReasoningVisibility::Redacted);
         }
         for block in reads.opaque {
             events.push(StreamEvent::Continuity {
@@ -144,6 +147,19 @@ impl Decoder {
             });
         }
         Ok(())
+    }
+
+    /// Opens the reasoning part once, with the visibility the first content
+    /// has.
+    fn start_reasoning(&mut self, events: &mut Vec<StreamEvent>, visibility: ReasoningVisibility) {
+        if self.reasoning_started {
+            return;
+        }
+        self.reasoning_started = true;
+        events.push(StreamEvent::ReasoningStart {
+            index: REASONING_INDEX,
+            visibility,
+        });
     }
 
     /// Releases what the reasoning reader held back for a marker that never
@@ -215,58 +231,6 @@ impl Decoder {
         }
         Ok(())
     }
-}
-
-/// Surfaces the probabilities the vendor reported for the text and refusal
-/// parts of one chunk (FR-LP-3). Informational: the accumulator drops the
-/// event, so nothing here reaches the committed message.
-fn push_logprobs(value: &Value, events: &mut Vec<StreamEvent>) {
-    for (field, index) in [("content", TEXT_INDEX), ("refusal", REFUSAL_INDEX)] {
-        let Some(entries) = value.get(field).and_then(Value::as_array) else {
-            continue;
-        };
-        let entries: Vec<TokenLogprob> = entries.iter().filter_map(token_logprob).collect();
-        if !entries.is_empty() {
-            events.push(StreamEvent::Logprobs { index, entries });
-        }
-    }
-}
-
-/// Maps one chat-completions annotation onto the neutral [`Citation`].
-fn chat_citation(annotation: &Value) -> Option<Citation> {
-    let source = match opt_str(annotation, "type")? {
-        "url_citation" => {
-            let body = annotation.get("url_citation")?;
-            let url = opt_str(body, "url")?;
-            CitationSource::Url(url.to_owned())
-        }
-        _ => CitationSource::Extension {
-            namespace: "openai".to_owned(),
-            data: annotation.clone(),
-        },
-    };
-    let body = annotation.get("url_citation").unwrap_or(annotation);
-    Some(Citation {
-        source,
-        title: opt_str(body, "title").map(ToOwned::to_owned),
-    })
-}
-
-fn finish_reason(reason: &str) -> FinishReason {
-    match reason {
-        "stop" => FinishReason::Stop,
-        "length" => FinishReason::Length,
-        "tool_calls" | "function_call" => FinishReason::ToolCalls,
-        "content_filter" => FinishReason::ContentFilter,
-        other => FinishReason::Other(other.to_owned()),
-    }
-}
-
-fn stream_error(error: &Value) -> Error {
-    provider_error(
-        opt_str(error, "message").unwrap_or("openai stream error"),
-        opt_str(error, "code"),
-    )
 }
 
 /// A stateful entry point the `fuzz` crate drives with arbitrary `SSE` payloads.

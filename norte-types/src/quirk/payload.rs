@@ -38,8 +38,9 @@ pub enum MaxTokensField {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ThinkingControl {
-    /// A `thinking` object whose budget is the request's, and whose absence is
-    /// the disabled state: the wire reads no thinking when it wants none.
+    /// A `thinking` object whose budget is the request's. A request that turns
+    /// thinking off writes a zero budget, and one that names an effort writes
+    /// the object without a budget, because an effort is not a budget.
     Budget,
     /// A `reasoning` object, as the routers take.
     ReasoningObject,

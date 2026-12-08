@@ -12,7 +12,7 @@ use norte_http::eventstream::EventStreamMessage;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::events::{Delta, Event, MessageStart, MessageStop, Metadata};
+use super::events::{Event, MessageStart};
 
 /// The event name of a frame's payload, or the error the frame reports.
 ///
@@ -101,45 +101,4 @@ pub(crate) fn decode_error(reason: &str) -> Error {
         ProviderErrorKind::Decode,
         format!("bedrock converse stream: {reason}"),
     ))
-}
-
-impl Delta {
-    /// The text that arrived, if any.
-    pub(crate) fn text(&self) -> Option<&str> {
-        self.text.as_deref()
-    }
-
-    /// The tool arguments that arrived, if any.
-    pub(crate) fn tool_input(&self) -> Option<&str> {
-        self.tool_use.as_ref().map(|tool| tool.input.as_str())
-    }
-
-    /// The reasoning that arrived, if any.
-    pub(crate) fn reasoning(&self) -> Option<&super::events::ReasoningDelta> {
-        self.reasoning_content.as_ref()
-    }
-
-    /// The citation that arrived, if any.
-    pub(crate) fn citation(&self) -> Option<&Value> {
-        self.citation.as_ref()
-    }
-}
-
-impl MessageStop {
-    /// The reason the model stopped, as AWS spells it.
-    pub(crate) fn stop_reason(&self) -> &str {
-        &self.stop_reason
-    }
-}
-
-impl Metadata {
-    /// The usage object, if the frame carried one.
-    pub(crate) fn usage(&self) -> Option<&Value> {
-        self.usage.as_ref()
-    }
-
-    /// The metrics object, if the frame carried one.
-    pub(crate) fn metrics(&self) -> Option<&Value> {
-        self.metrics.as_ref()
-    }
 }

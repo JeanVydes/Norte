@@ -43,6 +43,7 @@ pub(crate) fn build(
 ) -> Result<Value> {
     params::check_request(model, request)?;
     check_reasoning(model, request, quirks)?;
+    messages::check_instruction_order(model, &request.messages)?;
     let ttl = cache_ttl(request)?;
     let boundaries: &[u32] = if quirks.contains(&norte_http::Quirk::NoPromptCacheBreakpoints) {
         &[]

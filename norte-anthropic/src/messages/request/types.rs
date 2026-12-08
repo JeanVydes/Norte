@@ -296,7 +296,7 @@ pub(crate) struct FunctionTool {
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct OutputConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<&'static str>,
+    pub effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<OutputFormat>,
 }

@@ -1,5 +1,7 @@
 //! How a message's parts become this wire's content blocks.
 
+use norte_http::Quirks;
+
 use super::{
     AnthropicContinuity, Block, CacheTtl, CallIndex, Message, Part, Result, Role, TextBlock,
     TextKind, ToolUseBlock, ToolUseKind, Value, WireMessage, WireRole, boundary_at, cache_control,
@@ -27,11 +29,12 @@ pub(super) fn build_messages(
     offset: usize,
     boundaries: &[u32],
     ttl: CacheTtl,
+    quirks: &Quirks,
 ) -> Result<Vec<WireMessage>> {
     let mut out = Vec::new();
     for (position, message) in messages.iter().enumerate() {
         let mark = boundary_at(boundaries, offset.saturating_add(position));
-        push_message(continuity, calls, message, mark, ttl, &mut out)?;
+        push_message(continuity, calls, message, mark, ttl, quirks, &mut out)?;
     }
     Ok(out)
 }
@@ -49,11 +52,12 @@ pub(super) fn push_message(
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
+    quirks: &Quirks,
     out: &mut Vec<WireMessage>,
 ) -> Result<()> {
     match message.role {
-        Role::Assistant => push_assistant(continuity, calls, message, mark, ttl, out),
-        _ => push_user(continuity, calls, message, mark, ttl, out),
+        Role::Assistant => push_assistant(continuity, calls, message, mark, ttl, quirks, out),
+        _ => push_user(continuity, calls, message, mark, ttl, quirks, out),
     }
 }
 
@@ -63,6 +67,7 @@ pub(super) fn push_user(
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
+    quirks: &Quirks,
     out: &mut Vec<WireMessage>,
 ) -> Result<()> {
     let mut blocks = Vec::new();
@@ -70,9 +75,9 @@ pub(super) fn push_user(
         match part {
             Part::Text(text) => blocks.push(Block::Text(text_block(&text.text))),
             Part::Refusal(refusal) => blocks.push(Block::Text(text_block(&refusal.text))),
-            Part::Media(media) => blocks.push(media_block(media)?),
+            Part::Media(media) => blocks.push(media_block(media, quirks)?),
             Part::ToolResult(result) => {
-                blocks.push(Block::ToolResult(tool_result_block(calls, result)?));
+                blocks.push(Block::ToolResult(tool_result_block(calls, result, quirks)?));
             }
             Part::ProviderToolResult(result) => {
                 if let Some(token) = &result.continuity {
@@ -95,6 +100,7 @@ pub(super) fn push_assistant(
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
+    quirks: &Quirks,
     out: &mut Vec<WireMessage>,
 ) -> Result<()> {
     let mut blocks = Vec::new();
@@ -107,7 +113,7 @@ pub(super) fn push_assistant(
             }
             Part::Text(text) => blocks.push(Block::Text(text_block(&text.text))),
             Part::Refusal(refusal) => blocks.push(Block::Text(text_block(&refusal.text))),
-            Part::Media(media) => blocks.push(media_block(media)?),
+            Part::Media(media) => blocks.push(media_block(media, quirks)?),
             Part::ToolCall(call) => blocks.push(Block::ToolUse(ToolUseBlock {
                 kind: ToolUseKind::ToolUse,
                 id: vendor_call(calls, call.call_id),

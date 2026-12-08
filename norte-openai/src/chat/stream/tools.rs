@@ -43,6 +43,9 @@ pub(super) struct ToolCalls {
     by_vendor_id: BTreeMap<String, u32>,
     index_optional: bool,
     legacy: Option<LegacyCall>,
+    /// What each call already reported in continuity, so a repeated chunk does
+    /// not repeat the event and a late field is not lost.
+    reported: BTreeMap<u32, serde_json::Map<String, Value>>,
 }
 
 impl ToolCalls {
@@ -53,6 +56,7 @@ impl ToolCalls {
             by_vendor_id: BTreeMap::new(),
             index_optional,
             legacy: None,
+            reported: BTreeMap::new(),
         }
     }
 
@@ -76,9 +80,7 @@ impl ToolCalls {
         let vendor = opt_str(call, "id");
         let key = match call.get("index").and_then(Value::as_u64) {
             Some(index) => u32::try_from(index).unwrap_or(u32::MAX),
-            None if self.index_optional => vendor
-                .and_then(|id| self.by_vendor_id.get(id).copied())
-                .unwrap_or_else(|| self.next_key()),
+            None if self.index_optional => self.correlate(vendor)?,
             None => 0,
         };
         if let Some(vendor) = vendor {
@@ -110,24 +112,27 @@ impl ToolCalls {
                 call_id: id,
                 name: name.unwrap_or_default().to_owned(),
             });
-            if let Some(vendor) = vendor {
-                let mut wire = serde_json::json!({ "call_id": vendor });
-                if let Some(path) = continuity_path {
-                    if let Some(material) = camino(call, path) {
-                        if let Value::Object(fields) = &mut wire {
-                            for (key, value) in material {
-                                fields.insert(key, value);
-                            }
-                        }
-                    }
-                }
-                events.push(StreamEvent::Continuity {
-                    index,
-                    fragment: continuity.fragment(&wire)?,
-                });
-            }
             id
         };
+
+        // The vendor id and its opaque material may arrive on any chunk, not
+        // only the first: the fragment is emitted whenever the call carries
+        // something new, and once per call when it carries nothing new.
+        let mut wire = serde_json::Map::new();
+        if let Some(vendor) = vendor {
+            wire.insert("call_id".to_owned(), Value::String(vendor.to_owned()));
+        }
+        if let Some(path) = continuity_path {
+            if let Some((key_name, value)) = camino(call, path) {
+                wire.insert(key_name, value);
+            }
+        }
+        if !wire.is_empty() && self.record(key, &wire) {
+            events.push(StreamEvent::Continuity {
+                index,
+                fragment: continuity.fragment(&Value::Object(wire))?,
+            });
+        }
 
         if let Some(name) = name.filter(|_| !self.named(key)) {
             if let Some(state) = self.by_key.get_mut(&key) {
@@ -192,33 +197,70 @@ impl ToolCalls {
         }
     }
 
+    /// The key a chunk with neither index nor known id belongs to.
+    ///
+    /// A vendor that omits both after the first delta is still talking about
+    /// the call it opened: with one call in flight that is unambiguous, and
+    /// with several it is not, so guessing a new one would split a call in two.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error when more than one call is in flight.
+    fn correlate(&self, vendor: Option<&str>) -> Result<u32> {
+        if let Some(key) = vendor.and_then(|id| self.by_vendor_id.get(id).copied()) {
+            return Ok(key);
+        }
+        match self.by_key.len() {
+            0 => Ok(0),
+            1 => Ok(self.by_key.keys().next().copied().unwrap_or(0)),
+            _ => Err(norte_core::Error::Codec(
+                "openai chat: a tool call chunk carries neither index nor id, and more than \
+                 one call is in flight"
+                    .to_owned(),
+            )),
+        }
+    }
+
     fn named(&self, key: u32) -> bool {
         self.by_key.get(&key).is_some_and(|state| state.named)
     }
 
-    /// The next free key: one past the highest used, so two calls never share
-    /// one.
-    fn next_key(&self) -> u32 {
-        self.by_key
-            .keys()
-            .next_back()
-            .map_or(0, |last| last.saturating_add(1))
+    /// Records what a call's fragment now holds, and says whether it is new.
+    ///
+    /// A repeated vendor id on every chunk must not repeat the continuity
+    /// event: only a field the call had not sent yet makes it worth emitting.
+    fn record(&mut self, key: u32, wire: &serde_json::Map<String, Value>) -> bool {
+        let held = self.reported.entry(key).or_default();
+        let mut changed = false;
+        for (field, value) in wire {
+            if held.get(field) != Some(value) {
+                held.insert(field.clone(), value.clone());
+                changed = true;
+            }
+        }
+        changed
     }
 }
 
-/// The object a dotted `path` names inside `call`, if it is there.
+/// The value a dotted `path` names inside `call`, rebuilt at the same place.
 ///
-/// `extra_content.google` reads `call["extra_content"]["google"]`; the last
-/// segment's value is kept whole, since it is the vendor's material.
-fn camino(call: &Value, path: &str) -> Option<serde_json::Map<String, Value>> {
+/// `extra_content.google.thought_signature` reads
+/// `call["extra_content"]["google"]["thought_signature"]` and answers
+/// `("extra_content", {"google": {"thought_signature": …}})`: the key the
+/// vendor used at the top, and the value nested exactly as the path reads, so a
+/// replay puts it back where it came from.
+fn camino(call: &Value, path: &str) -> Option<(String, Value)> {
     let mut segments = path.split('.');
     let first = segments.next()?;
     let mut cursor = call.get(first)?;
+    let mut rest = Vec::new();
     for segment in segments {
         cursor = cursor.get(segment)?;
+        rest.push(segment);
     }
-    Some(serde_json::Map::from_iter([(
-        first.to_owned(),
-        cursor.clone(),
-    )]))
+    let mut value = cursor.clone();
+    for segment in rest.into_iter().rev() {
+        value = Value::Object(serde_json::Map::from_iter([(segment.to_owned(), value)]));
+    }
+    Some((first.to_owned(), value))
 }

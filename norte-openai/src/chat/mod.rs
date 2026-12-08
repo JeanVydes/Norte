@@ -12,7 +12,8 @@ use norte_core::{
     Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result, WireFamily,
 };
 use norte_http::{
-    Endpoint, HttpTransport, Quirk, Quirks, SseStream, ThinkingControl, VendorProfile, WireAdapter,
+    Endpoint, HttpTransport, MaxTokensField, Quirk, Quirks, SseStream, ThinkingControl,
+    VendorProfile, WireAdapter,
 };
 use serde_json::Value;
 
@@ -71,7 +72,9 @@ impl WireAdapter for OpenAiChat {
             quirk,
             Quirk::NoStreamUsage
                 | Quirk::NoPromptCacheKey
-                | Quirk::MaxTokensField(_)
+                | Quirk::MaxTokensField(
+                    MaxTokensField::MaxTokens | MaxTokensField::MaxCompletionTokens
+                )
                 | Quirk::ReasoningEffortMap(_)
                 | Quirk::ThinkingControl(_)
                 | Quirk::NoSeed

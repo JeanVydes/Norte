@@ -19,6 +19,8 @@ pub(super) fn usage_of(usage: &Value, aliases: Option<&BTreeMap<String, String>>
     let input = vendor.take(&["inputTokens"]);
     let cache_read = vendor.take(&["cacheReadInputTokens"]);
     let cache_write = vendor.take(&["cacheWriteInputTokens"]);
+    // `Usage` is non-exhaustive, so it is filled field by field from outside
+    // its crate: every counter that is mapped is assigned here, in one place.
     let mut mapped = Usage::default();
     mapped.input_tokens = input;
     mapped.output_tokens = vendor.take(&["outputTokens"]);

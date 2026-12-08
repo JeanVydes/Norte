@@ -24,7 +24,7 @@ mod messages;
 
 pub(crate) use messages::{
     AudioFormat, AudioReference, CalledFunction, ChatMessage, Content, ContentBlock, FileData,
-    ImageUrl, InputAudio, Message, RoleName, ToolCallItem, ToolCallKind,
+    ImageUrl, InputAudio, Message, Reasoning, RoleName, ToolCallItem, ToolCallKind,
 };
 
 /// The body of one `POST /chat/completions`.

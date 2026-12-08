@@ -50,6 +50,16 @@ pub(super) fn apply(
             let budget = match reasoning {
                 ReasoningRequest::Budget(budget) => i64::from(budget),
                 ReasoningRequest::Disabled => 0,
+                // An effort is not a budget: writing the object without one
+                // would drop the effort and send no budget at all, so the
+                // combination is refused rather than silently downgraded.
+                ReasoningRequest::Effort(_) => {
+                    body.insert(
+                        "thinking".to_owned(),
+                        serde_json::json!({ "type": "enabled" }),
+                    );
+                    return Effect::Replaces;
+                }
                 _ => return Effect::Replaces,
             };
             body.insert(

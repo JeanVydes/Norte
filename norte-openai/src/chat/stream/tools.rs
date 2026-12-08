@@ -17,6 +17,8 @@ use serde_json::Value;
 use crate::continuity::OpenAiContinuity;
 use crate::json::opt_str;
 
+use super::path::camino;
+
 /// The part index tool calls start from, well clear of text and reasoning.
 pub(super) const TOOL_BASE: u32 = 1000;
 /// The part index of the deprecated `function_call` shape.
@@ -27,6 +29,9 @@ pub(super) const FUNCTION_CALL_INDEX: u32 = TOOL_BASE - 1;
 struct ToolState {
     call_id: CallId,
     named: bool,
+    /// The vendor id, once a chunk carried it: a call may open with only its
+    /// name and learn its id later.
+    vendor: Option<String>,
 }
 
 /// Tracks the deprecated `function_call` delta shape, which carries no id.
@@ -105,6 +110,7 @@ impl ToolCalls {
                 ToolState {
                     call_id: id,
                     named: name.is_some(),
+                    vendor: vendor.map(ToOwned::to_owned),
                 },
             );
             events.push(StreamEvent::ToolCallStart {
@@ -199,15 +205,16 @@ impl ToolCalls {
 
     /// The key a chunk with no index belongs to.
     ///
-    /// Three cases, and only three:
+    /// In order:
     ///
     /// - the id is already known: that call, whatever else is in flight;
-    /// - the id is new (or absent) and nothing is in flight yet: the first call;
+    /// - the id is new and exactly one call is in flight without an id yet: it is
+    ///   the id of that call, which was opened anonymously;
+    /// - the id is new and no call is in flight: the first call;
     /// - the id is absent and exactly one call is in flight: that one, because a
     ///   vendor that stops repeating the id is still talking about it;
-    /// - the id is new and a call is already in flight: a second call, with a
-    ///   key of its own. It is not the first one, even if it is the only one so
-    ///   far.
+    /// - the id is new and every call in flight already has one: a second call,
+    ///   with a key of its own.
     ///
     /// Anything else is ambiguous: no id, several calls in flight.
     ///
@@ -215,7 +222,7 @@ impl ToolCalls {
     ///
     /// Returns a codec error when the chunk names no call and more than one is
     /// in flight.
-    fn correlate(&self, vendor: Option<&str>) -> Result<u32> {
+    fn correlate(&mut self, vendor: Option<&str>) -> Result<u32> {
         if let Some(key) = vendor.and_then(|id| self.by_vendor_id.get(id).copied()) {
             return Ok(key);
         }
@@ -229,12 +236,32 @@ impl ToolCalls {
                  one call is in flight"
                     .to_owned(),
             )),
-            // A new id is a new call: one past the highest key in use.
-            (Some(_), _) => Ok(self
-                .by_key
-                .keys()
-                .next_back()
-                .map_or(0, |last| last.saturating_add(1))),
+            (Some(id), _) => {
+                // The one call without an id is this id's call: it was opened
+                // anonymously because the vendor sent the name first.
+                let anonymous: Vec<u32> = self
+                    .by_key
+                    .iter()
+                    .filter(|(key, state)| {
+                        state.vendor.is_none()
+                            && !self.by_vendor_id.values().any(|known| known == *key)
+                    })
+                    .map(|(key, _)| *key)
+                    .collect();
+                if let [key] = anonymous.as_slice() {
+                    self.by_vendor_id.insert(id.to_owned(), *key);
+                    if let Some(state) = self.by_key.get_mut(key) {
+                        state.vendor = Some(id.to_owned());
+                    }
+                    return Ok(*key);
+                }
+                // Otherwise a new id is a new call: one past the highest key.
+                Ok(self
+                    .by_key
+                    .keys()
+                    .next_back()
+                    .map_or(0, |last| last.saturating_add(1)))
+            }
         }
     }
 
@@ -257,27 +284,4 @@ impl ToolCalls {
         }
         changed
     }
-}
-
-/// The value a dotted `path` names inside `call`, rebuilt at the same place.
-///
-/// `extra_content.google.thought_signature` reads
-/// `call["extra_content"]["google"]["thought_signature"]` and answers
-/// `("extra_content", {"google": {"thought_signature": …}})`: the key the
-/// vendor used at the top, and the value nested exactly as the path reads, so a
-/// replay puts it back where it came from.
-fn camino(call: &Value, path: &str) -> Option<(String, Value)> {
-    let mut segments = path.split('.');
-    let first = segments.next()?;
-    let mut cursor = call.get(first)?;
-    let mut rest = Vec::new();
-    for segment in segments {
-        cursor = cursor.get(segment)?;
-        rest.push(segment);
-    }
-    let mut value = cursor.clone();
-    for segment in rest.into_iter().rev() {
-        value = Value::Object(serde_json::Map::from_iter([(segment.to_owned(), value)]));
-    }
-    Some((first.to_owned(), value))
 }

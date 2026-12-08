@@ -5,6 +5,10 @@ use norte_core::{
     Error, Message, ModelRef, Part, ReplayDecision, Result, WireFamily,
 };
 use norte_http::{Quirk, Quirks};
+
+mod payload;
+
+use payload::merged;
 use serde_json::Value;
 
 /// The token schema version this adapter writes and understands.
@@ -77,7 +81,6 @@ impl OpenAiContinuity {
         serde_json::from_slice(token.payload()).map_err(Error::from)
     }
 }
-
 impl ContinuityAdapter for OpenAiContinuity {
     fn build(&self, wire: &Value) -> Result<ContinuityToken> {
         let payload = serde_json::to_vec(wire)?;
@@ -107,7 +110,13 @@ impl ContinuityAdapter for OpenAiContinuity {
                 bytes.extend_from_slice(&fragment.bytes);
                 bytes
             }
-            _ => fragment.bytes,
+            _ => {
+                // A replace keeps what the base held that the fragment does not
+                // name: a vendor sends the call id in one chunk and its opaque
+                // signature in another, and the later one must not erase the
+                // earlier.
+                merged(base.as_ref(), &fragment.bytes)?
+            }
         };
         Ok(ContinuityToken::new(
             self.family.clone(),

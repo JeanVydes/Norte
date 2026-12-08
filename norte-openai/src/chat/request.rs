@@ -16,9 +16,11 @@ use crate::WIRE_CHAT;
 use crate::continuity::OpenAiContinuity;
 
 mod calls;
+mod calls_items;
 mod media;
 mod messages;
 mod quirks;
+mod replay;
 mod thinking;
 mod tools;
 

@@ -30,6 +30,62 @@ pub(crate) struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The reasoning of the turn, in the shape the wire reads it: a string for
+    /// a text format, the vendor blocks for a structured one.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Reasoning>,
+}
+
+/// Reasoning replayed on an assistant turn, as the wire it came from spells it.
+///
+/// The field name travels with the value because it is the vendor's: a wire
+/// that keeps reasoning in `reasoning_content` and one that keeps it in
+/// `reasoning_details` read different keys, and neither is the other's.
+#[derive(Clone, Debug)]
+pub(crate) enum Reasoning {
+    /// One text field, under the name the wire gives it.
+    Text {
+        /// The field name.
+        field: String,
+        /// The reasoning, joined in order.
+        text: String,
+    },
+    /// A list of vendor blocks, under the name the wire gives it.
+    Blocks {
+        /// The field name.
+        field: String,
+        /// The blocks, kept verbatim so their ids and signatures survive.
+        blocks: Vec<Value>,
+    },
+}
+
+impl Reasoning {
+    /// The field this reasoning is written under.
+    pub(crate) fn field(&self) -> &str {
+        match self {
+            Self::Text { field, .. } | Self::Blocks { field, .. } => field,
+        }
+    }
+
+    /// The value written under it.
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            Self::Text { text, .. } => Value::String(text.clone()),
+            Self::Blocks { blocks, .. } => Value::Array(blocks.clone()),
+        }
+    }
+}
+
+impl Serialize for Reasoning {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap as _;
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(self.field(), &self.value())?;
+        map.end()
+    }
 }
 
 /// The `role` of a message, from the neutral [`Role`](norte_core::Role).

@@ -6,10 +6,11 @@
 //! may no longer carry.
 
 use norte_core::{Error, ModelRef, ReasoningEffort, ReasoningRequest, Result};
-use norte_http::{MaxTokensField, Quirk, Quirks, ThinkingControl};
+use norte_http::{MaxTokensField, Quirk, Quirks};
 use serde_json::{Map, Value};
 
 use super::super::types::{Effort, OutputLimit};
+use super::thinking;
 
 /// The output limit, under the field this wire spells it with.
 ///
@@ -65,17 +66,11 @@ fn neutral_name(effort: ReasoningEffort) -> &'static str {
     }
 }
 
-/// Adds the thinking control the wire asks for, beside what the body already
-/// carries.
+/// Applies the thinking control the wire declares, if it declares one.
 ///
-/// The control is an addition, not a replacement: a wire whose vendor also reads
-/// the neutral `reasoning_effort` keeps it, and the vendor's own object is
-/// written next to it. Only [`ThinkingControl::None`] says the wire has no field
-/// at all, and then the effort is removed because nothing would read it.
-///
-/// A budget is the one control that is the whole request: the neutral enum has no
-/// effort to write when the host asked for a token budget, so the object is the
-/// only thing sent.
+/// The control may replace the neutral effort or add to it, and that is the
+/// variant's own answer ([`thinking::apply`]): a wire that reads both keeps the
+/// effort, one that reads only its own object drops it.
 pub(super) fn thinking(
     quirks: &Quirks,
     reasoning: ReasoningRequest,
@@ -88,31 +83,11 @@ pub(super) fn thinking(
     let Some(control) = control else {
         return;
     };
-    match &control {
-        ThinkingControl::None => {
-            body.remove("reasoning_effort");
-        }
-        ThinkingControl::Budget => {
-            if let ReasoningRequest::Budget(budget) = reasoning {
-                body.insert(
-                    "thinking".to_owned(),
-                    serde_json::json!({ "type": "enabled", "budget_tokens": budget }),
-                );
-                body.remove("reasoning_effort");
-            }
-        }
-        ThinkingControl::ReasoningObject => {
-            body.insert(
-                "reasoning".to_owned(),
-                serde_json::json!({ "enabled": !matches!(reasoning, ReasoningRequest::Disabled) }),
-            );
-        }
-        ThinkingControl::ReasoningSplit => {
-            body.insert("reasoning_split".to_owned(), Value::Bool(true));
-        }
-        ThinkingControl::Field { name, enabled } => {
-            body.insert(name.clone(), Value::String(enabled.clone()));
-        }
+    if matches!(
+        thinking::apply(&control, reasoning, body),
+        thinking::Effect::Replaces
+    ) {
+        body.remove("reasoning_effort");
     }
 }
 

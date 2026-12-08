@@ -19,6 +19,7 @@ mod calls;
 mod media;
 mod messages;
 mod quirks;
+mod thinking;
 mod tools;
 
 /// Builds the wire body for one `Chat Completions` request.

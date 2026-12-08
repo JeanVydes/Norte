@@ -12,7 +12,8 @@ use norte_core::{
     SupportedParam, WireFamily,
 };
 use norte_http::{
-    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter,
+    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, ThinkingControl, VendorProfile,
+    WireAdapter,
 };
 use serde_json::Value;
 
@@ -61,13 +62,17 @@ impl Model for AnthropicMessages {
 }
 
 impl WireAdapter for AnthropicMessages {
-    /// The quirks this wire honours: omitting a cache marker, and renaming a
-    /// usage counter. Its thinking object is its own, so a quirk that would
-    /// reshape it is refused at construction.
+    /// The quirks this wire honours: omitting a cache marker, renaming a usage
+    /// counter, and the thinking shapes it can express. Its thinking object is
+    /// its own, so a control that would reshape it is refused at construction.
     fn supports(quirk: &Quirk) -> bool {
         matches!(
             quirk,
-            Quirk::NoPromptCacheBreakpoints | Quirk::UsageFieldAliases { .. }
+            Quirk::NoPromptCacheBreakpoints
+                | Quirk::UsageFieldAliases { .. }
+                | Quirk::ThinkingControl(ThinkingControl::None)
+                | Quirk::MediaByReference
+                | Quirk::ReasoningEffortMap(_)
         )
     }
     type Capabilities = Capabilities;

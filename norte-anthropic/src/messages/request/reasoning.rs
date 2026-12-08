@@ -1,10 +1,13 @@
 //! How a reasoning request becomes this wire's thinking configuration.
 
+use norte_http::{Quirk, Quirks, ThinkingControl};
+
 use super::{
     Capabilities, Error, MIN_THINKING_BUDGET, ModelRef, ModelRequest, ReasoningEffort,
     ReasoningRequest, Result, Thinking, ThinkingDisplay,
 };
 
+/// The effort name this wire writes, when the request names one.
 pub(super) fn effort_name(request: ReasoningRequest) -> Option<&'static str> {
     match request {
         // Anthropic's lowest documented level is `low`; a host that overrides
@@ -33,12 +36,10 @@ pub(super) fn thinking_config(
     capabilities: &Capabilities,
     request: &ModelRequest,
     max_tokens: u64,
-    quirks: &norte_http::Quirks,
+    quirks: &Quirks,
 ) -> Result<Option<Thinking>> {
     // A wire with no thinking field at all takes none, whatever was asked.
-    if quirks.contains(&norte_http::Quirk::ThinkingControl(
-        norte_http::ThinkingControl::None,
-    )) {
+    if quirks.contains(&Quirk::ThinkingControl(ThinkingControl::None)) {
         return Ok(None);
     }
     let reasoning = &capabilities.reasoning;

@@ -25,6 +25,7 @@ serde_json = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }
 bytes = { workspace = true }
+crc32fast = "1"
 futures-core = { workspace = true }
 futures-util = { workspace = true }
 async-trait = { workspace = true }

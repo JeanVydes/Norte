@@ -1,10 +1,15 @@
 //! Decoding of the values a Gemini stream event carries: media, safety and usage.
 
-use super::{
-    BTreeMap, Error, LogprobAlternative, LogprobValue, MediaKind, MediaMetadata, MimeType,
-    ProviderError, ProviderErrorKind, ProviderTool, Result, SafetyRating, StreamEvent,
-    TokenLogprob, Usage, Value, VendorUsage, opt_str,
+use std::collections::BTreeMap;
+
+use norte_core::{
+    Error, LogprobAlternative, LogprobValue, MediaKind, MediaMetadata, MimeType, ProviderError,
+    ProviderErrorKind, ProviderTool, Result, SafetyRating, StreamEvent, TokenLogprob, Usage,
+    VendorUsage,
 };
+use serde_json::Value;
+
+use crate::json::opt_str;
 
 /// The neutral descriptor for Gemini's provider-executed code execution.
 pub(super) fn provider_tool() -> ProviderTool {

@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::shared::*;
+use crate::edit::matching::MAX_ANCHORS;
 
 #[tokio::test]
 async fn an_ambiguous_search_lists_every_occurrence() {

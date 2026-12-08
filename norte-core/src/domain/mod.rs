@@ -1,3 +1,5 @@
+/// Where a citation points, and what it costs.
+pub mod citation;
 /// Vendor state that must be replayed unchanged.
 pub mod continuity;
 /// Token-level probabilities, when a turn asks for them.
@@ -12,3 +14,5 @@ pub mod moderation;
 pub mod part;
 /// Who authored a message.
 pub mod role;
+/// Token accounting, with a place for what the vocabulary does not name.
+pub mod usage;

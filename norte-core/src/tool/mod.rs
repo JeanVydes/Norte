@@ -21,6 +21,8 @@ use crate::error::{Error, Result};
 use crate::id::{CallId, ModelRef, SessionId, ToolName};
 
 mod context;
+mod declare;
+mod inline;
 mod schema;
 
 pub use context::{Cancellation, ProgressSink, ToolCallInfo, ToolContext, ToolSignals};

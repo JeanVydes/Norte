@@ -21,18 +21,22 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
 
+mod sse;
+mod stream;
+
+use self::sse::SseEvent;
 use super::Transport;
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
 
 /// The header a server uses to name the session it opened.
-const SESSION_HEADER: &str = "mcp-session-id";
+pub(super) const SESSION_HEADER: &str = "mcp-session-id";
 /// The header a client uses to resume a stream it lost.
-const LAST_EVENT_HEADER: &str = "last-event-id";
+pub(super) const LAST_EVENT_HEADER: &str = "last-event-id";
 /// What a POST accepts: one JSON object, or a stream of events.
-const ACCEPT_BOTH: &str = "application/json, text/event-stream";
+pub(super) const ACCEPT_BOTH: &str = "application/json, text/event-stream";
 /// What a GET accepts: only a stream of events.
-const ACCEPT_STREAM: &str = "text/event-stream";
+pub(super) const ACCEPT_STREAM: &str = "text/event-stream";
 
 /// A client speaking MCP to one endpoint over Streamable HTTP.
 pub struct HttpTransport {
@@ -213,58 +217,6 @@ impl HttpTransport {
     async fn deliver(&self, message: Message) {
         let _ = self.sender.send(message).await;
     }
-
-    /// Opens the stream the server uses for messages it starts itself.
-    ///
-    /// A server that offers none answers 405, which is not an error: it simply
-    /// has nothing to say on its own.
-    async fn open_stream(self: &Arc<Self>) {
-        if self.streaming.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        while self.streaming.load(Ordering::SeqCst) {
-            if let Err(error) = self.get_stream().await {
-                tracing::debug!(%error, "the MCP server stream ended");
-            }
-            if !self.streaming.load(Ordering::SeqCst) {
-                break;
-            }
-            // A dropped stream is resumed after a pause, with the last event id
-            // so the server can replay what was missed.
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-    }
-
-    /// One GET of the server's stream, until it ends or fails.
-    async fn get_stream(&self) -> McpResult<()> {
-        let mut request = self
-            .client
-            .get(&self.endpoint)
-            .headers(self.headers.clone())
-            .header(ACCEPT, ACCEPT_STREAM);
-        if let Some(session) = self.session.lock().await.clone() {
-            request = request.header(SESSION_HEADER, session);
-        }
-        if let Some(last) = self.last_event.lock().await.clone() {
-            request = request.header(LAST_EVENT_HEADER, last);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| McpError::Transport(format!("stream request failed: {error}")))?;
-        if response.status() == StatusCode::METHOD_NOT_ALLOWED {
-            // The server does not offer a stream: nothing to keep open.
-            self.streaming.store(false, Ordering::SeqCst);
-            return Ok(());
-        }
-        if !response.status().is_success() {
-            return Err(McpError::Transport(format!(
-                "the stream answered {}",
-                response.status()
-            )));
-        }
-        self.read_sse(response).await
-    }
 }
 
 #[async_trait]
@@ -292,43 +244,6 @@ impl Transport for HttpTransport {
                 .await;
         }
         Ok(())
-    }
-}
-
-/// One parsed SSE event: its id, its type and its data lines.
-#[derive(Default)]
-struct SseEvent {
-    id: Option<String>,
-    data: Vec<String>,
-}
-
-impl SseEvent {
-    /// Fills the event from one block, returning the id it carried.
-    fn parse(&mut self, block: &str) -> Option<String> {
-        for line in block.lines() {
-            let line = line.trim_end();
-            if let Some(value) = line.strip_prefix("id:") {
-                self.id = Some(value.trim().to_owned());
-            } else if let Some(value) = line.strip_prefix("data:") {
-                self.data.push(value.trim_start().to_owned());
-            }
-            // `event:` names the type; MCP carries its own `method`, so it is
-            // not needed here, and a comment line starts with a colon.
-        }
-        self.id.clone()
-    }
-
-    /// The message the event carries, when it carries one.
-    fn into_message(self) -> McpResult<Option<Message>> {
-        if self.data.is_empty() {
-            return Ok(None);
-        }
-        let joined = self.data.join("\n");
-        if joined.trim().is_empty() {
-            return Ok(None);
-        }
-        let value: Value = serde_json::from_str(&joined)?;
-        Message::from_value(value).map(Some)
     }
 }
 

@@ -1,40 +1,13 @@
-//! The report an edit returns: what applied, what failed and why.
+//! The text and structure a call returns.
 
-use super::{
-    EditCode, EditFailure, EditFailureReason, EditMatch, EditOutcome, MAX_LINE_WIDTH,
-    MAX_OCCURRENCES, MAX_SNIPPET_LINES, MatchKind, Part, Result, Snippet, ToolOutput, clip, escape,
+use super::super::matching::MAX_OCCURRENCES;
+use super::super::types::{
+    EditCode, EditFailure, EditFailureReason, EditMatch, EditOutcome, MatchKind,
 };
+use super::audit::audit;
+use norte_core::{Part, Result, ToolOutput};
 
-/// The lines around `first..=last`, with the line numbers the file has now,
-/// clipped so one long line cannot push the rest out of the report.
-pub(super) fn snippet(lines: &[&str], first: usize, last: usize, context: usize) -> Snippet {
-    let start = first.saturating_sub(context);
-    let end = last
-        .saturating_add(context)
-        .min(lines.len().saturating_sub(1));
-    let shown: &[&str] = lines.get(start..=end).unwrap_or_default();
-    let kept = shown.len().min(MAX_SNIPPET_LINES);
-    Snippet {
-        start_line: start.saturating_add(1),
-        lines: shown
-            .iter()
-            .take(kept)
-            .map(|line| shown_line(line))
-            .collect(),
-        skipped: shown.len().saturating_sub(kept),
-    }
-}
-
-/// One line as a failure shows it: clipped to a readable width, with a trailing
-/// `…` where the width cut it, and with the characters a terminal would act on
-/// escaped, so a line in the file cannot hide or reorder the rest of the report
-/// (FR-TOOL-EDIT-4).
-pub(super) fn shown_line(line: &str) -> String {
-    let (text, _) = clip(line, MAX_LINE_WIDTH);
-    escape(&text).replace('\t', "\\t")
-}
-
-pub(super) fn render(outcome: &EditOutcome, hints: &[(usize, String)]) -> Result<ToolOutput> {
+pub(crate) fn render(outcome: &EditOutcome, hints: &[(usize, String)]) -> Result<ToolOutput> {
     audit(outcome);
     Ok(ToolOutput {
         parts: vec![Part::text(describe(outcome, hints))],
@@ -44,7 +17,7 @@ pub(super) fn render(outcome: &EditOutcome, hints: &[(usize, String)]) -> Result
 }
 
 /// The report: what was done, what was not, and why, one line per edit.
-pub(super) fn describe(outcome: &EditOutcome, hints: &[(usize, String)]) -> String {
+pub(crate) fn describe(outcome: &EditOutcome, hints: &[(usize, String)]) -> String {
     use std::fmt::Write as _;
 
     let mut text = String::new();
@@ -126,7 +99,7 @@ pub(super) fn describe(outcome: &EditOutcome, hints: &[(usize, String)]) -> Stri
 }
 
 /// One failed edit's reason, in the model's words.
-pub(super) fn describe_failure(text: &mut String, failure: &EditFailure) {
+pub(crate) fn describe_failure(text: &mut String, failure: &EditFailure) {
     use std::fmt::Write as _;
 
     match failure.reason {
@@ -155,7 +128,7 @@ pub(super) fn describe_failure(text: &mut String, failure: &EditFailure) {
         }
     }
 }
-pub(super) fn applied(outcome: &EditOutcome) -> String {
+pub(crate) fn applied(outcome: &EditOutcome) -> String {
     use std::fmt::Write as _;
 
     let mut text = String::new();
@@ -187,7 +160,7 @@ pub(super) fn applied(outcome: &EditOutcome) -> String {
 /// cannot be told apart by any amount of surrounding context, and copying twenty
 /// lines to disambiguate something the file already numbers is work the request
 /// does not have to do. Naming the occurrence is one number.
-pub(super) fn ambiguous_report(failure: &EditFailure) -> String {
+pub(crate) fn ambiguous_report(failure: &EditFailure) -> String {
     if failure.confidence.is_some() {
         return format!(
             "edit {} has {} plausible region(s) and no single one is clearly best; widen the \
@@ -209,7 +182,7 @@ pub(super) fn ambiguous_report(failure: &EditFailure) -> String {
 }
 
 /// The report for an `occurrence` the file does not have.
-pub(super) fn out_of_range(failure: &EditFailure) -> String {
+pub(crate) fn out_of_range(failure: &EditFailure) -> String {
     format!(
         "edit {} asks for occurrence {} but the block matches {} time(s); the number counts from \
          1 in file order",
@@ -219,7 +192,7 @@ pub(super) fn out_of_range(failure: &EditFailure) -> String {
     )
 }
 
-pub(super) fn match_text(entry: &EditMatch) -> String {
+pub(crate) fn match_text(entry: &EditMatch) -> String {
     match entry.kind {
         MatchKind::Exact => "exact".to_owned(),
         MatchKind::Whitespace => "whitespace".to_owned(),
@@ -227,120 +200,11 @@ pub(super) fn match_text(entry: &EditMatch) -> String {
     }
 }
 
-pub(super) fn closeness(failure: &EditFailure) -> String {
+pub(crate) fn closeness(failure: &EditFailure) -> String {
     failure.confidence.map_or_else(String::new, |confidence| {
         format!(
             "; the closest region is {:.0}% similar",
             confidence.clamp(0.0, 1.0) * 100.0
         )
     })
-}
-
-/// A retry hint for the most common escaping mistake: a JSON string that was
-/// meant to contain a line break but arrived as the two characters `\n` (or the
-/// reverse), so a block that looks identical in a chat window does not exist in
-/// the file. The hint is text only; matching stays literal and unchanged.
-pub(super) fn escape_hint(search: &str, content: &str) -> Option<String> {
-    if let Some(literal) = literal_escape(search) {
-        let unescaped = unescape_breaks(search);
-        if contains_text(content, &unescaped) {
-            return Some(format!(
-                "hint: the search contains the two characters `{literal}`, but the file has the \
-                 real character there; send it directly. The search is literal text, not a regex."
-            ));
-        }
-    }
-    if let Some(real) = real_break(search) {
-        let escaped = escape_breaks(search);
-        if contains_text(content, &escaped) {
-            return Some(format!(
-                "hint: the file contains the two characters `{real}` on one line, not the real \
-                 character; if you meant that text, send a backslash followed by the letter."
-            ));
-        }
-    }
-    None
-}
-
-/// The first escaped line break or tab in a block, if the block has one.
-pub(super) fn literal_escape(text: &str) -> Option<&'static str> {
-    ["\\n", "\\r", "\\t"]
-        .into_iter()
-        .find(|needle| text.contains(*needle))
-}
-
-/// The first real line break or tab in a block, if the block has one.
-pub(super) fn real_break(text: &str) -> Option<&'static str> {
-    [('\n', "\\n"), ('\r', "\\r"), ('\t', "\\t")]
-        .into_iter()
-        .find_map(|(needle, label)| text.contains(needle).then_some(label))
-}
-
-/// Turns the two-character escapes a JSON caller may have meant into the real
-/// characters. A backslash before anything else is left exactly as written, so
-/// a Windows path is not mistaken for an escape sequence.
-pub(super) fn unescape_breaks(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-pub(super) fn escape_breaks(text: &str) -> String {
-    text.replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-}
-
-/// Whether `content` has `needle`, treating a CRLF file as also having the LF
-/// form so a hint is not lost to a line-ending difference.
-pub(super) fn contains_text(content: &str, needle: &str) -> bool {
-    content.contains(needle)
-        || (content.contains('\r') && content.replace("\r\n", "\n").contains(needle))
-}
-
-/// Records what an edit did where a trail can find it: the versions it worked
-/// from and left, and — since a fallback is the one thing here the model did not
-/// ask for — how many edits landed without an exact match and how close the
-/// loosest of them was.
-pub(super) fn audit(outcome: &EditOutcome) {
-    let approximate = outcome
-        .matches
-        .iter()
-        .filter(|entry| entry.kind != MatchKind::Exact)
-        .count();
-    let loose = outcome
-        .matches
-        .iter()
-        .map(|entry| entry.confidence)
-        .reduce(f64::min);
-    tracing::info!(
-        target: "norte.audit",
-        tool = "edit",
-        code = ?outcome.code,
-        path = %outcome.path.display(),
-        written = outcome.written,
-        applied = outcome.matches.len(),
-        approximate,
-        loose_confidence = loose,
-        before_digest = %outcome.before_digest,
-        content_digest = %outcome.content_digest,
-        request_digest = %outcome.request_digest,
-        "file edited"
-    );
 }

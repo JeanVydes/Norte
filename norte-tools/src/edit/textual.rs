@@ -1,6 +1,6 @@
 //! Line arithmetic over a text: endings, indentation and line indexes.
 
-use super::{Budget, Candidate};
+use super::engine::{Budget, Candidate};
 
 pub(super) fn splice_lines(
     content: &mut String,

@@ -1,9 +1,16 @@
 //! The request, the result and the limits a shell call is expressed with.
 
 use super::{
-    BTreeMap, BlobId, DEFAULT_SHELL, DateTime, Deserialize, Digest, Duration, JsonSchema, PathBuf,
-    Serialize, Utc, default_shell,
+    BTreeMap, BlobId, DateTime, Deserialize, Digest, Duration, JsonSchema, PathBuf, Serialize, Utc,
 };
+
+/// The shell [`ShellRequest::shell`] runs with unless it names another one.
+pub const DEFAULT_SHELL: &str = "sh";
+
+/// The shell a [`ShellRequest::shell`] field gets when it is omitted.
+fn default_shell() -> String {
+    DEFAULT_SHELL.to_owned()
+}
 
 /// What to run and how. Everything here is a *request*: each bound is clamped
 /// against the host's [`crate::ShellLimits`], and no field can widen what the host

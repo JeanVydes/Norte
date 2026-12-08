@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::shared::*;
-use crate::edit::reporting::shown_line;
+use crate::edit::reporting::snippet::shown_line;
 use crate::edit::textual::{levenshtein, similarity};
 
 #[tokio::test]

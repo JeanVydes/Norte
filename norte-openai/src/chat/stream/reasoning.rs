@@ -50,12 +50,35 @@ impl ReasoningReader {
 
     /// Reads one delta, splitting text from reasoning.
     pub(super) fn read(&mut self, delta: &Value) -> Reads {
-        let content = opt_str(delta, "content").unwrap_or_default();
         match self.format.clone() {
             Some(ReasoningFormat::InlineTags { opening, closing }) => {
+                let content = opt_str(delta, "content").unwrap_or_default();
                 self.tagged(content, &opening, &closing)
             }
             format => blocks(delta, format.as_ref()),
+        }
+    }
+
+    /// Releases what the tag scan held back, at the end of the stream.
+    ///
+    /// A tail is held only because the next chunk might complete a marker. When
+    /// there is no next chunk, it is ordinary content and belongs to whichever
+    /// side the open tag says it is on.
+    pub(super) fn finish(&mut self) -> Reads {
+        let held = std::mem::take(&mut self.held);
+        if held.is_empty() {
+            return Reads::default();
+        }
+        if self.tag_open {
+            Reads {
+                reasoning: vec![held],
+                ..Reads::default()
+            }
+        } else {
+            Reads {
+                text: Some(held),
+                ..Reads::default()
+            }
         }
     }
 
@@ -127,17 +150,26 @@ fn split_partial<'a>(text: &'a str, marker: &str) -> (&'a str, &'a str) {
 }
 
 /// What a delta carries: visible text, and reasoning.
+///
+/// The two are independent: a wire may put reasoning in a field of its own and
+/// keep the answer in `content`, and a marker that names one never silences the
+/// other.
 fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
+    let text = opt_str(delta, "content").map(ToOwned::to_owned);
     match format {
         Some(ReasoningFormat::Field { name }) => Reads {
-            text: opt_str(delta, name).map(ToOwned::to_owned),
-            reasoning: Vec::new(),
+            text,
+            reasoning: opt_str(delta, name)
+                .filter(|reasoning| !reasoning.is_empty())
+                .map(ToOwned::to_owned)
+                .into_iter()
+                .collect(),
         },
         Some(ReasoningFormat::Structured { field }) => Reads {
-            text: None,
+            text,
             reasoning: entries(delta, field, |_| true)
                 .filter_map(|block| opt_str(block, "text"))
-                .filter(|text| !text.is_empty())
+                .filter(|part| !part.is_empty())
                 .map(ToOwned::to_owned)
                 .collect(),
         },
@@ -171,7 +203,7 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
         }
         Some(ReasoningFormat::InlineTags { .. }) => Reads::default(),
         None => Reads {
-            text: opt_str(delta, "content").map(ToOwned::to_owned),
+            text,
             reasoning: opt_str(delta, "reasoning_content")
                 .or_else(|| opt_str(delta, "reasoning"))
                 .map(ToOwned::to_owned)

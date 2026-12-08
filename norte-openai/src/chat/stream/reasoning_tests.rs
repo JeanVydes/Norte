@@ -11,6 +11,59 @@ fn with(format: ReasoningFormat) -> Quirks {
 }
 
 #[test]
+fn a_reasoning_field_keeps_the_visible_answer() {
+    let mut reader = ReasoningReader::new(&with(ReasoningFormat::Field {
+        name: "reasoning_content".to_owned(),
+    }));
+    let reads = reader.read(&json!({
+        "reasoning_content": "Thinking...",
+        "content": "Answer"
+    }));
+    assert_eq!(reads.text.as_deref(), Some("Answer"));
+    assert_eq!(reads.reasoning, vec!["Thinking...".to_owned()]);
+}
+
+#[test]
+fn structured_reasoning_keeps_the_visible_answer() {
+    let mut reader = ReasoningReader::new(&with(ReasoningFormat::Structured {
+        field: "reasoning_details".to_owned(),
+    }));
+    let reads = reader.read(&json!({
+        "reasoning_details": [{ "type": "reasoning.text", "text": "why" }],
+        "content": "answer"
+    }));
+    assert_eq!(reads.reasoning, vec!["why".to_owned()]);
+    assert_eq!(reads.text.as_deref(), Some("answer"));
+}
+
+#[test]
+fn the_held_tail_is_released_at_the_end() {
+    let mut reader = ReasoningReader::new(&with(ReasoningFormat::InlineTags {
+        opening: "<thinking>".to_owned(),
+        closing: "</thinking>".to_owned(),
+    }));
+    // The text ends in a prefix of the opening tag: it is held, not lost.
+    let reads = reader.read(&json!({ "content": "x < y <thi" }));
+    assert_eq!(reads.text.as_deref(), Some("x < y "));
+    let tail = reader.finish();
+    assert_eq!(tail.text.as_deref(), Some("<thi"));
+    assert_eq!(tail.reasoning, Vec::<String>::new());
+}
+
+#[test]
+fn a_held_tail_inside_an_open_tag_is_reasoning() {
+    let mut reader = ReasoningReader::new(&with(ReasoningFormat::InlineTags {
+        opening: "<thinking>".to_owned(),
+        closing: "</thinking>".to_owned(),
+    }));
+    let reads = reader.read(&json!({ "content": "<thinking>why</thi" }));
+    assert_eq!(reads.reasoning, vec!["why".to_owned()]);
+    let tail = reader.finish();
+    assert_eq!(tail.reasoning, vec!["</thi".to_owned()]);
+    assert!(tail.text.is_none());
+}
+
+#[test]
 fn inline_tags_split_text_from_reasoning() {
     let mut reader = ReasoningReader::new(&with(ReasoningFormat::InlineTags {
         opening: "<thinking>".to_owned(),

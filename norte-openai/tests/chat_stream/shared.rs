@@ -21,11 +21,24 @@ pub(super) fn model() -> norte_core::Result<ModelRef> {
 
 /// Decodes one recorded event stream through a real adapter.
 pub(super) fn decode(sse: SseStream) -> norte_core::Result<norte_core::ModelStream> {
+    decode_with(sse, &norte_http::Quirks::new())
+}
+
+/// Decodes one recorded event stream through a real adapter whose profile
+/// declares `quirks`.
+pub(super) fn decode_with(
+    sse: SseStream,
+    quirks: &norte_http::Quirks,
+) -> norte_core::Result<norte_core::ModelStream> {
     let profile = norte_http::VendorProfile::new(
         model()?.provider,
         WireFamily::new(WIRE_CHAT)?,
         "https://api.openai.com/v1",
     )?;
+    let profile = quirks
+        .iter()
+        .cloned()
+        .fold(profile, norte_http::VendorProfile::with_quirk);
     Ok(
         <OpenAiChat as WireAdapter>::new(model()?, profile, norte_core::Capabilities::default())?
             .decode_stream(sse),

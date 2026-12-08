@@ -20,6 +20,18 @@ Draft. Not published.
 
 ### Added
 
+- `norte-bedrock`, an adapter for Amazon Bedrock's `Converse` and
+  `ConverseStream` APIs. Bedrock serves many models behind one wire, so the
+  crate ships no model table: the host supplies the capabilities, the model
+  reference and a profile. The streaming response is an AWS `EventStream`, a
+  binary framing of headers and a JSON payload, not SSE, so `norte-http` now
+  decodes that framing as its own protocol and `WireAdapter` declares which
+  framing it decodes instead of naming SSE for every wire.
+- AWS Signature Version 4 in `norte-http`, as an authentication scheme a
+  profile carries. It covers the method, path, query, headers and body hash, so
+  every transport signs the request it is about to send, after the URL and the
+  headers are final; a retry signs again. Credentials are the host's, and their
+  secrets never reach `Debug`.
 - The browser element list reports what a control is, not only what it says. Each
   entry gains `href` for a link, and `disabled` and `checked` when they are
   true — a link's text says what it offers and not where it leads, so a model

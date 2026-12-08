@@ -42,7 +42,9 @@ pub(super) fn replay(
             redacted_content: redacted,
         },
         // A token of another kind on a reasoning part is not reasoning.
-        BedrockContinuityPayload::ToolUse { .. } => return Ok(None),
+        BedrockContinuityPayload::ToolUse { .. } | BedrockContinuityPayload::Vendor(_) => {
+            return Ok(None);
+        }
     };
     Ok(Some(ContentBlock::reasoning(content)))
 }

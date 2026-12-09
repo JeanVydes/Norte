@@ -1,0 +1,38 @@
+[package]
+name = "norte-otel"
+description = "Optional OpenTelemetry instrumentation for Norte: GenAI and HTTP spans and metrics over the existing ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme = "../README.md"
+keywords = ["opentelemetry", "observability", "tracing", "metrics", "llm"]
+categories = ["development-tools::debugging", "development-tools::profiling", "api-bindings"]
+
+[dependencies]
+norte-core = { workspace = true }
+norte-http = { workspace = true }
+async-trait = { workspace = true }
+futures-core = { workspace = true }
+futures-util = { workspace = true }
+bytes = { workspace = true }
+pin-project-lite = "0.2"
+# The API crate only: the SDK, the exporters and the subscribers are the
+# host's, and never a dependency of this one.
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }
+
+# `web-time` is `std::time` on a native target and the browser's clock on wasm,
+# where `std::time::Instant` panics: one dependency for a monotonic clock that
+# works on every target Norte supports.
+web-time = { version = "1" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "metrics", "testing", "experimental_metrics_custom_reader"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

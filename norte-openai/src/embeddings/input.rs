@@ -5,8 +5,8 @@
 //! typed error rather than a dropped one, and an empty input is refused before
 //! the vendor rejects it.
 
+use super::types::Input;
 use norte_core::{EmbeddingRequest, Error, Part, Result};
-use serde_json::Value;
 
 /// The `input` value for `request`.
 ///
@@ -14,7 +14,7 @@ use serde_json::Value;
 ///
 /// Returns an input error for a part that is not text, or for a request with no
 /// input at all.
-pub(super) fn inputs(request: &EmbeddingRequest) -> Result<Value> {
+pub(super) fn inputs(request: &EmbeddingRequest) -> Result<Input> {
     let mut texts = Vec::with_capacity(request.inputs.len());
     for input in &request.inputs {
         let mut text = String::new();
@@ -43,9 +43,9 @@ pub(super) fn inputs(request: &EmbeddingRequest) -> Result<Value> {
         ));
     }
     if texts.len() == 1 {
-        return Ok(Value::String(texts.remove(0)));
+        return Ok(Input::Text(texts.remove(0)));
     }
-    Ok(Value::Array(texts.into_iter().map(Value::String).collect()))
+    Ok(Input::Texts(texts))
 }
 
 /// The name of a part in an error, so the caller learns what was refused.

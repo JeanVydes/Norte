@@ -2,7 +2,11 @@
 //! `batch`; read output and error references using the same scoped Files port.
 //! The host declares the administrative collection with `Endpoint::BatchJobs`. The per-row API selector remains a field of the native manifest, not a transport destination.
 mod manifest;
-pub use manifest::{responses_manifest, responses_manifest_with_limit};
+pub use manifest::{
+    chat_manifest, chat_manifest_with_limit, embeddings_manifest, embeddings_manifest_with_limit,
+    moderation_manifest, moderation_manifest_with_limit, responses_manifest,
+    responses_manifest_with_limit,
+};
 mod results;
 use norte_core::{
     Error, ProviderFileRef, Result,

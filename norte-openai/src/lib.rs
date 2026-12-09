@@ -16,6 +16,7 @@ mod endpoints;
 mod function_definition;
 /// Helpers for reading and writing the wire bodies.
 pub mod presets;
+mod request_extensions;
 /// The Responses API, the primary surface.
 pub mod responses;
 mod stream_shared;

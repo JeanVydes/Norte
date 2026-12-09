@@ -111,7 +111,7 @@ pub enum FileOrigin {
 
 /// A checksum a provider reports, with the algorithm it used.
 ///
-/// It is deliberately not [`Digest`](crate::Digest): that is Norte's own content address, a
+/// It is deliberately not [`crate::Digest`]: that is Norte's own content address, a
 /// SHA-256 of bytes it hashed itself. A provider's checksum may use another
 /// algorithm, and a value merely reported is not a value verified locally.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -135,7 +135,7 @@ pub enum ChecksumAlgorithm {
 /// The digest a provider reports for a file, when it reports a SHA-256.
 ///
 /// It is the provider's value, which is comparable with
-/// [`Digest`](crate::Digest) only in value, not in meaning: one is reported by
+/// [`crate::Digest`] only in value, not in meaning: one is reported by
 /// the provider, the other is what Norte hashed itself.
 #[must_use]
 pub fn reported_digest(checksum: Option<&FileChecksum>) -> Option<&str> {

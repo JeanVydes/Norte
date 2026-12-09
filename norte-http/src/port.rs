@@ -4,7 +4,7 @@
 //! so this file is the contract between them: the request and response in
 //! types of our own, and the trait a host implements.
 //!
-//! [`HttpClient`](crate::HttpClient) is the default implementation for a native
+//! [`crate::HttpClient`] is the default implementation for a native
 //! process. A host building for wasm, an edge worker or a test harness
 //! implements [`HttpTransport`] instead: the browser has no socket to open, it
 //! has the `Fetch` API, and a runtime like `Wasmtime` has whatever `wasi:http`

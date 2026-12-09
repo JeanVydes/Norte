@@ -1,4 +1,4 @@
-//! The revival bookkeeping of [`HttpMedia`](super::HttpMedia): which fresh
+//! The revival bookkeeping of [`super::HttpMedia`]: which fresh
 //! references are remembered, and which file is being revived right now.
 //!
 //! Both maps are keyed by [`RevivalKey`], so the identity of a revival is

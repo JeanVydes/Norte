@@ -39,6 +39,12 @@ impl UploadProtocol {
         transport: &dyn HttpTransport,
         request: FileUploadRequest,
     ) -> Result<(Self, FileSource)> {
+        if request.purpose.is_some() || request.expiration.is_some() {
+            return Err(Error::Unsupported {
+                what: "a custom purpose or expiration on a gemini file".to_owned(),
+                provider: profile.provider.clone(),
+            });
+        }
         let content_length = request.source.len().ok_or_else(|| {
             Error::InvalidInput(
                 "gemini files: a resumable upload needs the total length up front".to_owned(),
@@ -101,27 +107,29 @@ impl UploadProtocol {
     ) -> Result<serde_json::Value> {
         // The session URL is a location the API handed out, not the configured
         // origin: it is addressed as given, with no credential of the profile.
+        if source.len() != Some(self.content_length) {
+            return Err(Error::InvalidInput(
+                "gemini files: source length does not match the started session".to_owned(),
+            ));
+        }
         let session_url = url::Url::parse(&self.url)
             .map_err(|error| Error::InvalidInput(format!("gemini files: upload url: {error}")))?;
-        let request = HttpRequest {
-            body: match source {
-                FileSource::Bytes(bytes) => Body::Bytes {
-                    content_type: self.content_type,
-                    bytes,
-                },
-                FileSource::Stream(stream) => Body::Stream {
-                    content_type: self.content_type,
-                    bytes: stream,
-                    content_length: Some(self.content_length),
-                },
-                other => {
-                    return Err(Error::InvalidInput(format!(
-                        "gemini files: a source this upload cannot send: {other:?}"
-                    )));
-                }
+        let request = HttpRequest::to(session_url, HttpMethod::Post).with_body(match source {
+            FileSource::Bytes(bytes) => Body::Bytes {
+                content_type: self.content_type,
+                bytes,
             },
-            ..HttpRequest::to(session_url, HttpMethod::Post)
-        };
+            FileSource::SizedStream(stream) => Body::Stream {
+                content_type: self.content_type,
+                bytes: Box::pin(stream),
+                content_length: Some(self.content_length),
+            },
+            other => {
+                return Err(Error::InvalidInput(format!(
+                    "gemini files: a source this upload cannot send: {other:?}"
+                )));
+            }
+        });
         let request = request.with_headers([
             ("X-Goog-Upload-Offset".to_owned(), "0".to_owned()),
             (

@@ -61,11 +61,21 @@ async fn an_upload_uses_the_resumable_protocol() -> Result<()> {
         .upload(FileUploadRequest::new(
             "clip.mp3",
             mime()?,
-            FileSource::Bytes(bytes::Bytes::from_static(b"clip!")),
+            FileSource::stream_with_length(
+                Box::pin(futures_util::stream::iter([
+                    Ok(bytes::Bytes::from_static(b"cl")),
+                    Ok(bytes::Bytes::from_static(b"ip!")),
+                ])),
+                5,
+            ),
         ))
         .await?;
 
     assert_eq!(metadata.reference.id, "files/abc");
+    assert_eq!(
+        metadata.reference.inference_uri.as_deref(),
+        Some("https://example.test/v1beta/files/abc")
+    );
     assert_eq!(metadata.state, Some(FileState::Ready));
     assert_eq!(metadata.size_bytes, Some(5));
     let sent = server.recorded();
@@ -188,5 +198,30 @@ async fn an_undeclared_operation_is_refused_before_any_request() -> Result<()> {
         .expect_err("not declared");
     assert!(matches!(error, norte_core::Error::Unsupported { .. }));
     assert!(server.recorded().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_malformed_list_entry_is_not_silently_dropped() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"files":[{}]}"#)]);
+    assert!(matches!(
+        files(&server.base)?.list(FileListRequest::new()).await,
+        Err(norte_core::Error::Codec(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_configured_file_scope_is_retained_and_checked_before_io() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"name":"files/abc"}"#)]);
+    let port = files(&server.base)?.with_scope("workspace-a");
+    let reference = reference("files/abc")?.with_scope("workspace-a");
+    let metadata = port.retrieve(&reference).await?;
+    assert_eq!(metadata.reference.scope.as_deref(), Some("workspace-a"));
+    assert!(matches!(
+        port.delete(&reference.with_scope("workspace-b")).await,
+        Err(norte_core::Error::ProviderFileUnavailable { .. })
+    ));
+    assert_eq!(server.recorded().len(), 1);
     Ok(())
 }

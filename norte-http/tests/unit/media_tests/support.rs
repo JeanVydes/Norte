@@ -51,6 +51,7 @@ pub fn provider() -> norte_core::ProviderId {
 pub struct FakeFiles {
     bytes: Vec<u8>,
     uploads: Mutex<u32>,
+    pause: Option<Arc<tokio::sync::Notify>>,
     capabilities: FileCapabilities,
 }
 
@@ -59,10 +60,16 @@ impl FakeFiles {
         Self {
             bytes: bytes.to_vec(),
             uploads: Mutex::new(0),
+            pause: None,
             capabilities: FileCapabilities::new()
                 .with_operation(FileOperation::Upload)
                 .with_operation(FileOperation::Download),
         }
+    }
+
+    pub fn paused(mut self, pause: Arc<tokio::sync::Notify>) -> Self {
+        self.pause = Some(pause);
+        self
     }
 
     pub fn uploads(&self) -> u32 {
@@ -88,9 +95,15 @@ impl ProviderFiles for FakeFiles {
     }
 
     async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
-        let mut uploads = self.uploads.lock().expect("lock");
-        *uploads = uploads.saturating_add(1);
-        let reference = ProviderFileRef::new(provider(), format!("uploaded-{}", *uploads));
+        let number = {
+            let mut uploads = self.uploads.lock().expect("lock");
+            *uploads = uploads.saturating_add(1);
+            *uploads
+        };
+        if let Some(pause) = &self.pause {
+            pause.notified().await;
+        }
+        let reference = ProviderFileRef::new(provider(), format!("uploaded-{number}"));
         let mut metadata = FileMetadata::new(reference);
         metadata.size_bytes = request.source.len();
         Ok(metadata)

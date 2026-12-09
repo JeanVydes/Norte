@@ -61,6 +61,14 @@ impl OpenAiUploads {
         }
     }
 
+    /// Names the namespace of files returned by a completed upload, using the
+    /// same opaque, non-secret label as the corresponding Files port.
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.files = self.files.with_scope(scope);
+        self
+    }
+
     /// Starts a transfer of `bytes` named `filename`.
     ///
     /// # Errors

@@ -17,7 +17,9 @@ pub mod listing;
 pub mod metadata;
 pub mod port;
 pub mod reference;
+mod sized_stream;
 pub mod transfer;
+pub use sized_stream::SizedFileStream;
 
 mod parts;
 

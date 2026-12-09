@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::HttpMedia;
 use crate::port::{HttpRequest, HttpTransport, TransportFuture};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{
     BlobId, BlobStore, Error, FileCapabilities, FileDeleteResult, FileDownload, FileListRequest,
     FileMetadata, FileOperation, FilePage, FileUploadRequest, MediaFile, MediaKind, MediaPart,
@@ -170,7 +170,7 @@ impl ProviderFiles for RecordingFiles {
 
 /// A port whose uploads expire, to check that the expiration is kept.
 pub struct ExpiringFiles {
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 #[async_trait::async_trait]
@@ -233,7 +233,7 @@ pub fn mime() -> MimeType {
     MimeType::new("application/pdf").expect("mime")
 }
 
-pub fn media_file(id: &str, expires_at: Option<DateTime<Utc>>, blob: Option<BlobId>) -> MediaFile {
+pub fn media_file(id: &str, expires_at: Option<Timestamp>, blob: Option<BlobId>) -> MediaFile {
     MediaFile {
         reference: ProviderFileRef::new(provider(), id),
         expires_at,
@@ -241,11 +241,7 @@ pub fn media_file(id: &str, expires_at: Option<DateTime<Utc>>, blob: Option<Blob
     }
 }
 
-pub fn provider_file(
-    id: &str,
-    expires_at: Option<DateTime<Utc>>,
-    blob: Option<BlobId>,
-) -> MediaPart {
+pub fn provider_file(id: &str, expires_at: Option<Timestamp>, blob: Option<BlobId>) -> MediaPart {
     MediaPart::new(
         MediaKind::Document,
         MediaSource::ProviderFile(media_file(id, expires_at, blob)),
@@ -253,6 +249,6 @@ pub fn provider_file(
     )
 }
 
-pub fn expired() -> DateTime<Utc> {
-    DateTime::from_timestamp(0, 0).expect("timestamp")
+pub fn expired() -> Timestamp {
+    Timestamp::UNIX_EPOCH
 }

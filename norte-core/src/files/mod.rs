@@ -58,7 +58,24 @@ mod tests {
         assert_eq!(metadata.size_bytes, None);
         assert_eq!(metadata.downloadable, None);
         assert_eq!(metadata.expires_at, None);
-        assert!(!metadata.is_expired(chrono::Utc::now()));
+        assert!(!metadata.is_expired(jiff::Timestamp::now()));
+    }
+
+    #[test]
+    fn persisted_rfc3339_expiry_keeps_its_instant_and_fraction() {
+        let json = serde_json::json!({
+            "reference": ProviderFileRef::new(provider(), "fixture"),
+            "expires_at": "2025-06-18T14:34:56.123456789+02:00"
+        });
+        let metadata: crate::MediaFile =
+            serde_json::from_value(json).expect("old RFC 3339 wire shape");
+        let boundary: jiff::Timestamp = "2025-06-18T12:34:56.123456789Z".parse().expect("instant");
+        assert_eq!(metadata.expires_at, Some(boundary));
+        assert!(metadata.is_expired(boundary));
+        assert_eq!(
+            serde_json::to_value(metadata).expect("wire")["expires_at"],
+            "2025-06-18T12:34:56.123456789Z"
+        );
     }
 
     #[test]

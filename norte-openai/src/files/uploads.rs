@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{Error, FileMetadata, FileSource, MimeType, PartReader, Result};
 use norte_http::ported::{check_status, read_json};
 use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
@@ -28,7 +28,7 @@ pub struct UploadSession {
     /// The bytes the provider expects in total.
     pub bytes: u64,
     /// When the transfer stops being accepted.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 /// The `OpenAI` Uploads API, over the shared transport.
@@ -103,7 +103,7 @@ impl OpenAiUploads {
             expires_at: value
                 .get("expires_at")
                 .and_then(serde_json::Value::as_i64)
-                .and_then(|seconds| DateTime::from_timestamp(seconds, 0)),
+                .and_then(|seconds| Timestamp::from_second(seconds).ok()),
         })
     }
 

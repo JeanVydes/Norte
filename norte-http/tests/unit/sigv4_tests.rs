@@ -6,15 +6,13 @@
 //! request, the scope and the expected signature all come from the published
 //! example rather than from this code.
 
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 
 use super::*;
 use crate::aws::AwsSigV4;
 
-fn time() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2015, 8, 30, 12, 36, 0)
-        .single()
-        .expect("time")
+fn time() -> Timestamp {
+    Timestamp::constant(1_440_938_160, 0)
 }
 
 fn credentials() -> AwsCredentials {
@@ -62,7 +60,7 @@ fn a_session_token_is_signed_and_reported() {
 #[test]
 fn another_timestamp_is_another_signature() {
     let config = AwsSigningConfig::new("us-east-1", "service");
-    let later = time() + chrono::Duration::seconds(1);
+    let later = time() + std::time::Duration::from_secs(1);
     assert_ne!(
         sign(&vanilla(), &credentials(), &config, time()).authorization,
         sign(&vanilla(), &credentials(), &config, later).authorization

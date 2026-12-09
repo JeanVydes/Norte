@@ -75,13 +75,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+use jiff::Timestamp;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, RecordingOpenAi, Route, Run, captured as new_capture};
 use norte_core::{
-    Accumulated, CallId, Capabilities, Error as NorteError, FnExecutor, Message, Modality, Model, ModelRequest,
-    Part, Result as NorteResult, Role, StreamAccumulator, StreamEvent, StreamLimits,
+    Accumulated, CallId, Capabilities, Error as NorteError, FnExecutor, Message, Modality, Model,
+    ModelRequest, Part, Result as NorteResult, Role, StreamAccumulator, StreamEvent, StreamLimits,
     StreamingGranularity, ToolArgs, ToolCallPart, ToolContext, ToolDeclaration, ToolKind,
     ToolOutput, ToolRegistry, ToolResultPart, TurnOptions, Usage,
 };
@@ -281,7 +281,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route()
         .ok_or("the agent-cost benchmark is live and needs a route")?
         .clone();
-    let started = Utc::now();
+    let started = Timestamp::now();
     let options = route.turn_options(1024);
     let provider = route
         .provider
@@ -1037,7 +1037,7 @@ fn closing(ledger: &Ledger) {
 /// The run written down, assembled from the shared report builder so the
 /// markdown, the CSV and the JSONL all describe the same figures.
 fn render_report(
-    started: &DateTime<Utc>,
+    started: &Timestamp,
     route: &Route,
     tasks: &[Task],
     verdict: &Verdict,
@@ -1065,7 +1065,10 @@ fn render_report(
 
     report.section("The run");
     report.kv(&[
-        ("when", started.format("%Y-%m-%d %H:%M:%S UTC").to_string()),
+        (
+            "when",
+            started.strftime("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        ),
         ("model", format!("`{}`", route.model)),
         ("provider", provider),
         ("endpoint", format!("`{}`", route.endpoint)),
@@ -1822,7 +1825,7 @@ mod tests {
             }],
         };
         let report = render_report(
-            &Utc::now(),
+            &Timestamp::now(),
             &sample_route(),
             &tasks,
             &verdict,

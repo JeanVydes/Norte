@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::ProviderFileRef;
 use norte_core::sync::lock_or_recover;
 
@@ -36,11 +36,11 @@ pub(super) fn revival_key(reference: &ProviderFileRef) -> RevivalKey {
 #[derive(Clone, Debug)]
 pub(super) struct Restored {
     pub(super) reference: ProviderFileRef,
-    pub(super) expires_at: Option<DateTime<Utc>>,
+    pub(super) expires_at: Option<Timestamp>,
 }
 
 impl Restored {
-    fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    fn is_expired(&self, now: Timestamp) -> bool {
         self.expires_at.is_some_and(|expires_at| expires_at <= now)
     }
 }
@@ -56,7 +56,7 @@ impl RestoredCache {
     ///
     /// The provider's expiration is the only thing that says a reference still
     /// works, so a stale entry is dropped here rather than handed back.
-    pub(super) fn get(&self, key: &RevivalKey, now: DateTime<Utc>) -> Option<Restored> {
+    pub(super) fn get(&self, key: &RevivalKey, now: Timestamp) -> Option<Restored> {
         let mut entries = lock_or_recover(&self.entries);
         match entries.get(key) {
             Some(entry) if !entry.is_expired(now) => Some(entry.clone()),

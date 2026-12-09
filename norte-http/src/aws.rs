@@ -9,7 +9,7 @@
 
 use std::fmt::{Debug, Formatter};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{Error, Result};
 
 use crate::auth::AuthScheme;
@@ -55,7 +55,7 @@ impl AwsSigV4 {
 
     /// The signature of `request` at `now`.
     #[must_use]
-    pub fn sign(&self, request: &SigningRequest<'_>, now: DateTime<Utc>) -> SignedHeaders {
+    pub fn sign(&self, request: &SigningRequest<'_>, now: Timestamp) -> SignedHeaders {
         sign(request, &self.credentials, &self.config, now)
     }
 }
@@ -85,7 +85,7 @@ impl AuthScheme {
     pub fn sign(
         &self,
         request: &SigningRequest<'_>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<SignedHeaders>> {
         match self {
             AuthScheme::AwsSigV4(scheme) => Ok(Some(scheme.sign(request, now))),
@@ -166,7 +166,7 @@ pub enum SignedBody {
 pub fn apply_auth(
     auth: &AuthScheme,
     outgoing: &Outgoing<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Vec<(String, String)>> {
     let mut headers = Vec::new();
     for (name, value) in auth.headers()? {

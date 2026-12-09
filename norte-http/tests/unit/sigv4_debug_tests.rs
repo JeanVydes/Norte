@@ -6,7 +6,7 @@
 //! authorization is the signature and whose session token is a credential), and
 //! the credentials themselves.
 
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 
 use super::*;
 use crate::aws::AwsSigV4;
@@ -36,10 +36,7 @@ fn the_request_debug_shows_no_body_and_no_header_value() {
 
 #[test]
 fn the_signed_headers_debug_hides_the_signature_and_the_token() {
-    let time = Utc
-        .with_ymd_and_hms(2015, 8, 30, 12, 36, 0)
-        .single()
-        .expect("time");
+    let time = Timestamp::constant(1_440_938_160, 0);
     let credentials = AwsCredentials::new("AKIDEXAMPLE", SECRET).with_session_token(TOKEN);
     let signed = sign(
         &request(&[("host", "example.amazonaws.com")], b""),

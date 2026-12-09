@@ -1,6 +1,6 @@
 //! Decode provider file metadata without inventing values for absent fields.
 use super::AnthropicFiles;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{Error, FileMetadata, MimeType, ProviderFileRef, Result};
 
 impl AnthropicFiles {
@@ -49,10 +49,9 @@ fn string(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn rfc3339(value: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
+fn rfc3339(value: &serde_json::Value, key: &str) -> Option<Timestamp> {
     value
         .get(key)
         .and_then(serde_json::Value::as_str)
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc))
+        .and_then(|value| value.parse::<Timestamp>().ok())
 }

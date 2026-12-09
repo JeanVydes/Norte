@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::limit::MAX_RESPONSE_BYTES;
 use crate::port::{BodyStream, HttpMethod, HttpRequest, HttpTransport};
-use chrono::Utc;
+use jiff::Timestamp;
 use norte_core::{
     BlobStore, Error, FileSource, FileUploadRequest, MediaAdapter, MediaFile, MediaPart,
     MediaSource, ProviderFileRef, ProviderFiles, Result,
@@ -130,7 +130,7 @@ impl HttpMedia {
     ) -> Result<Restored> {
         let key = revival_key(&file.reference);
         let _owner = loop {
-            if let Some(cached) = self.restored.get(&key, Utc::now()) {
+            if let Some(cached) = self.restored.get(&key, Timestamp::now()) {
                 return Ok(cached);
             }
             match self.revival.reserve(&key) {
@@ -143,7 +143,7 @@ impl HttpMedia {
             }
         };
         // A previous owner could have finished between lookup and reservation.
-        if let Some(cached) = self.restored.get(&key, Utc::now()) {
+        if let Some(cached) = self.restored.get(&key, Timestamp::now()) {
             return Ok(cached);
         }
         let Some(blob) = file.blob else {
@@ -176,7 +176,7 @@ impl HttpMedia {
         }
         if metadata
             .expires_at
-            .is_some_and(|expiration| expiration <= Utc::now())
+            .is_some_and(|expiration| expiration <= Timestamp::now())
         {
             return Err(unavailable(
                 &file.reference,
@@ -211,7 +211,7 @@ impl MediaAdapter for HttpMedia {
         }
         let resolved = match &part.source {
             MediaSource::Blob(id) => Some(MediaSource::Inline(blobs.get(*id).await?)),
-            MediaSource::ProviderFile(file) if file.is_expired(Utc::now()) => {
+            MediaSource::ProviderFile(file) if file.is_expired(Timestamp::now()) => {
                 let fresh = self
                     .revive(file, &part.mime, &default_filename(&part.mime), blobs)
                     .await?;

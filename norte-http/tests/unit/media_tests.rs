@@ -242,7 +242,7 @@ fn an_old_persisted_reference_still_reads() {
 async fn a_revived_reference_keeps_its_provider_expiration() {
     let blobs = MemoryBlobs::default();
     let blob = blobs.put(b"doc").await.expect("put");
-    let expires = chrono::Utc::now() + chrono::Duration::hours(1);
+    let expires = jiff::Timestamp::now() + std::time::Duration::from_secs(3600);
     let files = Arc::new(ExpiringFiles {
         expires_at: expires,
     });

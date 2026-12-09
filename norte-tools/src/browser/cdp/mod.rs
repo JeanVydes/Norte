@@ -1,3 +1,4 @@
+mod endpoint;
 mod protocol;
 mod session;
 mod targets;

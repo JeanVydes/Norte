@@ -77,23 +77,31 @@ impl Prepared {
                     .map_err(norte_core::Error::from)?;
             }
         }
+        // The operation's headers are the more specific layer, so a header that
+        // can only carry one value is replaced by them, while one that is a
+        // list (a `cookie`, a `via`, a signed range) keeps every value.
         for (name, values) in request.headers.iter() {
+            if is_single_valued(name.as_str()) {
+                headers.remove(name.as_str());
+            }
             for value in values {
                 headers
                     .append(name.as_str(), value.clone())
                     .map_err(norte_core::Error::from)?;
             }
         }
-        headers
-            .append("accept", request.accept.clone())
-            .map_err(norte_core::Error::from)?;
-        // The host is a header the signer must cover, even though the HTTP
-        // client writes it from the URL rather than from this list.
-        headers
-            .append("host", host_of(&url))
-            .map_err(norte_core::Error::from)?;
+        // The headers this layer derives replace whatever the caller had: a
+        // stale `host` or `content-type` beside the real one is a request that
+        // describes two different things.
+        for (name, value) in [("accept", request.accept.clone()), ("host", host_of(&url))] {
+            headers.remove(name);
+            headers
+                .append(name, value)
+                .map_err(norte_core::Error::from)?;
+        }
         match &request.body {
             Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
+                headers.remove("content-type");
                 headers
                     .append("content-type", content_type.clone())
                     .map_err(norte_core::Error::from)?;
@@ -146,6 +154,12 @@ impl Prepared {
         let signed = matches!(request.auth, AuthScheme::AwsSigV4(_));
         let auth = crate::aws::apply_auth(&request.auth, &outgoing, chrono::Utc::now())?;
         for (name, value) in auth {
+            // Authentication is the last word on its own headers: an
+            // `authorization` from the configuration must not travel beside the
+            // one that was just computed.
+            if is_single_valued(&name) {
+                headers.remove(&name);
+            }
             headers
                 .append(name, value)
                 .map_err(norte_core::Error::from)?;
@@ -178,6 +192,28 @@ impl Prepared {
     pub fn is_signed(&self) -> bool {
         self.signed
     }
+}
+
+/// Whether a header carries one value, so a later layer replaces it instead
+/// of adding a second one.
+///
+/// A header that is a list (a `cookie` is sent as several lines, a `range` may
+/// be repeated, `accept` is a list by grammar) keeps every value. The ones here
+/// are the headers where two values are two contradictory requests: a
+/// credential, a host, a content type, a signature.
+fn is_single_valued(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization"
+            | "host"
+            | "content-type"
+            | "content-length"
+            | "accept"
+            | "x-amz-date"
+            | "x-amz-security-token"
+            | "x-api-key"
+            | "api-key"
+    )
 }
 
 /// The HTTP method as the signature spells it.

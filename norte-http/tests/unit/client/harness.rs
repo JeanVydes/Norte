@@ -4,6 +4,8 @@ use crate::client::*;
 
 pub(super) use crate::client::failure::never_reached_provider;
 pub(super) use crate::transport::TransportPolicy;
+pub(super) use crate::transports::native::request_id;
+use norte_core::Error;
 use norte_core::ProviderErrorKind;
 pub(super) use std::time::Duration;
 

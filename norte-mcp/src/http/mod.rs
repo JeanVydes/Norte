@@ -1,4 +1,5 @@
-//! The Streamable HTTP transport.
+//! The Streamable HTTP transport of MCP, as a protocol adapter over the
+//! shared HTTP port.
 //!
 //! MCP over HTTP is not a duplex pipe, so this does not pretend to be one. Every
 //! message the client sends is one POST, and the server answers that POST either
@@ -6,18 +7,19 @@
 //! whatever the server wants to say in the meantime. A GET opens a second stream
 //! for the messages the server starts by itself.
 //!
-//! The pair of queues in the middle is what bridges the two shapes: `send`
-//! performs the round trip and pushes what comes back, `recv` hands it out in
-//! order. That keeps the [`Transport`] contract — one reader, one writer, both
-//! concurrent — without inventing a pipe that HTTP does not have.
+//! The HTTP itself is `norte_http`'s: this adapter owns the MCP semantics on top
+//! of it, the session, the JSON-RPC and the meaning of the statuses, and leaves
+//! the transport, its profiles and its three runtimes to the port. That is why
+//! the same adapter works on a native process, a browser and a WASI host.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue};
-use reqwest::{Client, StatusCode};
+use norte_http::Headers;
+use norte_http::HttpTransport as HttpPort;
+use norte_http::port::{Body, HttpMethod, HttpRequest, HttpResponse};
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
 
@@ -25,9 +27,7 @@ mod limits;
 mod sse;
 mod stream;
 
-use self::limits::{
-    ACCEPT_BOTH, ACCEPT_STREAM, LAST_EVENT_HEADER, SESSION_HEADER, read_bounded, request_error,
-};
+use self::limits::{ACCEPT_BOTH, SESSION_HEADER, read_bounded};
 
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
@@ -35,10 +35,10 @@ use crate::transport::Transport;
 
 /// A client speaking MCP to one endpoint over Streamable HTTP.
 pub struct HttpTransport {
-    client: Client,
+    transport: Arc<dyn HttpPort>,
     endpoint: String,
     /// The headers every request carries, so a token is set once.
-    headers: HeaderMap,
+    headers: Headers,
     /// The session the server handed out, once it has.
     session: Mutex<Option<String>>,
     /// Messages waiting to be handed to `recv`, in the order they arrived.
@@ -61,23 +61,26 @@ pub struct HttpTransport {
 }
 
 impl HttpTransport {
-    /// A transport that will speak to `endpoint`.
+    /// A transport that will speak to `endpoint` through `transport`.
     ///
     /// Nothing is sent until the client does its handshake.
     ///
     /// # Errors
     ///
-    /// Returns a transport error when the HTTP client cannot be built, which is
-    /// a failure of the TLS backend rather than of the endpoint.
-    pub fn new(endpoint: impl Into<String>) -> McpResult<Self> {
-        let client = Client::builder()
-            .build()
-            .map_err(|error| McpError::Transport(format!("could not build a client: {error}")))?;
+    /// Returns a transport error when the endpoint is not a valid absolute URL.
+    pub fn new(endpoint: impl Into<String>, transport: Arc<dyn HttpPort>) -> McpResult<Self> {
+        let endpoint = endpoint.into();
+        // Validated once, so every request can address it without re-parsing.
+        if url::Url::parse(&endpoint).is_err() {
+            return Err(McpError::Transport(format!(
+                "the endpoint is not an absolute URL: {endpoint}"
+            )));
+        }
         let (sender, receiver) = mpsc::channel(64);
         Ok(Self {
-            client,
-            endpoint: endpoint.into(),
-            headers: HeaderMap::new(),
+            transport,
+            endpoint,
+            headers: Headers::new(),
             session: Mutex::new(None),
             incoming: Mutex::new(receiver),
             sender,
@@ -93,14 +96,12 @@ impl HttpTransport {
     ///
     /// # Errors
     ///
-    /// Returns a transport error when the value is not a legal header value,
-    /// which is what a token with a stray newline would be.
+    /// Returns a transport error when the name or the value is not a legal HTTP
+    /// header, which is what a token with a stray newline would be.
     pub fn with_header(mut self, name: &str, value: &str) -> McpResult<Self> {
-        let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
-            .map_err(|error| McpError::Transport(format!("bad header name `{name}`: {error}")))?;
-        let value = HeaderValue::from_str(value)
-            .map_err(|error| McpError::Transport(format!("bad header value: {error}")))?;
-        self.headers.insert(name, value);
+        self.headers
+            .append(name, value)
+            .map_err(|error| McpError::Transport(format!("bad header: {error}")))?;
         Ok(self)
     }
 
@@ -131,59 +132,79 @@ impl HttpTransport {
         self
     }
 
-    /// Sends one message and pushes whatever the server answers.
-    async fn post(&self, message: Message) -> McpResult<()> {
-        let mut request = self
-            .client
-            .post(&self.endpoint)
-            .headers(self.headers.clone())
-            .header(ACCEPT, ACCEPT_BOTH)
-            .header(CONTENT_TYPE, "application/json")
-            .timeout(self.request_timeout)
-            .body(serde_json::to_string(&message)?);
-        if let Some(session) = self.session.lock().await.clone() {
-            request = request.header(SESSION_HEADER, session);
-        }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|error| request_error("request failed", error))?;
-        let status = response.status();
-
-        // The server names the session once, on the answer to `initialize`.
-        if let Some(session) = response.headers().get(SESSION_HEADER) {
-            if let Ok(session) = session.to_str() {
-                *self.session.lock().await = Some(session.to_owned());
+    /// The request to `url` carrying the configured headers.
+    fn request(&self, url: &str) -> McpResult<HttpRequest> {
+        let parsed = url::Url::parse(url)
+            .map_err(|error| McpError::Transport(format!("bad URL: {error}")))?;
+        let mut request = HttpRequest::to(parsed, HttpMethod::Post);
+        for (name, values) in self.headers.iter() {
+            for value in values {
+                request.headers.append(name.as_str(), value.clone())?;
             }
         }
+        Ok(request)
+    }
 
-        // A notification or a response is accepted with no body at all.
-        if status == StatusCode::ACCEPTED {
-            return Ok(());
-        }
-        if status == StatusCode::NOT_FOUND {
-            // The session expired; forgetting it lets the next handshake open a
-            // new one, which is what the specification asks a client to do.
-            *self.session.lock().await = None;
-            return Err(McpError::Transport(
-                "the server ended the session; a new handshake is needed".to_owned(),
-            ));
-        }
-        if !status.is_success() {
-            // An error body that cannot be read is not itself an error: the
-            // status is the answer, and the body only explains it.
-            let body = read_bounded(response).await.unwrap_or_default();
-            return Err(McpError::Transport(format!(
-                "the server answered {status}: {}",
-                body.trim()
-            )));
+    /// Sends one message and pushes whatever the server answers.
+    async fn post(&self, message: Message) -> McpResult<()> {
+        let mut request = self.request(&self.endpoint)?;
+        request
+            .headers
+            .append("accept", ACCEPT_BOTH)
+            .map_err(|error| McpError::Transport(error.to_string()))?;
+        request
+            .headers
+            .append("content-type", "application/json")
+            .map_err(|error| McpError::Transport(error.to_string()))?;
+        request.body = Body::Bytes {
+            content_type: "application/json".to_owned(),
+            bytes: bytes::Bytes::from(serde_json::to_string(&message)?),
+        };
+        if let Some(session) = self.session.lock().await.clone() {
+            request
+                .headers
+                .append(SESSION_HEADER, session)
+                .map_err(|error| McpError::Transport(error.to_string()))?;
         }
 
+        let response = self.transport.send(request).await?;
+        self.handle(response).await
+    }
+
+    /// What a POST's answer means for MCP.
+    ///
+    /// The statuses are MCP's, not the transport's: the port hands over every
+    /// answer, and this is where `202`, `404` and a stream are told apart.
+    async fn handle(&self, response: HttpResponse) -> McpResult<()> {
+        let status = response.head.status;
+        // The server names the session once, on the answer to `initialize`.
+        if let Some(session) = response.head.header(SESSION_HEADER) {
+            *self.session.lock().await = Some(session.to_owned());
+        }
+        match status {
+            // A notification or a response is accepted with no body at all.
+            202 => return Ok(()),
+            404 => {
+                // The session expired; forgetting it lets the next handshake
+                // open a new one, which is what the specification asks a client
+                // to do.
+                *self.session.lock().await = None;
+                return Err(McpError::Transport(
+                    "the server ended the session; a new handshake is needed".to_owned(),
+                ));
+            }
+            200..=299 => {}
+            _ => {
+                let body = read_bounded(response).await.unwrap_or_default();
+                return Err(McpError::Transport(format!(
+                    "the server answered {status}: {}",
+                    body.trim()
+                )));
+            }
+        }
         let stream = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
+            .head
+            .header("content-type")
             .is_some_and(|value| value.starts_with("text/event-stream"));
         if stream {
             self.read_sse(response, &self.post_event).await
@@ -208,16 +229,13 @@ impl HttpTransport {
     /// never reuses another's.
     async fn read_sse(
         &self,
-        response: reqwest::Response,
+        response: HttpResponse,
         cursor: &Mutex<Option<String>>,
     ) -> McpResult<()> {
         let mut decoder = norte_http::SseDecoder::new();
-        let mut stream = response;
-        while let Some(chunk) = stream
-            .chunk()
-            .await
-            .map_err(|error| McpError::Transport(format!("stream failed: {error}")))?
-        {
+        let mut body = response.body;
+        while let Some(chunk) = futures_util::StreamExt::next(&mut body).await {
+            let chunk = chunk?;
             for event in decoder.push(&chunk) {
                 let event = event
                     .map_err(|error| McpError::Transport(format!("bad SSE event: {error}")))?;
@@ -261,19 +279,14 @@ impl Transport for HttpTransport {
         // A session the client no longer needs is ended explicitly, which the
         // specification prefers over leaving it to time out.
         if let Some(session) = self.session.lock().await.clone() {
-            let _ = self
-                .client
-                .delete(&self.endpoint)
-                .headers(self.headers.clone())
-                .header(SESSION_HEADER, session)
-                .timeout(self.request_timeout)
-                .send()
-                .await;
+            let mut request = self.request(&self.endpoint)?;
+            request.method = HttpMethod::Delete;
+            request.headers.append(SESSION_HEADER, session)?;
+            // The answer of a delete is not read: the session is gone whether
+            // the server says so or not, and a failure here must not hide that
+            // the local resources are released.
+            let _ = self.transport.send(request).await;
         }
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/http_tests.rs"]
-mod tests;

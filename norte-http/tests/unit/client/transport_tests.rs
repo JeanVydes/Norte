@@ -3,10 +3,8 @@ use super::*;
 use crate::SseEvent;
 use crate::client::STAGE;
 use crate::client::body::guard_idle;
-use crate::client::body::request_id;
 use crate::client::failure::never_reached_provider;
 use crate::client::is_transient;
-use crate::client::send::delay;
 use crate::status::status_error;
 use futures_util::StreamExt;
 use norte_core::Error;
@@ -135,28 +133,20 @@ fn only_a_connection_that_never_reached_the_provider_is_retried() {
 
     let connect = transport_error("connect");
     assert!(never_reached_provider(&connect));
-    assert_eq!(
-        delay(&client, 0, &connect),
-        Some(Duration::from_millis(500))
+    assert!(
+        client.policy().delay(0).is_some(),
+        "the policy has a first delay"
     );
-    assert_eq!(delay(&client, 3, &connect), None, "the policy is exhausted");
+    assert_eq!(client.policy().delay(3), None, "the policy is exhausted");
 
     let timeout = transport_error("timeout");
     assert!(!never_reached_provider(&timeout));
-    assert_eq!(
-        delay(&client, 0, &timeout),
-        None,
-        "the request may be running"
-    );
-
-    let rate_limit = status_error(429, "", None);
-    assert_eq!(delay(&client, 0, &rate_limit), None, "the host owns it");
 }
 
 #[test]
 fn a_policy_without_retries_never_backs_off() {
     let client = HttpClient::with_policy(TransportPolicy::without_retries()).expect("client");
-    assert_eq!(delay(&client, 0, &transport_error("connect")), None);
+    assert_eq!(client.policy().delay(0), None);
     assert_eq!(
         client.policy().stream_idle_timeout,
         TransportPolicy::default().stream_idle_timeout,

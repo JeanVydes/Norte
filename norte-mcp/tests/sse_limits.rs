@@ -29,7 +29,13 @@ async fn a_character_split_between_chunks_is_not_corrupted() {
         body: message.clone().into_bytes(),
         split_at: Some(split),
     }]);
-    let transport = Arc::new(McpHttpTransport::new(server.base).expect("transport"));
+    let transport = Arc::new(
+        McpHttpTransport::new(
+            server.base,
+            Arc::new(norte_http::HttpClient::new().expect("client")),
+        )
+        .expect("transport"),
+    );
 
     transport
         .send(Message::Notification(Notification::new("probe", None)))
@@ -54,7 +60,13 @@ async fn an_endless_event_is_refused_at_the_bound() {
         body: vec![b'a'; 9 * 1024 * 1024],
         split_at: None,
     }]);
-    let transport = Arc::new(McpHttpTransport::new(server.base).expect("transport"));
+    let transport = Arc::new(
+        McpHttpTransport::new(
+            server.base,
+            Arc::new(norte_http::HttpClient::new().expect("client")),
+        )
+        .expect("transport"),
+    );
 
     let error = transport
         .send(Message::Notification(Notification::new("probe", None)))

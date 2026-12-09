@@ -105,6 +105,12 @@ impl McpError {
     }
 }
 
+impl From<norte_types::Error> for McpError {
+    fn from(error: norte_types::Error) -> Self {
+        Self::Transport(error.to_string())
+    }
+}
+
 impl From<base64::DecodeError> for McpError {
     fn from(error: base64::DecodeError) -> Self {
         Self::Base64(error.to_string())

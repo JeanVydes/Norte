@@ -1,41 +1,15 @@
 use std::sync::Arc;
 
 use norte_core::{Error, Result};
+use norte_http::HttpMethod;
+use norte_http::port::HttpTransport;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+use super::endpoint::call;
 use super::session::CdpSession;
 use crate::browser::error::tool_fail;
 use crate::browser::limits::BrowserLimits;
-
-/// The largest answer the browser endpoint may send for one control call.
-///
-/// The endpoint is local and its answers are small descriptions of tabs; the
-/// bound exists so a hostile or broken endpoint cannot make the tool buffer
-/// without end.
-pub(super) const MAX_BROWSER_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
-
-/// Reads a browser endpoint answer as `JSON`, bounded.
-///
-/// `reqwest`'s own `json()` reads the whole body first, so the body is read
-/// chunk by chunk here and refused past the bound.
-pub(super) async fn bounded_json(response: reqwest::Response, what: &str) -> Result<Value> {
-    let mut response = response;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| tool_fail(format!("Cannot read {what}: {error}")))?
-    {
-        if bytes.len().saturating_add(chunk.len()) > MAX_BROWSER_RESPONSE_BYTES {
-            return Err(tool_fail(format!(
-                "{what} is larger than the {MAX_BROWSER_RESPONSE_BYTES} byte limit"
-            )));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|error| tool_fail(format!("Invalid {what}: {error}")))
-}
 
 /// One page target the browser endpoint reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,22 +22,11 @@ pub(in crate::browser) struct Tab {
 
 /// The page targets the endpoint has, with browser internals left out.
 pub(in crate::browser) async fn list_targets(
-    client: &reqwest::Client,
+    transport: &Arc<dyn HttpTransport>,
     limits: &BrowserLimits,
 ) -> Result<Vec<Tab>> {
     let url = format!("{}/json/list", limits.endpoint.trim_end_matches('/'));
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| tool_fail(format!("Cannot list browser tabs: {error}")))?;
-    let value = bounded_json(
-        response
-            .error_for_status()
-            .map_err(|error| tool_fail(format!("Browser tab list failed: {error}")))?,
-        "tabs list JSON from browser",
-    )
-    .await?;
+    let value = call(transport, limits, HttpMethod::Get, url, "list browser tabs").await?;
     let targets: Vec<Value> = match value {
         Value::Array(targets) => targets,
         other => {
@@ -156,7 +119,7 @@ pub(in crate::browser) fn encode_query(value: &str) -> String {
 
 /// Opens a tab through the endpoint's own route.
 pub(in crate::browser) async fn open_tab(
-    client: &reqwest::Client,
+    transport: &Arc<dyn HttpTransport>,
     limits: &BrowserLimits,
     url: Option<&str>,
 ) -> Result<Tab> {
@@ -167,18 +130,7 @@ pub(in crate::browser) async fn open_tab(
         query.push_str(&encode_query(url));
     }
     let url = format!("{}/json/new{query}", limits.endpoint.trim_end_matches('/'));
-    let response = client
-        .put(url)
-        .send()
-        .await
-        .map_err(|error| tool_fail(format!("Failed to open a tab: {error}")))?;
-    let value = bounded_json(
-        response
-            .error_for_status()
-            .map_err(|error| tool_fail(format!("Opening a tab failed: {error}")))?,
-        "new tab response",
-    )
-    .await?;
+    let value = call(transport, limits, HttpMethod::Put, url, "open a tab").await?;
     let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
     Ok(Tab {
         id: field("id").to_owned(),
@@ -194,19 +146,12 @@ pub(in crate::browser) async fn open_tab(
 
 /// Closes a tab through the endpoint's own route.
 pub(in crate::browser) async fn close_tab(
-    client: &reqwest::Client,
+    transport: &Arc<dyn HttpTransport>,
     limits: &BrowserLimits,
     id: &str,
 ) -> Result<()> {
     let url = format!("{}/json/close/{id}", limits.endpoint.trim_end_matches('/'));
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| tool_fail(format!("Failed to close a tab: {error}")))?;
-    response
-        .error_for_status()
-        .map_err(|error| tool_fail(format!("Closing a tab failed: {error}")))?;
+    let _ = call(transport, limits, HttpMethod::Get, url, "close a tab").await?;
     Ok(())
 }
 
@@ -217,20 +162,32 @@ pub(in crate::browser) async fn connect_to(
     tab: &Tab,
     bring_to_front: bool,
 ) -> Result<CdpSession> {
-    let mut guard = slot.lock().await;
-    let reconnect = guard.as_ref().is_none_or(|session| {
-        session.endpoint() != limits.endpoint.trim_end_matches('/')
-            || session.target_id() != tab.id
-            || session.is_closed()
-    });
-    if reconnect {
-        *guard = Some(CdpSession::connect(limits, tab, limits.command_timeout()).await?);
-    }
-    let session = guard
-        .as_ref()
-        .cloned()
-        .ok_or_else(|| tool_fail("no CDP session is available".to_owned()))?;
-    drop(guard);
+    // The lock is taken, read and released before anything is awaited on the
+    // network: a connect can take as long as its timeout, and holding the slot
+    // for it would block every other action on this tool.
+    let existing = {
+        let guard = slot.lock().await;
+        guard.as_ref().and_then(|session| {
+            (session.endpoint() == limits.endpoint.trim_end_matches('/')
+                && session.target_id() == tab.id
+                && !session.is_closed())
+            .then(|| session.clone())
+        })
+    };
+    let session = if let Some(session) = existing {
+        session
+    } else {
+        let fresh = CdpSession::connect(limits, tab, limits.command_timeout()).await?;
+        // Another call may have connected the same target meanwhile; the
+        // first one stored wins, and both are sessions of the same tab.
+        let mut guard = slot.lock().await;
+        if let Some(session) = guard.as_ref() {
+            session.clone()
+        } else {
+            *guard = Some(fresh.clone());
+            fresh
+        }
+    };
     if bring_to_front {
         session
             .send(

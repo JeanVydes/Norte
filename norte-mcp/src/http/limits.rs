@@ -2,7 +2,9 @@
 //! reading of what a server sends back.
 //!
 //! A server decides how large its answer is, so every body read here is bounded
-//! instead of materialized by `reqwest`'s `json()` or `text()`.
+//! instead of materialized whole.
+
+use norte_http::HttpResponse;
 
 use crate::error::{McpError, McpResult};
 
@@ -18,26 +20,18 @@ pub(super) const ACCEPT_STREAM: &str = "text/event-stream";
 /// The largest answer body kept before refusing it.
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-/// A `reqwest` failure as a transport error, without the URL it names.
-///
-/// The endpoint can carry a token in its query, so the address is dropped by
-/// the dependency itself instead of being trimmed out of its message.
-pub(super) fn request_error(context: &str, error: reqwest::Error) -> McpError {
-    McpError::Transport(format!("{context}: {}", error.without_url()))
-}
-
 /// Reads a response body to its end, bounded.
 ///
 /// # Errors
 ///
 /// Returns a transport error when the body cannot be read or passes the bound.
-pub(super) async fn read_bounded(mut response: reqwest::Response) -> McpResult<String> {
+pub(super) async fn read_bounded(response: HttpResponse) -> McpResult<String> {
+    use futures_util::StreamExt as _;
+
+    let mut body = response.body;
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| request_error("body failed", error))?
-    {
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk?;
         if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
             return Err(McpError::Transport(format!(
                 "the answer body exceeds the {MAX_RESPONSE_BYTES} byte limit"

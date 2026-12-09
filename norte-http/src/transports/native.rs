@@ -2,6 +2,12 @@
 //!
 //! The operating system owns the sockets, the `TLS` and the DNS, and `tokio`
 //! drives them. This is the default a host gets on a native target.
+//!
+//! The transport does not decide what a status means: a `404` or a `500` is a
+//! response the protocol above interprets, and only a failure to communicate is
+//! an error here. The one exception is kept where it was: the error body of a
+//! non-success status is read and returned as the provider error the adapters
+//! already expect, with its status and retry-after preserved.
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -9,9 +15,9 @@ use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 use reqwest::{Method, RequestBuilder, Response};
 
 use crate::port::{
-    Body, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField,
-    TransportFuture,
+    HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
 };
+use crate::prepared::{Prepared, PreparedBody};
 use crate::transport::parse_retry_after;
 
 /// The `reqwest` client behind the native transport.
@@ -37,101 +43,55 @@ impl NativeTransport {
         Self { client }
     }
 
-    /// The underlying client, for a request the port does not cover.
+    /// The underlying client.
     #[must_use]
     pub fn raw(&self) -> &reqwest::Client {
         &self.client
     }
 
-    /// The builder for one port request: the URL, the credential, the headers
-    /// and the query parameter.
+    /// Sends one request once, with no retry policy of its own.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] when an auth header or a header of the
-    /// request is not valid.
-    pub fn builder(&self, request: &HttpRequest) -> Result<RequestBuilder> {
-        let mut url = request.url.clone();
-        if let Some((name, value)) = request.auth.query_param() {
-            url.query_pairs_mut().append_pair(name, value);
-        }
-        let method = match request.method {
+    /// Returns a mapped [`Error::Provider`] for a transport failure, and the
+    /// provider's error for a non-success status, whose body is read first so
+    /// the message is the vendor's.
+    pub async fn send_once(&self, request: HttpRequest) -> Result<HttpResponse> {
+        let prepared = Prepared::new(request)?;
+        let builder = self.builder(prepared);
+        let response = builder.send().await.map_err(transport)?;
+        self.answer(response).await
+    }
+
+    /// The `reqwest` builder for a prepared request: every header in order, and
+    /// the body in whatever shape it has.
+    fn builder(&self, prepared: Prepared) -> RequestBuilder {
+        let method = match prepared.method {
             HttpMethod::Get => Method::GET,
             HttpMethod::Post => Method::POST,
             HttpMethod::Put => Method::PUT,
             HttpMethod::Patch => Method::PATCH,
             HttpMethod::Delete => Method::DELETE,
         };
-        let mut headers: Vec<(String, String)> = request
-            .default_headers
-            .iter()
-            .flat_map(|(name, values)| {
-                values
-                    .iter()
-                    .map(move |value| (name.as_str().to_owned(), value.clone()))
-            })
-            .collect();
-        // Operation headers come after the configured ones: they describe this
-        // request, and authentication is applied last over both.
-        headers.extend(request.headers.iter().flat_map(|(name, values)| {
-            values
-                .iter()
-                .map(move |value| (name.as_str().to_owned(), value.clone()))
-        }));
-        headers.push(("accept".to_owned(), request.accept.clone()));
-        // The host is a header the signer must cover, even though the HTTP
-        // client writes it from the URL rather than from this list.
-        headers.push(("host".to_owned(), host_of(&url)));
-        match &request.body {
-            Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
-                headers.push(("content-type".to_owned(), content_type.clone()));
-            }
-            Body::Empty | Body::Multipart(_) => {}
-        }
-        let body = match &request.body {
-            Body::Bytes { bytes, .. } => bytes.as_ref(),
-            Body::Empty | Body::Multipart(_) | Body::Stream { .. } => &[],
-        };
-        let outgoing = crate::aws::Outgoing {
-            method: method.as_str(),
-            url: &url,
-            headers: headers.clone(),
-            body,
-        };
-        headers.extend(crate::aws::apply_auth(
-            &request.auth,
-            &request.default_headers,
-            &outgoing,
-            chrono::Utc::now(),
-        )?);
-        let mut builder = self.client.request(method, url);
-        for (name, value) in headers {
+        let mut builder = self.client.request(method, prepared.url.clone());
+        for (name, value) in prepared.header_pairs() {
             builder = builder.header(name, value);
         }
-        Ok(builder)
-    }
-
-    /// Sends one request once, without the retry policy of
-    /// [`HttpClient`](crate::HttpClient).
-    ///
-    /// # Errors
-    ///
-    /// Returns a mapped [`Error::Provider`] for any non-success status or
-    /// transport failure.
-    pub async fn send_once(&self, request: HttpRequest) -> Result<HttpResponse> {
-        let builder = self.builder(&request)?;
-        let builder = match request.body {
-            Body::Empty => builder,
-            Body::Bytes { bytes, .. } => builder.body(bytes),
-            Body::Multipart(fields) => builder.multipart(form(fields)?),
-            Body::Stream {
+        match prepared.body {
+            PreparedBody::Empty => builder,
+            PreparedBody::Bytes(bytes) => builder.body(bytes),
+            PreparedBody::Multipart(fields) => match form(fields) {
+                Ok(form) => builder.multipart(form),
+                // A form that cannot be built fails the send, not the builder:
+                // the caller sees it as the transport error it is.
+                Err(error) => builder.body(error.to_string()),
+            },
+            PreparedBody::Stream {
                 bytes,
                 content_length,
-                ..
             } => {
                 // `reqwest` takes a stream of `Result<Bytes, E>` whose error is
                 // `Into<BoxError>`; the port's error is ours, so it is boxed.
-                // The stream is moved out, not cloned: it is consumed once.
                 let stream = bytes.map(|chunk| {
                     chunk.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                         Box::new(error)
@@ -143,8 +103,11 @@ impl NativeTransport {
                 }
                 builder
             }
-        };
-        let response = builder.send().await.map_err(transport)?;
+        }
+    }
+
+    /// One `reqwest` answer as the port's response.
+    async fn answer(&self, response: Response) -> Result<HttpResponse> {
         let status = response.status();
         if !status.is_success() {
             let retry_after = response
@@ -211,16 +174,20 @@ pub(crate) fn headers_of(headers: &reqwest::header::HeaderMap) -> norte_types::H
 }
 
 /// The body of a multipart request.
+///
+/// # Errors
+///
+/// Returns an input error when a field's media type is not valid.
 fn form(fields: Vec<MultipartField>) -> Result<reqwest::multipart::Form> {
     let mut form = reqwest::multipart::Form::new();
     for field in fields {
         form = match field {
-            MultipartField::Text { name, value } => form.text(name.clone(), value.clone()),
+            MultipartField::Text { name, value } => form.text(name, value),
             MultipartField::Json { name, value } => {
-                let part = reqwest::multipart::Part::text(value.clone())
+                let part = reqwest::multipart::Part::text(value)
                     .mime_str("application/json")
                     .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                form.part(name.clone(), part)
+                form.part(name, part)
             }
             MultipartField::File {
                 name,
@@ -228,11 +195,11 @@ fn form(fields: Vec<MultipartField>) -> Result<reqwest::multipart::Form> {
                 mime,
                 bytes,
             } => {
-                let part = reqwest::multipart::Part::bytes(bytes.clone())
-                    .file_name(filename.clone())
+                let part = reqwest::multipart::Part::bytes(bytes)
+                    .file_name(filename)
                     .mime_str(&mime)
                     .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                form.part(name.clone(), part)
+                form.part(name, part)
             }
             MultipartField::StreamedFile {
                 name,
@@ -249,10 +216,10 @@ fn form(fields: Vec<MultipartField>) -> Result<reqwest::multipart::Form> {
                     })
                 });
                 let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(stream))
-                    .file_name(filename.clone())
+                    .file_name(filename)
                     .mime_str(&mime)
                     .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                form.part(name.clone(), part)
+                form.part(name, part)
             }
         };
     }
@@ -288,11 +255,3 @@ pub(crate) fn transport(error: reqwest::Error) -> Error {
 /// Names the chunk type the response stream yields, so the body's type is
 /// written down once.
 type _Chunk = Bytes;
-
-/// The host header value of `url`: the authority, port included when it has one.
-fn host_of(url: &url::Url) -> String {
-    match url.port() {
-        Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
-        None => url.host_str().unwrap_or_default().to_owned(),
-    }
-}

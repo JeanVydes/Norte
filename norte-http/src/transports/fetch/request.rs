@@ -10,7 +10,8 @@ use norte_core::{Error, Result};
 use web_sys::{AbortSignal, Headers, Request, RequestInit};
 
 use super::helpers::{js, method};
-use crate::port::{Body, HttpRequest};
+use crate::port::HttpRequest;
+use crate::prepared::{Prepared, PreparedBody};
 
 /// The `fetch` request for one port request, carrying `signal` so the host can
 /// abort it.
@@ -20,51 +21,30 @@ use crate::port::{Body, HttpRequest};
 /// Returns an input error when a body cannot be sent as it is (a multipart
 /// boundary is the browser's, and a streamed body needs `duplex`), and when the
 /// browser refuses a header.
-pub(super) fn request_with(request: &HttpRequest, signal: Option<&AbortSignal>) -> Result<Request> {
-    let mut url = request.url.clone();
-    if let Some((name, value)) = request.auth.query_param() {
-        url.query_pairs_mut().append_pair(name, value);
-    }
+pub(super) fn request_with(request: HttpRequest, signal: Option<&AbortSignal>) -> Result<Request> {
+    let prepared = Prepared::new(request)?;
     let init = RequestInit::new();
-    init.set_method(method(request.method));
+    init.set_method(method(prepared.method));
     let headers = Headers::new().map_err(js)?;
-    headers.set("accept", &request.accept).map_err(js)?;
-    for (name, value) in request.auth.headers()? {
-        let value = value.to_str().unwrap_or_default();
-        headers.set(name.as_str(), value).map_err(js)?;
-    }
-    // Configured headers first, then the operation's: they describe this
-    // request, and authentication is applied last over both.
-    for (name, values) in request.default_headers.iter() {
-        for value in values {
-            headers.set(name.as_str(), value).map_err(js)?;
-        }
-    }
-    for (name, values) in request.headers.iter() {
-        for value in values {
-            headers.set(name.as_str(), value).map_err(js)?;
-        }
+    // Every header the preparation decided, in its order, each value of a
+    // repeated name kept: the browser merges what it must, but it is not this
+    // layer that drops one.
+    for (name, value) in prepared.header_pairs() {
+        headers.append(&name, &value).map_err(js)?;
     }
     init.set_headers(&headers);
     if let Some(signal) = signal {
         init.set_signal(Some(signal));
     }
-    let body = match &request.body {
-        Body::Empty => &[],
-        Body::Bytes {
-            content_type,
-            bytes,
-        } => {
-            headers.set("content-type", content_type).map_err(js)?;
-            init.set_body(&Uint8Array::from(bytes.as_ref()));
-            bytes.as_ref()
-        }
-        Body::Multipart(_) => {
+    match prepared.body {
+        PreparedBody::Empty => {}
+        PreparedBody::Bytes(bytes) => init.set_body(&Uint8Array::from(bytes.as_ref())),
+        PreparedBody::Multipart(_) => {
             return Err(Error::InvalidInput(
                 "a multipart body through fetch: the browser sets the boundary".to_owned(),
             ));
         }
-        Body::Stream { .. } => {
+        PreparedBody::Stream { .. } => {
             // `fetch` only takes a streaming request body with
             // `duplex: "half"`, which needs an origin trial: rather than buffer
             // the whole file to hide that, the port refuses it.
@@ -73,37 +53,6 @@ pub(super) fn request_with(request: &HttpRequest, signal: Option<&AbortSignal>) 
                     .to_owned(),
             ));
         }
-    };
-    // Authentication that covers the whole request is applied last, once the
-    // method, the URL and the headers are final: a signature computed before
-    // the body or a header was set would cover another request.
-    let mut sent: Vec<(String, String)> = vec![("accept".to_owned(), request.accept.clone())];
-    sent.extend(request.default_headers.iter().flat_map(|(name, values)| {
-        values
-            .iter()
-            .map(move |value| (name.as_str().to_owned(), value.clone()))
-    }));
-    sent.extend(request.headers.iter().flat_map(|(name, values)| {
-        values
-            .iter()
-            .map(move |value| (name.as_str().to_owned(), value.clone()))
-    }));
-    if let Body::Bytes { content_type, .. } = &request.body {
-        sent.push(("content-type".to_owned(), content_type.clone()));
     }
-    let outgoing = crate::aws::Outgoing {
-        method: method(request.method),
-        url: &url,
-        headers: sent,
-        body,
-    };
-    for (name, value) in crate::aws::apply_auth(
-        &request.auth,
-        &request.default_headers,
-        &outgoing,
-        chrono::Utc::now(),
-    )? {
-        headers.set(&name, &value).map_err(js)?;
-    }
-    Request::new_with_str_and_init(url.as_str(), &init).map_err(js)
+    Request::new_with_str_and_init(prepared.url.as_str(), &init).map_err(js)
 }

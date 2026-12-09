@@ -52,7 +52,7 @@ impl FetchTransport {
     /// Returns an input error when the path cannot be joined onto the base
     /// `URL`, when the browser refuses a header, and a capability error for a
     /// multipart body, whose boundary only the browser may set.
-    pub fn request(&self, request: &HttpRequest) -> Result<Request> {
+    pub fn request(&self, request: HttpRequest) -> Result<Request> {
         request_with(request, None)
     }
 }
@@ -70,21 +70,36 @@ impl HttpTransport for FetchTransport {
             let _ = sender.send(transport.send_now(request, signal).await);
         });
         Box::pin(async move {
-            // Dropping the future drops this guard, which aborts the request: a
-            // caller that gives up on the answer gives up on the network.
-            let _abort = Abort(controller);
-            receiver.await.unwrap_or_else(|_| {
-                Err(Error::provider(ProviderError::new(
+            // The guard aborts the request while it is still running: a caller
+            // that gives up before the answer gives up on the network.
+            let abort = Abort(controller);
+            match receiver.await {
+                // The answer arrived, so the request is over: the guard is
+                // disarmed before it is dropped. Aborting here would cancel the
+                // body that the caller still has to read.
+                Ok(answer) => {
+                    abort.disarm();
+                    answer
+                }
+                Err(_) => Err(Error::provider(ProviderError::new(
                     ProviderErrorKind::Transport,
                     "the fetch task ended without an answer",
-                )))
-            })
+                ))),
+            }
         })
     }
 }
 
-/// Aborts its request when it is dropped.
+/// Aborts its request when it is dropped while still armed.
 struct Abort(Option<AbortController>);
+
+impl Abort {
+    /// Keeps the request alive: the answer already arrived, and its body is
+    /// still being read by the caller.
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
 
 impl Drop for Abort {
     fn drop(&mut self) {
@@ -100,7 +115,7 @@ impl FetchTransport {
         request: HttpRequest,
         signal: Option<AbortSignal>,
     ) -> Result<HttpResponse> {
-        let request = request_with(&request, signal.as_ref())?;
+        let request = request_with(request, signal.as_ref())?;
         let response = fetch(&request).await?;
         let status = response.status();
         let request_id = REQUEST_ID_HEADERS
@@ -127,12 +142,12 @@ impl FetchTransport {
                 .map(std::time::Duration::from_secs);
             return Err(crate::status::status_error(status, &text, retry_after));
         }
-        let body = response.body().ok_or_else(|| {
-            Error::provider(ProviderError::new(
-                ProviderErrorKind::Transport,
-                "the response carries no body stream",
-            ))
-        })?;
+        let body = match response.body() {
+            // A response with no body is a valid one (`204`, `304`): the caller
+            // gets an empty stream rather than an error.
+            None => Box::pin(futures_util::stream::empty()) as crate::port::BodyStream,
+            Some(body) => Box::pin(stream_of(body)),
+        };
         Ok(HttpResponse {
             head: HttpHead {
                 status,
@@ -140,7 +155,7 @@ impl FetchTransport {
                 retry_count: 0,
                 headers: headers_of(&response),
             },
-            body: Box::pin(stream_of(body)),
+            body,
         })
     }
 }

@@ -155,9 +155,7 @@ impl ProviderFiles for GeminiFiles {
         // nothing that is not `Sync` is held across the await.
         let (protocol, source) =
             UploadProtocol::start(&self.profile, self.transport.as_ref(), request).await?;
-        let value = protocol
-            .send(&self.profile, self.transport.as_ref(), source)
-            .await?;
+        let value = protocol.send(self.transport.as_ref(), source).await?;
         self.metadata_of(&value)
     }
 

@@ -16,7 +16,7 @@ mod body;
 mod failure;
 mod send;
 
-use body::{guard_idle, read_bounded, read_json, request_id};
+use body::{guard_idle, guard_items, read_bounded, read_json, request_id};
 use failure::transport;
 use send::{deadline, request, send};
 
@@ -243,17 +243,28 @@ impl HttpClient {
 }
 
 impl HttpTransport for HttpClient {
-    /// Sends the whole request through the native transport, which applies the
-    /// profile's auth and headers, the operation's headers and the body.
+    /// Sends the whole request under this client's policy.
     ///
-    /// It delegates instead of rebuilding the request: a port request carries
-    /// a body this client's ad-hoc methods do not model, and dropping it would
-    /// turn an upload into an empty `POST`.
+    /// The policy is the client's reason to exist, so the port path applies it
+    /// like the ad-hoc methods do: the request's own deadline bounds the whole
+    /// exchange, the policy's deadline bounds it when the caller named none, a
+    /// connection that never reached the provider is retried, and the response
+    /// body is guarded against a stalled provider.
+    ///
+    /// It is one attempt of the framing itself: the body is a stream that can
+    /// be consumed once, so it is never re-sent after a failure that may already
+    /// have reached the provider.
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
         Box::pin(async move {
-            crate::transports::native::NativeTransport::with_client(self.inner.clone())
-                .send_once(request)
-                .await
+            let timeout = request.timeout.or(self.policy.request_timeout);
+            let transport =
+                crate::transports::native::NativeTransport::with_client(self.inner.clone());
+            let response = deadline(timeout, transport.send_once(request)).await?;
+            let head = response.head;
+            Ok(HttpResponse {
+                head,
+                body: guard_items(response.body, self.policy.stream_idle_timeout),
+            })
         })
     }
 }

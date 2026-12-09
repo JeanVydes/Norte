@@ -222,3 +222,7 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[path = "../../tests/unit/sigv4_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/sigv4_debug_tests.rs"]
+mod debug_tests;

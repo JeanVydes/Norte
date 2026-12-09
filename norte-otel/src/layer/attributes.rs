@@ -1,4 +1,4 @@
-//! Turning a neutral model and provider into the attributes the GenAI
+//! Turning a neutral model and provider into the attributes the `GenAI`
 //! conventions define, and into the bounded set of Norte's own.
 //!
 //! The provider is the one identity this crate refuses to guess: a
@@ -15,16 +15,13 @@ use crate::semconv::{gen_ai, http};
 
 /// The provider id as a custom attribute, for a host that did not say which
 /// standard provider it is.
-pub const NORTE_PROVIDER: &str = "norte.provider";
-
-/// The wire family as a custom attribute, which is not the provider.
-pub const NORTE_WIRE: &str = "norte.wire";
+pub(crate) const NORTE_PROVIDER: &str = "norte.provider";
 
 /// The attributes a request contributes when its span starts.
 ///
 /// They are the ones a sampler may decide on: the operation, the provider, the
 /// model, and the endpoint when it is known.
-pub fn request_attributes(
+pub(crate) fn request_attributes(
     request: &ModelRequest,
     config: &OtelConfig,
     server: Option<(&str, u16)>,
@@ -44,7 +41,10 @@ pub fn request_attributes(
     }
     let params = &request.params;
     if let Some(max) = params.max_output_tokens {
-        attributes.push(KeyValue::new(gen_ai::REQUEST_MAX_TOKENS, max as i64));
+        attributes.push(KeyValue::new(
+            gen_ai::REQUEST_MAX_TOKENS,
+            i64::try_from(max).unwrap_or(i64::MAX),
+        ));
     }
     if let Some(temperature) = params.temperature {
         attributes.push(KeyValue::new(
@@ -56,7 +56,10 @@ pub fn request_attributes(
         attributes.push(KeyValue::new(gen_ai::REQUEST_TOP_P, f64::from(top_p)));
     }
     if let Some(seed) = params.seed {
-        attributes.push(KeyValue::new(gen_ai::REQUEST_SEED, seed as i64));
+        attributes.push(KeyValue::new(
+            gen_ai::REQUEST_SEED,
+            i64::try_from(seed).unwrap_or(i64::MAX),
+        ));
     }
     attributes
 }
@@ -73,7 +76,7 @@ fn operation_of(_request: &ModelRequest) -> &'static str {
 }
 
 /// The reasoning level, when the request named one.
-pub fn reasoning_attributes(request: &ModelRequest) -> Option<KeyValue> {
+pub(crate) fn reasoning_attributes(request: &ModelRequest) -> Option<KeyValue> {
     match request.reasoning {
         ReasoningRequest::Effort(effort) => Some(KeyValue::new(
             "gen_ai.request.reasoning.level",
@@ -84,9 +87,7 @@ pub fn reasoning_attributes(request: &ModelRequest) -> Option<KeyValue> {
 }
 
 /// The attributes that only the end of an operation knows.
-pub fn response_attributes(
-    observation: &crate::state::Observation,
-) -> Vec<KeyValue> {
+pub(crate) fn response_attributes(observation: &crate::state::Observation) -> Vec<KeyValue> {
     let mut attributes = Vec::new();
     if let Some(model) = observation.resolved_model() {
         attributes.push(KeyValue::new(gen_ai::RESPONSE_MODEL, model.to_owned()));
@@ -119,7 +120,7 @@ pub fn response_attributes(
 ///
 /// Every counter is the one the adapter normalized, not one this crate derives:
 /// a missing counter is absent, a reported zero is a zero.
-pub fn usage_attributes(usage: &norte_core::Usage) -> Vec<(&'static str, i64)> {
+pub(crate) fn usage_attributes(usage: &norte_core::Usage) -> Vec<(&'static str, i64)> {
     let mut attributes = Vec::new();
     let counters = [
         (gen_ai::USAGE_INPUT_TOKENS, usage.input_tokens),
@@ -138,7 +139,7 @@ pub fn usage_attributes(usage: &norte_core::Usage) -> Vec<(&'static str, i64)> {
 
 /// The span name, per the convention: `{operation} {model}`, or the operation
 /// alone when the model is unknown.
-pub fn span_name(operation: &str, model: Option<&ModelRef>) -> String {
+pub(crate) fn span_name(operation: &str, model: Option<&ModelRef>) -> String {
     match model {
         Some(model) => format!("{operation} {}", model.model),
         None => operation.to_owned(),
@@ -149,7 +150,7 @@ pub fn span_name(operation: &str, model: Option<&ModelRef>) -> String {
 ///
 /// It is the provider kind's own name, never a message: a provider body may
 /// carry anything, and a metric dimension must not.
-pub fn error_type(error: &norte_core::Error) -> String {
+pub(crate) fn error_type(error: &norte_core::Error) -> String {
     match error.provider_kind() {
         Some(kind) => format!("{kind:?}").to_lowercase(),
         None => "other".to_owned(),

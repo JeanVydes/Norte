@@ -16,8 +16,12 @@ host's dependencies, not this crate's.
 
 /// The configuration of one instrumented component.
 pub mod config;
+/// The `EmbeddingModel` decorator.
+pub mod embedding;
 /// The instruments, created once per host meter.
 pub mod instruments;
+/// The `Layer` implementation.
+pub mod layer;
 /// The semantic-convention revision this crate follows.
 pub mod semconv;
 /// What one operation observes, in constant size.
@@ -30,7 +34,9 @@ pub mod telemetry;
 pub mod transport;
 
 pub use config::OtelConfig;
+pub use embedding::OtelEmbeddingModel;
 pub use instruments::Instruments;
+pub use layer::OtelLayer;
 pub use semconv::{SCOPE, SCOPE_VERSION};
 pub use state::{Observation, Outcome};
 pub use stream::InstrumentedStream;

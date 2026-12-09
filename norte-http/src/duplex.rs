@@ -12,6 +12,43 @@ use tokio_tungstenite::tungstenite::{
 };
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config};
 
+/// A complete application message. Only the selected protocol decides whether
+/// binary bytes encode text, audio, or something else.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub enum SocketMessage {
+    /// A WebSocket text message.
+    Text(String),
+    /// A WebSocket binary message; not necessarily UTF-8.
+    Binary(bytes::Bytes),
+}
+impl SocketMessage {
+    /// Borrow either kind as UTF-8 when the consuming wire uses a text encoding.
+    ///
+    /// # Errors
+    /// Returns a codec error if a binary message does not contain valid UTF-8.
+    pub fn utf8(&self) -> Result<&str> {
+        match self {
+            Self::Text(s) => Ok(s),
+            Self::Binary(bytes) => std::str::from_utf8(bytes)
+                .map_err(|_| Error::Codec("socket message is not UTF-8".into())),
+        }
+    }
+
+    fn check_limit(&self, limit: usize) -> Result<()> {
+        let length = match self {
+            Self::Text(s) => s.len(),
+            Self::Binary(b) => b.len(),
+        };
+        if length > limit {
+            return Err(Error::LimitExceeded {
+                what: "WebSocket message".into(),
+                limit,
+            });
+        }
+        Ok(())
+    }
+}
+
 /// A single full-duplex message stream. A caller must retain exclusive
 /// ownership of this receiver; the type does not spawn tasks or buffer queues.
 pub struct NativeSocket {
@@ -99,29 +136,25 @@ impl NativeSocket {
             limit: max_message_bytes,
         })
     }
-    /// Send one UTF-8 message under the negotiated local budget.
+    /// Send one text or binary message under the negotiated local budget.
     ///
     /// # Errors
     /// Returns a limit or transport error. Do not retry a cancelled write.
-    pub async fn send(&mut self, message: String) -> Result<()> {
-        if message.len() > self.limit {
-            return Err(Error::LimitExceeded {
-                what: "WebSocket message".into(),
-                limit: self.limit,
-            });
-        }
-        self.stream
-            .send(Message::Text(message.into()))
-            .await
-            .map_err(map_error)
+    pub async fn send(&mut self, message: SocketMessage) -> Result<()> {
+        message.check_limit(self.limit)?;
+        let message = match message {
+            SocketMessage::Text(text) => Message::Text(text.into()),
+            SocketMessage::Binary(bytes) => Message::Binary(bytes),
+        };
+        self.stream.send(message).await.map_err(map_error)
     }
-    /// Receive a complete UTF-8 message (text or UTF-8 binary). The framer
+    /// Receive a complete message, preserving its text or binary opcode. The framer
     /// owns incomplete messages across cancelled reads. A close without a
     /// normal status is an error, not a clean end.
     ///
     /// # Errors
-    /// Rejects invalid UTF-8, abnormal closes, over-budget frames and transport errors.
-    pub async fn receive(&mut self) -> Result<Option<String>> {
+    /// Rejects invalid text frames, abnormal closes, over-budget frames and transport errors.
+    pub async fn receive(&mut self) -> Result<Option<SocketMessage>> {
         loop {
             match self.stream.next().await.transpose().map_err(map_error)? {
                 None | Some(Message::Close(None)) => return Ok(None),
@@ -133,12 +166,10 @@ impl NativeSocket {
                 Some(Message::Close(Some(_))) => {
                     return Err(Error::Other("abnormal WebSocket close".into()));
                 }
-                Some(Message::Text(text)) => return Ok(Some(text.to_string())),
-                Some(Message::Binary(bytes)) => {
-                    return String::from_utf8(bytes.to_vec())
-                        .map(Some)
-                        .map_err(|_| Error::Codec("WebSocket binary message is not UTF-8".into()));
+                Some(Message::Text(text)) => {
+                    return Ok(Some(SocketMessage::Text(text.to_string())));
                 }
+                Some(Message::Binary(bytes)) => return Ok(Some(SocketMessage::Binary(bytes))),
                 Some(Message::Ping(_)) => self.stream.flush().await.map_err(map_error)?,
                 Some(Message::Pong(_) | Message::Frame(_)) => {}
             }

@@ -1,6 +1,10 @@
 //! Public wire codec contract checks without a socket.
 use super::{Cmd, Error, Event, LiveOutput, ModelRef, RealtimeConfig, Result, Value, json};
-use norte::http::duplex::session::SocketProtocol;
+use norte::http::duplex::{SocketMessage, session::SocketProtocol};
+
+fn text(json: &str) -> SocketMessage {
+    SocketMessage::Text(json.to_owned())
+}
 use norte::realtime::TurnDetection;
 
 #[test]
@@ -8,7 +12,7 @@ fn codec_keeps_unknown_events_but_rejects_malformed_recognized_fields() -> Resul
     let model = ModelRef::new("fixture".parse()?, "host-selected".parse()?);
     let wire = norte::openai::realtime::SessionEvents;
     let unknown = r#"{"type":"future.signal","response":{"id":"r7"},"event_id":"e4","vendor":{"flag":false}}"#;
-    let event = wire.frame(unknown, &model, None)?;
+    let event = wire.frame(&text(unknown), &model, None)?;
     assert_eq!(event.response_id.as_deref(), Some("r7"));
     assert_eq!(event.event_id.as_deref(), Some("e4"));
     assert!(
@@ -19,23 +23,26 @@ fn codec_keeps_unknown_events_but_rejects_malformed_recognized_fields() -> Resul
         r#"{"type":"response.done","response":{"status":"completed","usage":{"input_tokens":"8"}}}"#,
         r#"{"type":"response.output_item.done","item":{"type":"function_call","status":"completed","arguments":"{}"}}"#,
     ] {
-        assert!(wire.frame(malformed, &model, None).is_err(), "{malformed}");
+        assert!(
+            wire.frame(&text(malformed), &model, None).is_err(),
+            "{malformed}"
+        );
     }
     let live = norte::gemini::realtime::BidiContent;
     assert!(!live.acknowledged(
-        r#"{"setupComplete":[]}"#,
+        &text(r#"{"setupComplete":[]}"#),
         norte::http::duplex::session::framing::HandshakeStage::Configured
     ));
     assert!(
         live.frame(
-            r#"{"serverContent":{"modelTurn":{"parts":"bad"}}}"#,
+            &text(r#"{"serverContent":{"modelTurn":{"parts":"bad"}}}"#),
             &model,
             None
         )
         .is_err()
     );
     let raw = r#"{"serverContent":{"modelTurn":{"role":"model","parts":[{"text":"done"}]}},"usageMetadata":{"promptTokenCount":0,"billable":4}}"#;
-    let event = live.frame(raw, &model, None)?;
+    let event = live.frame(&text(raw), &model, None)?;
     assert!(
         event
             .events
@@ -60,13 +67,13 @@ fn both_typed_setups_preserve_manual_speech_configuration_and_size_limits() -> R
     cfg.voice = Some("provider-selected-voice".into());
     cfg.instructions = Some("Read quietly".into());
     let open = norte::openai::realtime::SessionEvents;
-    let body: Value = serde_json::from_str(&open.setup(&model, &cfg, 8192)?)?;
+    let body: Value = serde_json::from_str(open.setup(&model, &cfg, 8192)?.utf8()?)?;
     assert_eq!(
         body["session"]["audio"],
         json!({"input":{"turn_detection":null},"output":{"voice":"provider-selected-voice"}})
     );
     let live = norte::gemini::realtime::BidiContent;
-    let body: Value = serde_json::from_str(&live.setup(&model, &cfg, 8192)?)?;
+    let body: Value = serde_json::from_str(live.setup(&model, &cfg, 8192)?.utf8()?)?;
     assert_eq!(
         body["setup"]["generationConfig"],
         json!({"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"provider-selected-voice"}}}})
@@ -94,7 +101,7 @@ fn both_wires_return_replyable_opaque_ids_unchanged() -> Result<()> {
             (&gemini, live, "/toolResponse/functionResponses/0/id"),
         ];
         for (wire, notification, echoed) in cases {
-            let incoming = wire.frame(&notification.to_string(), &model, None);
+            let incoming = wire.frame(&SocketMessage::Text(notification.to_string()), &model, None);
             let outgoing = |call_id: String| {
                 wire.command(
                     &model,
@@ -116,13 +123,44 @@ fn both_wires_return_replyable_opaque_ids_unchanged() -> Result<()> {
                     panic!("expected a replyable tool call")
                 };
                 assert_eq!(call_id, id);
-                let encoded: Value = serde_json::from_str(&outgoing(call_id.clone())?)?;
+                let encoded: Value = serde_json::from_str(outgoing(call_id.clone())?.utf8()?)?;
                 assert_eq!(
                     encoded.pointer(echoed).and_then(Value::as_str),
                     Some(id.as_str())
                 );
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn json_wires_decode_utf8_binary_and_reject_non_json_bytes() -> Result<()> {
+    let model = ModelRef::new("fixture".parse()?, "host-selected".parse()?);
+    let open = norte::openai::realtime::SessionEvents;
+    let live = norte::gemini::realtime::BidiContent;
+    let fixtures: [(&dyn SocketProtocol, &str); 2] = [
+        (
+            &open,
+            r#"{"type":"response.output_text.delta","delta":"hello"}"#,
+        ),
+        (
+            &live,
+            r#"{"serverContent":{"modelTurn":{"parts":[{"text":"hello"}]}}}"#,
+        ),
+    ];
+    for (wire, json) in fixtures {
+        let frame = wire.frame(
+            &SocketMessage::Binary(json.as_bytes().to_vec().into()),
+            &model,
+            None,
+        )?;
+        assert!(matches!(&frame.events[..],[Event::Text(s)] if s=="hello"));
+        assert!(
+            wire.frame(&SocketMessage::Binary(vec![0xff].into()), &model, None)
+                .is_err()
+        );
+        assert!(wire.frame(&text("[]"), &model, None).is_err());
     }
     Ok(())
 }

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use norte_core::{Error, FileMetadata, FileSource, MimeType, PartReader, Result};
-use norte_http::ported::read_json;
+use norte_http::ported::{check_status, read_json};
 use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
 
 use super::OpenAiFiles;
@@ -82,6 +82,7 @@ impl OpenAiUploads {
         });
         let request = HttpRequest::post_json(&self.profile, "uploads", &body)?;
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let value = read_json(response).await?;
         let id = value
             .get("id")
@@ -121,6 +122,7 @@ impl OpenAiUploads {
         let mut request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?;
         request.body = Body::Multipart(fields);
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let value = read_json(response).await?;
         value
             .get("id")
@@ -147,6 +149,7 @@ impl OpenAiUploads {
         let body = serde_json::json!({ "part_ids": part_ids });
         let request = HttpRequest::post_json(&self.profile, &path, &body)?;
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let value = read_json(response).await?;
         // The completion answers with the File under `file`. Anything else is
         // not a file: the upload's own id must never be read as one.
@@ -164,7 +167,8 @@ impl OpenAiUploads {
     pub async fn cancel(&self, session: &UploadSession) -> Result<()> {
         let path = format!("uploads/{}/cancel", session.id);
         let request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?;
-        self.transport.send(request).await?;
+        let response = self.transport.send(request).await?;
+        check_status(response).await?;
         Ok(())
     }
 

@@ -41,8 +41,17 @@ pub struct HttpTransport {
     headers: Headers,
     /// The session the server handed out, once it has.
     session: Mutex<Option<String>>,
+    /// Set when the server ended the session: no request is carried on it
+    /// afterwards, whichever task saw the `404` first.
+    expired: AtomicBool,
     /// Messages waiting to be handed to `recv`, in the order they arrived.
-    incoming: Mutex<mpsc::Receiver<Message>>,
+    ///
+    /// The receiver is handed out once, to the one caller that reads: the
+    /// transport contract allows a single reader, and a shared lock would only
+    /// serialize several readers instead of forbidding them.
+    incoming: Mutex<Option<mpsc::Receiver<Message>>>,
+    /// The one receiver, once a caller has taken it.
+    reader: Mutex<Option<mpsc::Receiver<Message>>>,
     /// The writing end of [`HttpTransport::incoming`], cloned into the tasks.
     sender: mpsc::Sender<Message>,
     /// The last event id of the POST stream, for a resume of that stream.
@@ -82,7 +91,9 @@ impl HttpTransport {
             endpoint,
             headers: Headers::new(),
             session: Mutex::new(None),
-            incoming: Mutex::new(receiver),
+            expired: AtomicBool::new(false),
+            incoming: Mutex::new(Some(receiver)),
+            reader: Mutex::new(None),
             sender,
             post_event: Mutex::new(None),
             get_event: Mutex::new(None),
@@ -141,6 +152,11 @@ impl HttpTransport {
 
     /// Sends one message and pushes whatever the server answers.
     async fn post(&self, message: Message) -> McpResult<()> {
+        // A session the server already ended carries nothing: the request is
+        // refused here instead of being answered with another 404.
+        if self.expired.load(Ordering::SeqCst) {
+            return Err(McpError::SessionExpired);
+        }
         let mut request = self.request(&self.endpoint)?;
         // `accept` is a field of the request, not one of its headers: it is the
         // one the transport reads, and a second copy in `headers` would be
@@ -172,6 +188,18 @@ impl HttpTransport {
         self.handle(response).await
     }
 
+    /// Forgets the session because the server ended it, and stops the stream
+    /// that belongs to it.
+    ///
+    /// Both the POST path and the background GET call it: a `404` on either is
+    /// the same fact, and a concurrent request must not be carried on a session
+    /// that is gone just because it did not see the answer itself.
+    async fn expire_session(&self) {
+        self.expired.store(true, Ordering::SeqCst);
+        *self.session.lock().await = None;
+        self.stop_stream().await;
+    }
+
     /// Stops the background GET stream, if there is one.
     async fn stop_stream(&self) {
         self.streaming.store(false, Ordering::SeqCst);
@@ -196,7 +224,16 @@ impl Transport for HttpTransport {
     }
 
     async fn recv(&self) -> McpResult<Option<Message>> {
-        Ok(self.incoming.lock().await.recv().await)
+        // The receiver is taken once and kept: one reader owns the queue, and
+        // the wait is not inside a lock two readers could queue on.
+        let mut reader = self.reader.lock().await;
+        if reader.is_none() {
+            *reader = self.incoming.lock().await.take();
+        }
+        let Some(receiver) = reader.as_mut() else {
+            return Ok(None);
+        };
+        Ok(receiver.recv().await)
     }
 
     async fn close(&self) -> McpResult<()> {

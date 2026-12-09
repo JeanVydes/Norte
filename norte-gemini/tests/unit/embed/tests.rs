@@ -1,4 +1,6 @@
-use norte_core::{EncodingFormat, MimeType, Modality, ModalityLimits, TextPart};
+use norte_core::{
+    EncodingFormat, MediaPart, MediaSource, MimeType, Modality, ModalityLimits, Part, TextPart,
+};
 
 use super::*;
 use crate::WIRE_GENERATE;

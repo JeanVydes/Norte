@@ -96,6 +96,31 @@ async fn a_cached_reference_that_expired_is_revived_again() {
     assert_ne!(file.reference.id, "stale");
 }
 
+/// A gate is released on the paths that never reach the end: an error and a
+/// cancelled revival leave nothing behind in the map.
+#[tokio::test]
+async fn a_failed_revival_releases_its_gate() {
+    let blobs = MemoryBlobs::default();
+    // A port with no file capability: the revival fails after taking the gate.
+    let media = media();
+
+    let part = provider_file("old", Some(expired()), Some(BlobId::of(b"doc")));
+    let error = media
+        .resolve(part.clone(), &blobs)
+        .await
+        .expect_err("no port");
+    assert!(matches!(error, Error::ProviderFileUnavailable { .. }));
+    assert!(
+        media.revival.gates_empty(),
+        "the gate of a failed revival is released"
+    );
+
+    // And the next resolution of the same file takes a fresh gate instead of
+    // waiting on one nobody holds.
+    let error = media.resolve(part, &blobs).await.expect_err("no port");
+    assert!(matches!(error, Error::ProviderFileUnavailable { .. }));
+}
+
 /// Two resolutions of the same expired file that run at once upload it once.
 #[tokio::test]
 async fn concurrent_revivals_upload_once() {

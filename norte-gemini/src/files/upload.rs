@@ -12,7 +12,7 @@
 //! key to whatever host it names would leak it.
 
 use norte_core::{Error, FileSource, FileUploadRequest, Result};
-use norte_http::ported::read_json;
+use norte_http::ported::{check_status, read_json};
 use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, VendorProfile};
 
 /// A started upload: where to send the bytes, and what was announced.
@@ -130,6 +130,7 @@ impl UploadProtocol {
             ),
         ])?;
         let response = transport.send(request).await?;
+        let response = check_status(response).await?;
         read_json(response).await
     }
 }

@@ -88,7 +88,14 @@ impl NativeTransport {
             // has no retry.
             let next = attempt.try_clone();
             match attempt.send().await {
-                Ok(response) => return Ok(Self::answer(response)),
+                // The count travels on the answer, so a request that succeeded
+                // on its third attempt is not reported as one that never
+                // retried.
+                Ok(response) => {
+                    let mut answer = Self::answer(response);
+                    answer.head.retry_count = retries;
+                    return Ok(answer);
+                }
                 Err(error) => {
                     let mapped = transport(error);
                     let delay = if crate::client::never_reached_provider(&mapped) {
@@ -141,22 +148,17 @@ impl NativeTransport {
             PreparedBody::Empty => builder,
             PreparedBody::Bytes(bytes) => builder.body(bytes),
             PreparedBody::Multipart(fields) => builder.multipart(form(fields)?),
-            PreparedBody::Stream {
-                bytes,
-                content_length,
-            } => {
+            PreparedBody::Stream { bytes, .. } => {
                 // `reqwest` takes a stream of `Result<Bytes, E>` whose error is
                 // `Into<BoxError>`; the port's error is ours, so it is boxed.
+                // The length, when the producer knows it, is already a header of
+                // the preparation: the transport does not decide it again.
                 let stream = bytes.map(|chunk| {
                     chunk.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
                         Box::new(error)
                     })
                 });
-                let mut builder = builder.body(reqwest::Body::wrap_stream(stream));
-                if let Some(length) = content_length {
-                    builder = builder.header(reqwest::header::CONTENT_LENGTH, length);
-                }
-                builder
+                builder.body(reqwest::Body::wrap_stream(stream))
             }
         })
     }

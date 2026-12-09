@@ -18,6 +18,7 @@ mod ending;
 mod event;
 /// The AWS `EventStream` framing: binary frames of headers and a payload.
 pub mod eventstream;
+mod guard;
 mod limit;
 /// Downloading media over HTTP.
 #[cfg(not(target_arch = "wasm32"))]

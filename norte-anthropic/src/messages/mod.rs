@@ -179,7 +179,8 @@ impl AnthropicMessages {
         let sent = self
             .transport
             .send(HttpRequest::post_json(&self.profile, &path, &body)?);
-        let response = norte_http::ported::read_json(sent.await?).await?;
+        let response = norte_http::ported::check_status(sent.await?).await?;
+        let response = norte_http::ported::read_json(response).await?;
         response
             .get("input_tokens")
             .and_then(serde_json::Value::as_u64)

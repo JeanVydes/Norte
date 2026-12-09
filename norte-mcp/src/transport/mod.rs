@@ -31,7 +31,7 @@ use crate::jsonrpc::Message;
 mod framing;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use framing::{MAX_FRAME_BYTES, drain_stderr, read_framed, write_framed};
+pub use framing::{FrameWriter, MAX_FRAME_BYTES, drain_stderr, read_framed, write_framed};
 
 /// A bidirectional stream of MCP messages.
 ///
@@ -145,6 +145,9 @@ pub struct StdioTransport {
     /// close has nothing to kill and says so.
     child: Mutex<Option<Child>>,
     stdin: Mutex<ChildStdin>,
+    /// The frame guard of the stdin pipe: a write cut short by a cancellation
+    /// breaks it, so no later frame is appended to a partial one.
+    writer: Mutex<FrameWriter>,
     stdout: Mutex<BufReader<ChildStdout>>,
     stderr_task: Option<JoinHandle<()>>,
 }
@@ -191,6 +194,7 @@ impl StdioTransport {
         Ok(Self {
             child: Mutex::new(Some(child)),
             stdin: Mutex::new(stdin),
+            writer: Mutex::new(FrameWriter::new()),
             stdout: Mutex::new(BufReader::new(stdout)),
             stderr_task,
         })
@@ -212,9 +216,11 @@ impl Transport for StdioTransport {
     async fn send(&self, message: Message) -> McpResult<()> {
         // The stdin handle is owned while the write runs: only one writer exists,
         // so the lock is what keeps the frame whole, and it is held for the
-        // write's own awaits rather than across an unrelated one.
+        // write's own awaits rather than across an unrelated one. The guard
+        // beside it remembers a write that was cancelled part way.
         let mut stdin = self.stdin.lock().await;
-        write_framed(&mut *stdin, &message).await
+        let mut writer = self.writer.lock().await;
+        writer.write(&mut *stdin, &message).await
     }
 
     async fn recv(&self) -> McpResult<Option<Message>> {

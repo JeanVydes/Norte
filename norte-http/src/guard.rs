@@ -1,9 +1,9 @@
 //! Guarding a stream against a provider that stops sending.
 //!
 //! The idle guard is the one policy a stream needs whatever opened it: a
-//! stalled answer must not hang a turn forever. It works on any item, so both
-//! the `SSE` stream of a model answer and the raw body of a port response use
-//! it.
+//! stalled answer must not hang a turn forever. It works on any item, so the
+//! `SSE` stream of a model answer, the raw body of a port response and the
+//! native client's own body all use the one implementation.
 
 use std::time::Duration;
 
@@ -13,15 +13,20 @@ use serde_json::Value;
 
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
-use crate::sse::SseStream;
+/// The stage a silent provider is reported in: a timeout of the transport, not
+/// a failure of the connection, so it is never retried blindly.
+const STAGE: &str = "transport";
 
 /// Fails the stream with a transport error when the provider stays silent for
 /// longer than `idle`, so a stalled answer cannot hang a turn forever.
-pub(crate) fn guard_idle(stream: SseStream, idle: Option<Duration>) -> SseStream {
+pub(crate) fn guard_idle(
+    stream: crate::sse::SseStream,
+    idle: Option<Duration>,
+) -> crate::sse::SseStream {
     Box::pin(guard_items(stream, idle))
 }
 
-/// The same guard over any item, which is what the port's body needs.
+/// The same guard over any item, which is what a port's body needs.
 pub(crate) fn guard_items<T: Send + 'static>(
     stream: impl Stream<Item = Result<T>> + Send + 'static,
     idle: Option<Duration>,
@@ -53,6 +58,6 @@ fn stalled(idle: Duration) -> Error {
             ProviderErrorKind::Transport,
             format!("no event from the provider for {idle:?}"),
         )
-        .with_extension(super::STAGE, Value::from("timeout")),
+        .with_extension(STAGE, Value::from("timeout")),
     )
 }

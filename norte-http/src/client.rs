@@ -9,11 +9,10 @@ use crate::sse::SseStream;
 use crate::transport::TransportPolicy;
 use crate::vendor::VendorProfile;
 
-mod body;
 mod failure;
 
+use crate::guard::{guard_idle, guard_items};
 use crate::limit::{read_bounded, read_json};
-use body::{guard_idle, guard_items};
 use failure::transport;
 
 pub use failure::{is_transient, never_reached_provider};

@@ -236,6 +236,11 @@ async fn a_connection_that_never_reached_the_server_is_retried() -> norte_core::
         .send_with_retry(request, &norte_http::TransportPolicy::default())
         .await?;
     assert_eq!(response.head.status, 200);
+    assert!(
+        response.head.retry_count >= 1,
+        "the retries that made it succeed are counted, got {}",
+        response.head.retry_count
+    );
     server.await.expect("server");
     Ok(())
 }

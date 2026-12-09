@@ -16,7 +16,7 @@ use norte_core::{
     FileListRequest, FileMetadata, FileOperation, FilePage, FileState, FileUploadRequest, MimeType,
     ProviderFileRef, ProviderFiles, Result, UploadMode,
 };
-use norte_http::ported::read_json;
+use norte_http::ported::{check_status, read_json};
 use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
 
 pub use uploads::{MAX_PART_BYTES, OpenAiUploads, UploadSession};
@@ -181,6 +181,7 @@ impl ProviderFiles for OpenAiFiles {
         let mut request = self.request(HttpMethod::Post, COLLECTION)?;
         request.body = Body::Multipart(fields);
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
     }
@@ -215,6 +216,7 @@ impl ProviderFiles for OpenAiFiles {
             .transport
             .send(self.request(HttpMethod::Get, &path)?)
             .await?;
+        let response = check_status(response).await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
     }
@@ -244,6 +246,7 @@ impl ProviderFiles for OpenAiFiles {
             .transport
             .send(self.request(HttpMethod::Get, &path)?)
             .await?;
+        let response = check_status(response).await?;
         let body = read_json(response).await?;
         let files = body
             .get("data")
@@ -270,6 +273,7 @@ impl ProviderFiles for OpenAiFiles {
             .transport
             .send(self.request(HttpMethod::Delete, &path)?)
             .await?;
+        let response = check_status(response).await?;
         let body = read_json(response).await?;
         let deleted = body
             .get("deleted")

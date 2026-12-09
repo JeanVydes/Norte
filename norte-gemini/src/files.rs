@@ -20,7 +20,7 @@ use norte_core::{
     FileDownload, FileListRequest, FileMetadata, FileOperation, FilePage, FileState,
     FileUploadRequest, MimeType, ProviderFileRef, ProviderFiles, Result, UploadMode,
 };
-use norte_http::ported::read_json;
+use norte_http::ported::{check_status, read_json};
 use norte_http::{HttpMethod, HttpRequest, HttpTransport, VendorProfile};
 
 pub use upload::UploadProtocol;
@@ -185,6 +185,7 @@ impl ProviderFiles for GeminiFiles {
             .check(FileOperation::Retrieve, &self.profile.provider)?;
         let request = HttpRequest::on(&self.profile, HttpMethod::Get, reference.id.as_str())?;
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
     }
@@ -222,6 +223,7 @@ impl ProviderFiles for GeminiFiles {
             .transport
             .send(HttpRequest::on(&self.profile, HttpMethod::Get, &path)?)
             .await?;
+        let response = check_status(response).await?;
         let body = read_json(response).await?;
         let files = body
             .get("files")
@@ -244,7 +246,8 @@ impl ProviderFiles for GeminiFiles {
         self.capabilities
             .check(FileOperation::Delete, &self.profile.provider)?;
         let request = HttpRequest::on(&self.profile, HttpMethod::Delete, reference.id.as_str())?;
-        self.transport.send(request).await?;
+        let response = self.transport.send(request).await?;
+        check_status(response).await?;
         // The API answers a deletion with an empty body: the head's success is
         // the confirmation, and nothing more is claimed.
         Ok(FileDeleteResult::new(reference.clone(), true))

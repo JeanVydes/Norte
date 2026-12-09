@@ -9,7 +9,6 @@ description = "How many requests it takes the model to make a schema-valid tool 
 
 [dependencies]
 norte-core = { path = "../../norte-core" }
-norte-openai = { path = "../../norte-openai" }
 norte-bench-support = { path = "../support" }
 async-trait = "0.1"
 futures-util = "0.3"

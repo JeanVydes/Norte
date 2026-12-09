@@ -9,7 +9,6 @@ description = "What a coding agent costs on a real project, measured in the prov
 
 [dependencies]
 norte-core = { path = "../../norte-core" }
-norte-openai = { path = "../../norte-openai" }
 norte-tools = { path = "../../norte-tools" }
 norte-bench-support = { path = "../support" }
 async-trait = "0.1"

@@ -9,8 +9,6 @@ description = "The provider's counters against the engine's accounting: one usag
 
 [dependencies]
 norte-core = { path = "../../norte-core" }
-norte-http = { path = "../../norte-http" }
-norte-openai = { path = "../../norte-openai" }
 norte-bench-support = { path = "../support" }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

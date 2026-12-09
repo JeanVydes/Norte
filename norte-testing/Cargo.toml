@@ -15,10 +15,8 @@ categories = ["development-tools::testing"]
 [dependencies]
 norte-core = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
 serde_json = { workspace = true }
 futures-util = { workspace = true }
-tracing = { workspace = true }
 thiserror = { workspace = true }
 
 # Split by target, like norte-core: tokio's `process` feature pulls in `mio`,

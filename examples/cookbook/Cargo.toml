@@ -14,7 +14,6 @@ description = "Small, runnable recipes for Norte: the facade alone at the root."
 norte = { path = "../../norte", features = ["openai", "testing"] }
 async-trait = "0.1"
 base64 = "0.22"
-chrono = "0.4"
 futures-util = "0.3"
 schemars = "1"
 serde = "1"

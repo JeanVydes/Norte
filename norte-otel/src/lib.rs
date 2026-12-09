@@ -10,9 +10,10 @@ conventions, documented in [`semconv`], and it is the host's to configure:
 this crate never installs a global provider, reads the environment, spawns an
 exporter or shuts one down. The SDK, the exporters and the subscribers are the
 host's dependencies, not this crate's.
-[`Layer`]: `norte_core::Layer`
-[`HttpTransport`]: `norte_http::HttpTransport`
-[`EmbeddingModel`]: `norte_core::EmbeddingModel`"]
+
+[`Layer`]: norte_core::Layer
+[`HttpTransport`]: norte_http::HttpTransport
+[`EmbeddingModel`]: norte_core::EmbeddingModel"]
 
 /// The configuration of one instrumented component.
 pub mod config;

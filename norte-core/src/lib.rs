@@ -1,6 +1,17 @@
 #![forbid(unsafe_code)]
 #![doc = "`Norte` core: the domain model, the streaming pipeline, capabilities, and the contracts a provider or an adapter implements."]
 
+pub mod audio_inference;
+pub mod batch;
+pub mod classification;
+pub mod decision;
+pub mod image_inference;
+pub mod moderation;
+pub mod realtime;
+pub mod speech;
+pub mod token_count;
+pub mod video;
+
 extern crate self as norte_core;
 
 /// The blob port: content-addressed bytes for media.
@@ -36,6 +47,8 @@ pub mod no_continuity;
 pub mod operation;
 /// Media preprocessing before a request is built.
 pub mod preprocess;
+/// Native, query-relative document ranking.
+pub mod rerank;
 /// Stream events and the accumulator that folds them into parts.
 pub mod stream;
 /// Poison-tolerant mutex access for long-lived hosts.

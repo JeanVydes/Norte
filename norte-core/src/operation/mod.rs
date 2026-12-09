@@ -6,6 +6,8 @@ use crate::{Error, ModalityCapabilities, ModelRef, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod check;
+pub use check::OperationRequirements;
 mod job;
 pub use job::{JobPhase, JobRef};
 

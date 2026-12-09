@@ -6,6 +6,9 @@
 //! only in the vendor name inside its error message. The vendor is passed in
 //! so the message still says which wire rejected the payload.
 
+mod bounded;
+pub use bounded::encode_json_bounded;
+
 use base64::Engine as _;
 use serde_json::Value;
 

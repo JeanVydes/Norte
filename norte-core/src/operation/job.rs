@@ -118,6 +118,8 @@ pub enum JobPhase {
     Cancelling,
     /// Job completed; individual results may still contain failures.
     Succeeded,
+    /// Provider reports a terminal partial completion rather than a full success or failure.
+    PartiallySucceeded,
     /// Job execution failed.
     Failed,
     /// Provider confirmed cancellation.
@@ -134,7 +136,11 @@ impl JobPhase {
     pub const fn is_terminal(&self) -> Option<bool> {
         match self {
             Self::Queued | Self::Running | Self::Cancelling => Some(false),
-            Self::Succeeded | Self::Failed | Self::Cancelled | Self::Expired => Some(true),
+            Self::Succeeded
+            | Self::PartiallySucceeded
+            | Self::Failed
+            | Self::Cancelled
+            | Self::Expired => Some(true),
             Self::Other(_) => None,
         }
     }

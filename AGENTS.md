@@ -273,3 +273,11 @@ Before finishing, verify:
 - One reader owns a message stream. Writers may be shared; finishing a connection must reject new admissions and release pending work. On cancellation, no detached task may keep its owner or remote body alive. Document aggregate budgets separately from per-frame limits.
 - Changes to credentials, redirects, streaming bodies, Files scope, cancellation, or retries need a contract-level test at the consuming entry point. Keep runtime tests distinct from target compilation and from live, potentially billable requests.
 - Run the HTTP ownership gate and its fixture; the resolved dependency graph enforces direct client ownership, not runtime semantics. Do not describe a failing or unexecuted check as proof.
+
+## Inference wire ownership
+
+Define each operation once as a narrow, open core port. Application callers must be able to inject a third-party implementation without changing an enum, registry or dispatcher. Never add a closed selector of vendors or wire families, in core, the facade, a shared helper, or a supposedly private adapter dispatcher. An enum for actual protocol values (such as a job phase) is different.
+
+Place each native implementation beside the wire it belongs to: a capability of Responses, Messages, or generateContent belongs in the crate that already owns that wire, just like embeddings and generation. Use a separate, sibling adapter only for a genuinely different protocol. Share framing, ownership, limits and format helpers only for contracts that really match. Do not introduce a multi-provider crate that branches on provider identity.
+
+A host's vendor profile supplies identity, relative endpoint, credentials, headers and typed quirks. A small deviation of an otherwise compatible wire is a quirk; it does not justify a new wire or a branching provider-name check. A genuinely different protocol gets a separate implementation, never a fabricated fallback. Validate an operation from its actual port, supported mode, modalities and parameters. Test a provider-blind caller with different native wires and a host-defined profile.

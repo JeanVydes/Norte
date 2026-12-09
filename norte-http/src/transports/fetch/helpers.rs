@@ -46,9 +46,10 @@ pub(super) fn js(error: JsValue) -> Error {
 /// the bytes cross through a channel, which is what makes the returned stream
 /// `Send` without an `unsafe impl`.
 ///
-/// The task ends when the stream is dropped: the next chunk it has no one to
-/// send to is the last one it reads, and it cancels the reader on its way out
-/// instead of leaving the connection open for the rest of the body.
+/// The task ends when the stream is dropped, even if the server has gone quiet:
+/// the read is raced against the channel closing, so a pending `read()` is not
+/// what keeps it alive. The reader is cancelled on the way out instead of
+/// leaving the connection open for the rest of a body nobody reads.
 pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Bytes>> {
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes>>(8);
     let reader = stream
@@ -59,7 +60,22 @@ pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Byt
             return;
         };
         loop {
-            match JsFuture::from(reader.read()).await {
+            // The read and the closing of the channel are awaited together:
+            // when the consumer goes away the read is abandoned, not waited on.
+            let read = JsFuture::from(reader.read());
+            let closed = sender.closed();
+            let read = std::pin::pin!(read);
+            let closed = std::pin::pin!(closed);
+            let outcome = futures_util::future::select(read, closed).await;
+            let result = match outcome {
+                futures_util::future::Either::Left((result, _closed)) => result,
+                futures_util::future::Either::Right(((), _read)) => {
+                    // The body was dropped: nobody waits for the rest.
+                    cancel(&reader);
+                    return;
+                }
+            };
+            match result {
                 Ok(result) => {
                     let done = Reflect::get(&result, &JsValue::from_str("done"))
                         .ok()
@@ -75,7 +91,6 @@ pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Byt
                     };
                     let bytes = Bytes::from(Uint8Array::new(&value).to_vec());
                     if sender.send(Ok(bytes)).await.is_err() {
-                        // The body was dropped: nobody waits for the rest.
                         cancel(&reader);
                         return;
                     }

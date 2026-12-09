@@ -153,10 +153,32 @@ impl Drop for McpClient {
         // answer no task is left to receive.
         self.reader.abort();
         self.lifecycle.close();
+        // The transport is told too, without waiting for it: a background stream
+        // may hold a handle of its own, and only the transport's own close signal
+        // ends it. Dropping cannot await, so the close runs on its own task.
+        let transport = std::sync::Arc::clone(&self.transport);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                if let Err(error) = transport.close().await {
+                    tracing::debug!(%error, "the mcp transport did not close cleanly");
+                }
+            });
+        }
     }
 }
 
+/// How many answers to server requests one connection writes at once.
+///
+/// The reader spawns a task per request so a full queue cannot deadlock it, and
+/// this is what keeps a server that asks faster than it can be answered from
+/// growing tasks without end: past the bound, the reader waits for a slot.
+const MAX_ANSWERS_IN_FLIGHT: usize = 8;
+
 async fn read_loop(transport: Arc<dyn Transport>, lifecycle: Lifecycle) {
+    // The answers in flight, and the slots that bound them. A permit is held by
+    // the task that writes an answer, so it is released exactly when it ends.
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_ANSWERS_IN_FLIGHT));
+    let mut answers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     loop {
         match transport.recv().await {
             Ok(Some(Message::Response(response))) => {
@@ -175,12 +197,17 @@ async fn read_loop(transport: Arc<dyn Transport>, lifecycle: Lifecycle) {
                     None,
                 );
                 let answer = Message::Response(Response::error(request.id.clone(), error));
+                let Ok(slot) = Arc::clone(&slots).acquire_owned().await else {
+                    break;
+                };
                 let transport = Arc::clone(&transport);
-                tokio::spawn(async move {
+                answers.retain(|task| !task.is_finished());
+                answers.push(tokio::spawn(async move {
+                    let _slot = slot;
                     if let Err(error) = transport.send(answer).await {
                         tracing::debug!(%error, "failed to answer an mcp server request");
                     }
-                });
+                }));
             }
             Ok(Some(Message::Notification(notification))) => {
                 tracing::debug!(method = %notification.method, "mcp server notification");
@@ -195,4 +222,7 @@ async fn read_loop(transport: Arc<dyn Transport>, lifecycle: Lifecycle) {
     // No request is admitted after this, and every waiting one is answered
     // with `Closed`.
     lifecycle.close();
+    for answer in answers {
+        answer.abort();
+    }
 }

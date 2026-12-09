@@ -249,7 +249,7 @@ impl EmbeddingModel for OpenAiEmbeddings {
         let sent = self
             .transport
             .send(HttpRequest::post_json(&self.profile, &path, &body)?);
-        let response = sent.await?;
+        let response = norte_http::ported::check_status(sent.await?).await?;
         let answer = read_json(response).await?;
         self.response_for(&request, &answer)
     }

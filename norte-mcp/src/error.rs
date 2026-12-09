@@ -18,6 +18,13 @@ pub enum McpError {
     #[error("mcp transport closed")]
     Closed,
 
+    /// The server ended the session, so no request can be carried on it: a new
+    /// handshake is needed. It is its own variant, not a message inside
+    /// [`McpError::Transport`], because it changes what the client may do next:
+    /// nothing is admitted until it reconnects.
+    #[error("mcp session ended; a new handshake is needed")]
+    SessionExpired,
+
     /// The transport itself failed (spawn failure, broken pipe, framing error).
     #[error("mcp transport error: {0}")]
     Transport(String),

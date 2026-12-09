@@ -83,6 +83,29 @@ async fn a_dropped_channel_end_reports_closed() {
     assert!(matches!(error, McpError::Closed));
 }
 
+/// A frame cut short by a cancellation is not followed by another one: the
+/// writer is left broken instead of appending to the partial frame.
+#[tokio::test]
+async fn a_cancelled_write_breaks_the_writer() {
+    // A pipe that accepts nothing: the write is still pending when it is
+    // dropped, which is what a cancelled caller leaves behind.
+    let (mut write, _read) = tokio::io::duplex(1);
+    let mut writer = FrameWriter::new();
+    let message = Message::Notification(Notification::new("ping", None));
+    let pending = writer.write(&mut write, &message);
+    let cut = tokio::time::timeout(std::time::Duration::from_millis(10), pending).await;
+    assert!(
+        cut.is_err(),
+        "the write is still pending, so it was cut short"
+    );
+
+    let error = writer
+        .write(&mut write, &message)
+        .await
+        .expect_err("the writer is broken");
+    assert!(error.to_string().contains("cancelled"), "{error}");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_round_trips_through_a_child_process() {

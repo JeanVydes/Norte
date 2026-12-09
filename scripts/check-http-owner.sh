@@ -56,12 +56,25 @@ for member in manifest["workspace"]["members"]:
     else:
         members.append(member)
 
-def package_of(declaration):
+# The packages `[workspace.dependencies]` defines, by the key a member uses to
+# inherit one: `reqwest = { workspace = true }` says nothing about the package
+# itself, and the workspace table is where it is named.
+inherited = {}
+for key, declaration in manifest.get("workspace", {}).get("dependencies", {}).items():
+    if isinstance(declaration, str):
+        inherited[key] = declaration
+    else:
+        inherited[key] = declaration.get("package") or key
+
+def package_of(key, declaration):
     """The package a dependency entry names, whatever its key is."""
     if isinstance(declaration, str):
         return declaration
-    # A table names its package explicitly when it is renamed.
-    return declaration.get("package") or None
+    # A table names its package explicitly when it is renamed, and defers to
+    # the workspace when it inherits one.
+    if declaration.get("workspace") is True:
+        return inherited.get(key, key)
+    return declaration.get("package") or key
 
 offenders = []
 for member in members:
@@ -78,9 +91,8 @@ for member in members:
     for table in tables:
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
             for key, declaration in table.get(section, {}).items():
-                real = package_of(declaration) if isinstance(declaration, dict) else key
-                if real in clients:
-                    declared.add(real)
+                if package_of(key, declaration) in clients:
+                    declared.add(key)
     for dep in sorted(declared):
         if f"{name}:{dep}" in allowed_other:
             continue

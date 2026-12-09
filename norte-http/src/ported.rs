@@ -195,27 +195,11 @@ pub async fn list_models(
 
 /// Fails the stream with a transport error when the provider stays silent for
 /// longer than `idle`, so a stalled answer cannot hang a turn forever.
+///
+/// It is the same guard the native client puts on a body: one primitive, so a
+/// stalled provider is one error whichever transport reported it.
 pub fn guard_idle(stream: SseStream, idle: Option<Duration>) -> SseStream {
-    let Some(idle) = idle else {
-        return stream;
-    };
-    Box::pin(futures_util::stream::unfold(
-        Some(stream),
-        move |state| async move {
-            let mut stream = state?;
-            match tokio::time::timeout(idle, stream.next()).await {
-                Ok(Some(item)) => Some((item, Some(stream))),
-                Ok(None) => None,
-                Err(_elapsed) => Some((
-                    Err(Error::provider(norte_core::ProviderError::new(
-                        norte_core::ProviderErrorKind::Transport,
-                        format!("no event from the provider for {idle:?}"),
-                    ))),
-                    None,
-                )),
-            }
-        },
-    ))
+    crate::guard::guard_idle(stream, idle)
 }
 
 /// A boxed body stream over bytes already read.

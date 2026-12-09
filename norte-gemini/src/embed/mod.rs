@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use norte_core::{
     Embedding, EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EmbeddingResponse,
-    EmbeddingUsage, Error, MediaPart, MediaSource, ModelRef, ModelRequest, ModelStream, Part,
-    Result, VendorUsage, splice_vendor_extensions,
+    EmbeddingUsage, Error, ModelRef, ModelRequest, ModelStream, Result, splice_vendor_extensions,
 };
 use norte_http::{
     Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter,
@@ -20,6 +19,10 @@ use serde_json::{Value, json};
 use norte_core::no_continuity::NoContinuity;
 
 use crate::WIRE_GENERATE;
+
+mod wire;
+
+use wire::{content, decode_usage, qualified};
 
 /// The `Gemini` embedding adapter.
 ///
@@ -179,7 +182,8 @@ impl EmbeddingModel for GeminiEmbeddings {
         let sent = self
             .transport
             .send(HttpRequest::post_json(&self.profile, &path, &body)?);
-        let answer = norte_http::ported::read_json(sent.await?).await?;
+        let answer = norte_http::ported::check_status(sent.await?).await?;
+        let answer = norte_http::ported::read_json(answer).await?;
         self.decode_response(&answer, method)
     }
 }
@@ -241,58 +245,6 @@ impl WireAdapter for GeminiEmbeddings {
     fn decode_stream(&self, _sse: SseStream) -> ModelStream {
         Box::pin(norte_core::synthetic_stream(Vec::new()))
     }
-}
-
-/// The fully qualified `models/...` resource name the body requires.
-fn qualified(model: &ModelRef) -> String {
-    let name = model.model.as_str();
-    if name.starts_with("models/") {
-        name.to_owned()
-    } else {
-        format!("models/{name}")
-    }
-}
-
-/// One input as a Gemini `Content`: text parts and inline media, the two the
-/// embeddings method accepts.
-fn content(parts: &[Part]) -> Result<Value> {
-    let mut mapped = Vec::with_capacity(parts.len());
-    for part in parts {
-        match part {
-            Part::Text(text) => mapped.push(json!({ "text": text.text })),
-            Part::Refusal(refusal) => mapped.push(json!({ "text": refusal.text })),
-            Part::Media(media) => mapped.push(media_part(media)?),
-            other => {
-                return Err(Error::InvalidInput(format!(
-                    "gemini embeddings take text and media only, not {other:?}"
-                )));
-            }
-        }
-    }
-    Ok(json!({ "parts": mapped }))
-}
-
-fn media_part(media: &MediaPart) -> Result<Value> {
-    match &media.source {
-        MediaSource::Inline(bytes) => Ok(json!({
-            "inlineData": {
-                "mimeType": media.mime.as_str(),
-                "data": norte_core::wire::base64_encode(bytes),
-            }
-        })),
-        _ => Err(Error::InvalidInput(
-            "gemini: a media part is still stored as a blob; configure a MediaAdapter".to_owned(),
-        )),
-    }
-}
-
-fn decode_usage(value: &Value) -> EmbeddingUsage {
-    let mut vendor = VendorUsage::new(value);
-    let input_tokens = vendor.take(&["promptTokenCount"]);
-    let mut usage = EmbeddingUsage::default();
-    usage.input_tokens = input_tokens;
-    usage.vendor = vendor.remainder();
-    usage
 }
 
 #[cfg(test)]

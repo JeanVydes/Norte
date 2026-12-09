@@ -77,9 +77,7 @@ impl HttpTransport {
             404 => {
                 *self.session.lock().await = None;
                 self.streaming.store(false, Ordering::SeqCst);
-                Err(McpError::Transport(
-                    "the server ended the session; a new handshake is needed".to_owned(),
-                ))
+                Err(McpError::SessionExpired)
             }
             200..=299 => self.read_sse(response, &self.get_event).await,
             status => Err(McpError::Transport(format!("the stream answered {status}"))),

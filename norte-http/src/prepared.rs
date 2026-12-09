@@ -65,40 +65,23 @@ impl Prepared {
     /// Returns an error when a header is not valid, when the query parameter
     /// cannot be applied, or when the signature cannot be computed.
     pub fn new(request: HttpRequest) -> norte_core::Result<Self> {
-        let mut url = request.url;
+        let mut url = request.url.clone();
         if let Some((name, value)) = request.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
-        let mut headers = Headers::new();
-        for (name, values) in request.default_headers.iter() {
-            for value in values {
-                headers
-                    .append(name.as_str(), value.clone())
-                    .map_err(norte_core::Error::from)?;
-            }
-        }
-        // The operation's headers are the more specific layer, so a header that
-        // can only carry one value is replaced by them, while one that is a
-        // list (a `cookie`, a `via`, a signed range) keeps every value.
-        for (name, values) in request.headers.iter() {
-            if is_single_valued(name.as_str()) {
-                headers.remove(name.as_str());
-            }
-            for value in values {
-                headers
-                    .append(name.as_str(), value.clone())
-                    .map_err(norte_core::Error::from)?;
-            }
-        }
-        // The headers this layer derives replace whatever the caller had: a
-        // stale `host` or `content-type` beside the real one is a request that
-        // describes two different things.
+        let mut headers = configured_headers(&request)?;
         for (name, value) in [("accept", request.accept.clone()), ("host", host_of(&url))] {
             headers.remove(name);
             headers
                 .append(name, value)
                 .map_err(norte_core::Error::from)?;
         }
+        let body_type = match &request.body {
+            Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
+                Some(content_type.clone())
+            }
+            Body::Empty | Body::Multipart(_) => None,
+        };
         let body = match request.body {
             Body::Empty => PreparedBody::Empty,
             Body::Bytes { bytes, .. } => PreparedBody::Bytes(bytes),
@@ -112,7 +95,7 @@ impl Prepared {
                 content_length,
             },
         };
-        settle_body_headers(&mut headers, &body)?;
+        settle_body_headers(&mut headers, &body, body_type)?;
         let signed_body: &[u8] = match &body {
             PreparedBody::Bytes(bytes) => bytes,
             PreparedBody::Empty | PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => &[],
@@ -204,13 +187,53 @@ impl Prepared {
     }
 }
 
-/// Settles the headers a body decides: its length, and a multipart type.
+/// The destination's headers and the operation's own, in precedence order.
 ///
-/// A length that contradicts the bytes, or a multipart type without the
-/// boundary the transport generates, is a request that lies about itself. It
-/// runs before authentication, because a signature covers the request that is
-/// sent, `content-length` included.
-fn settle_body_headers(headers: &mut Headers, body: &PreparedBody) -> norte_core::Result<()> {
+/// The operation's headers are the more specific layer, so a header that can
+/// only carry one value is replaced by them, while one that is a list (a
+/// `cookie`, a `via`, a signed range) keeps every value.
+///
+/// # Errors
+///
+/// Returns an error when a header name or value is not valid.
+fn configured_headers(request: &HttpRequest) -> norte_core::Result<Headers> {
+    let mut headers = Headers::new();
+    for (name, values) in request.default_headers.iter() {
+        for value in values {
+            headers
+                .append(name.as_str(), value.clone())
+                .map_err(norte_core::Error::from)?;
+        }
+    }
+    for (name, values) in request.headers.iter() {
+        if is_single_valued(name.as_str()) {
+            headers.remove(name.as_str());
+        }
+        for value in values {
+            headers
+                .append(name.as_str(), value.clone())
+                .map_err(norte_core::Error::from)?;
+        }
+    }
+    Ok(headers)
+}
+
+/// Settles the headers a body decides: its length, and its media type.
+///
+/// The body knows what it carries and the headers may say otherwise, so the
+/// body wins: a `content-type` beside a body of another type is a request that
+/// describes two different things. Multipart is the exception: its type carries
+/// the boundary, which only the transport that assembles it can generate, so the
+/// type is dropped and the transport writes it.
+///
+/// A length that contradicts the bytes is the same kind of lie. It runs before
+/// authentication, because a signature covers the request that is sent,
+/// `content-length` and `content-type` included.
+fn settle_body_headers(
+    headers: &mut Headers,
+    body: &PreparedBody,
+    content_type: Option<String>,
+) -> norte_core::Result<()> {
     headers.remove("content-length");
     match body {
         PreparedBody::Bytes(bytes) => headers
@@ -224,8 +247,11 @@ fn settle_body_headers(headers: &mut Headers, body: &PreparedBody) -> norte_core
             .map_err(norte_core::Error::from)?,
         PreparedBody::Empty | PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => {}
     }
-    if matches!(body, PreparedBody::Multipart(_)) {
-        headers.remove("content-type");
+    headers.remove("content-type");
+    if let Some(content_type) = content_type {
+        headers
+            .append("content-type", content_type)
+            .map_err(norte_core::Error::from)?;
     }
     Ok(())
 }

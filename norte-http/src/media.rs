@@ -17,7 +17,7 @@ use norte_core::{
 
 mod revival;
 
-use revival::{Gates, Restored, RestoredCache, revival_key};
+use revival::{Gates, Held, Restored, RestoredCache, revival_key};
 
 /// The default media port, shared by the `HTTP` adapters.
 ///
@@ -126,9 +126,12 @@ impl HttpMedia {
         let key = revival_key(&file.reference);
         // The gate is taken before the second look, so a resolution that waited
         // here sees the reference the first one uploaded instead of uploading
-        // it again. It is per key: another file is not made to wait.
+        // it again. It is per key: another file is not made to wait. The guard
+        // is held for the whole revival and released on every way out, an error
+        // or a cancelled future included, because dropping it is what releases
+        // it.
         let gate = self.revival.acquire(&key);
-        let held = gate.lock().await;
+        let held = Held::new(gate, self.revival.clone(), key.clone()).await;
         if let Some(cached) = self.restored.get(&key, Utc::now()) {
             return Ok(cached);
         }
@@ -156,9 +159,8 @@ impl HttpMedia {
             reference: metadata.reference.clone(),
             expires_at: metadata.expires_at,
         };
-        self.restored.remember(key.clone(), fresh.clone());
+        self.restored.remember(key, fresh.clone());
         drop(held);
-        self.revival.release(&key);
         Ok(fresh)
     }
 }

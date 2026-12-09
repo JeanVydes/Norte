@@ -166,7 +166,8 @@ impl GeminiGenerate {
         let sent = self
             .transport
             .send(HttpRequest::post_json(&self.profile, &path, &body)?);
-        let response = norte_http::ported::read_json(sent.await?).await?;
+        let response = norte_http::ported::check_status(sent.await?).await?;
+        let response = norte_http::ported::read_json(response).await?;
         response
             .get("totalTokens")
             .and_then(serde_json::Value::as_u64)
@@ -196,7 +197,8 @@ impl GeminiGenerate {
             "cachedContents",
             &body,
         )?);
-        let response = norte_http::ported::read_json(sent.await?).await?;
+        let response = norte_http::ported::check_status(sent.await?).await?;
+        let response = norte_http::ported::read_json(response).await?;
         response
             .get("name")
             .and_then(Value::as_str)

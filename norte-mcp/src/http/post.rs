@@ -32,11 +32,8 @@ impl HttpTransport {
                 // to do. The background GET stream is tied to that session, so
                 // it is ended here too instead of reconnecting to a session the
                 // server no longer knows.
-                *self.session.lock().await = None;
-                self.stop_stream().await;
-                return Err(McpError::Transport(
-                    "the server ended the session; a new handshake is needed".to_owned(),
-                ));
+                self.expire_session().await;
+                return Err(McpError::SessionExpired);
             }
             200..=299 => {}
             _ => {

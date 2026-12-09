@@ -85,6 +85,7 @@ impl Model for BedrockConverse {
         let mut http = HttpRequest::post_json(&self.profile, &path, &body)?;
         "application/vnd.amazon.eventstream".clone_into(&mut http.accept);
         let response = self.transport.send(http).await?;
+        let response = norte_http::ported::check_status(response).await?;
         let stream = EventStreamEvent::stream_of(response);
         Ok(stream::map(
             stream,

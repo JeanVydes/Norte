@@ -11,6 +11,18 @@ use tokio::process::ChildStderr;
 use crate::error::McpError;
 use crate::jsonrpc::Message;
 
+/// A writer whose last frame may have been cut short.
+///
+/// A frame is written in several awaits, so a caller cancelled between them
+/// leaves half a line in the pipe, and the next frame would be appended to it:
+/// the peer would read one corrupt message instead of failing cleanly. This
+/// remembers the cut and refuses every later write, so a cancelled transport is
+/// discarded rather than reused in a state nobody can repair.
+#[derive(Debug, Default)]
+pub struct FrameWriter {
+    broken: bool,
+}
+
 /// The largest frame a transport will read before refusing it.
 ///
 /// A tool result can be large, but not unbounded: the cap is what keeps a
@@ -56,8 +68,7 @@ where
 /// Returns an error when the message cannot be encoded or the write fails.
 ///
 /// It is not cancellation-safe: a caller cancelled mid-write leaves a partial
-/// frame in the pipe, so the only correct reaction to such a cancellation is to
-/// discard the transport.
+/// frame in the pipe. [`FrameWriter::write`] is the form that remembers it.
 pub async fn write_framed<W>(writer: &mut W, message: &Message) -> crate::error::McpResult<()>
 where
     W: AsyncWrite + Unpin,
@@ -67,6 +78,74 @@ where
     writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
     Ok(())
+}
+
+impl FrameWriter {
+    /// A writer that has written nothing yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Writes one frame, unless an earlier write was cut short.
+    ///
+    /// The frame is handed in as a future so that this guard is the one that
+    /// knows whether it ran to its end: if the future is dropped half way, the
+    /// writer is marked broken and no later frame is appended to the partial one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`McpError::Transport`] when a previous write left a partial
+    /// frame, and whatever [`write_framed`] returns.
+    pub async fn write<W>(
+        &mut self,
+        writer: &mut W,
+        message: &Message,
+    ) -> crate::error::McpResult<()>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        if self.broken {
+            return Err(McpError::Transport(
+                "a previous write was cancelled mid-frame: the transport is unusable".to_owned(),
+            ));
+        }
+        // The guard is marked done only once the frame is whole: a write that
+        // fails, or a future dropped between two awaits, leaves it armed and
+        // the writer broken.
+        let in_flight = InFlight::new(&mut self.broken);
+        write_framed(writer, message).await?;
+        in_flight.done();
+        Ok(())
+    }
+}
+
+/// Marks a writer broken unless a frame is known to be whole.
+struct InFlight<'a> {
+    broken: &'a mut bool,
+    done: bool,
+}
+
+impl<'a> InFlight<'a> {
+    fn new(broken: &'a mut bool) -> Self {
+        Self {
+            broken,
+            done: false,
+        }
+    }
+
+    /// Records that the frame reached the pipe complete.
+    fn done(mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            *self.broken = true;
+        }
+    }
 }
 
 /// Drains a child's stderr into the `tracing` log, one bounded line at a time.

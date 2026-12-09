@@ -42,13 +42,13 @@ impl HttpTransport {
         if let Some(session) = self.session.lock().await.clone() {
             request = request.header(SESSION_HEADER, session);
         }
-        if let Some(last) = self.last_event.lock().await.clone() {
+        if let Some(last) = self.get_event.lock().await.clone() {
             request = request.header(LAST_EVENT_HEADER, last);
         }
         let response = request
             .send()
             .await
-            .map_err(|error| McpError::Transport(format!("stream request failed: {error}")))?;
+            .map_err(|error| super::request_error("stream request failed", error))?;
         if response.status() == StatusCode::METHOD_NOT_ALLOWED {
             // The server does not offer a stream: nothing to keep open.
             self.streaming.store(false, Ordering::SeqCst);
@@ -60,6 +60,6 @@ impl HttpTransport {
                 response.status()
             )));
         }
-        self.read_sse(response).await
+        self.read_sse(response, &self.get_event).await
     }
 }

@@ -16,38 +16,52 @@ use crate::protocol::{
 };
 
 use super::McpClient;
-use super::pending::PendingRequest;
 
 impl McpClient {
     /// Sends a request and waits for its response.
     ///
+    /// The deadline covers the whole operation, the send included: a transport
+    /// whose write waits for a peer that is not reading would otherwise block
+    /// past it. The registration is a guard, so a cancelled call leaves
+    /// nothing behind, and a call made after the connection ended is refused
+    /// instead of waiting for an answer nobody can send.
+    ///
     /// # Errors
     ///
-    /// Returns [`McpError::Closed`] when the transport ends, a transport error on
-    /// write failure, and an RPC error when the peer answers with one.
+    /// Returns [`McpError::Closed`] when the connection ended, a transport
+    /// error on write failure, a deadline error when the timeout elapses, and
+    /// an RPC error when the peer answers with one.
     pub async fn request(&self, method: &str, params: Option<Value>) -> McpResult<Value> {
         let id = RequestId::Number(self.next_id.fetch_add(1, Ordering::Relaxed));
-        // The guard owns the registration: if this future is dropped while it
-        // waits, the entry is removed with it instead of leaking until the
-        // connection ends.
-        let (guard, receiver) = PendingRequest::register(&self.pending, id.clone());
+        let (guard, receiver) = self.lifecycle.register(id.clone())?;
         let request = Request::new(id, method, params);
-        self.transport.send(Message::Request(request)).await?;
-        self.await_response(guard.id(), receiver).await
+        let sent = self.transport.send(Message::Request(request));
+        let exchange = async {
+            sent.await?;
+            self.await_response(receiver).await
+        };
+        match self.request_timeout {
+            Some(timeout) => match tokio::time::timeout(timeout, exchange).await {
+                Ok(result) => result,
+                Err(_) => Err(McpError::Transport(format!(
+                    "request {} timed out",
+                    guard.id()
+                ))),
+            },
+            None => exchange.await,
+        }
     }
 
     async fn await_response(
         &self,
-        id: &RequestId,
         receiver: oneshot::Receiver<McpResult<Value>>,
     ) -> McpResult<Value> {
-        match self.request_timeout {
-            Some(timeout) => match tokio::time::timeout(timeout, receiver).await {
-                Ok(Ok(result)) => result,
-                Ok(Err(_)) => Err(McpError::Closed),
-                Err(_) => Err(McpError::Transport(format!("request {id} timed out"))),
-            },
-            None => receiver.await.map_err(|_| McpError::Closed)?,
+        // The caller's deadline already bounds the whole operation, so the wait
+        // for the answer is not given a second one: it ends when the answer
+        // arrives or the connection does.
+        match receiver.await {
+            Ok(result) => result,
+            Err(_) => Err(McpError::Closed),
         }
     }
 

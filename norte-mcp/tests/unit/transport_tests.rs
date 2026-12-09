@@ -1,6 +1,7 @@
 use super::*;
 use crate::jsonrpc::{Notification, Request, RequestId, Response};
 use serde_json::json;
+use tokio::io::{AsyncWriteExt, BufReader};
 
 #[tokio::test]
 async fn framing_round_trips_over_a_byte_stream() {

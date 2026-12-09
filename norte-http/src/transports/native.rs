@@ -107,6 +107,11 @@ impl NativeTransport {
     }
 
     /// One `reqwest` answer as the port's response.
+    ///
+    /// A non-success status is still an `HTTP` answer, but the adapters above
+    /// were written against a transport that turned it into a provider error,
+    /// and the error body is the vendor's own message. The conversion is kept
+    /// here, once, until every consumer reads a status itself.
     async fn answer(&self, response: Response) -> Result<HttpResponse> {
         let status = response.status();
         if !status.is_success() {

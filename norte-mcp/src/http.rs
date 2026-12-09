@@ -21,21 +21,17 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
 
+mod limits;
 mod sse;
 mod stream;
+
+use self::limits::{
+    ACCEPT_BOTH, ACCEPT_STREAM, LAST_EVENT_HEADER, SESSION_HEADER, read_bounded, request_error,
+};
 
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
 use crate::transport::Transport;
-
-/// The header a server uses to name the session it opened.
-pub(super) const SESSION_HEADER: &str = "mcp-session-id";
-/// The header a client uses to resume a stream it lost.
-pub(super) const LAST_EVENT_HEADER: &str = "last-event-id";
-/// What a POST accepts: one JSON object, or a stream of events.
-pub(super) const ACCEPT_BOTH: &str = "application/json, text/event-stream";
-/// What a GET accepts: only a stream of events.
-pub(super) const ACCEPT_STREAM: &str = "text/event-stream";
 
 /// A client speaking MCP to one endpoint over Streamable HTTP.
 pub struct HttpTransport {
@@ -49,10 +45,17 @@ pub struct HttpTransport {
     incoming: Mutex<mpsc::Receiver<Message>>,
     /// The writing end of [`HttpTransport::incoming`], cloned into the tasks.
     sender: mpsc::Sender<Message>,
-    /// The last event id seen on each stream, for a resume.
-    last_event: Mutex<Option<String>>,
+    /// The last event id of the POST stream, for a resume of that stream.
+    post_event: Mutex<Option<String>>,
+    /// The last event id of the background GET stream. It is kept apart from
+    /// the POST one: they are independent streams, and resuming one from the
+    /// other's cursor would skip or replay the wrong events.
+    get_event: Mutex<Option<String>>,
     /// Whether the background GET stream is running.
     streaming: AtomicBool,
+    /// The background GET task, so it can be cancelled rather than left to
+    /// notice a flag between reconnects.
+    stream_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// How long one request may take.
     request_timeout: Duration,
 }
@@ -78,8 +81,10 @@ impl HttpTransport {
             session: Mutex::new(None),
             incoming: Mutex::new(receiver),
             sender,
-            last_event: Mutex::new(None),
+            post_event: Mutex::new(None),
+            get_event: Mutex::new(None),
             streaming: AtomicBool::new(false),
+            stream_task: Mutex::new(None),
             request_timeout: Duration::from_secs(60),
         })
     }
@@ -108,9 +113,15 @@ impl HttpTransport {
             return;
         }
         let this = Arc::clone(self);
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             this.open_stream().await;
         });
+        // The handle is kept so `close` can cancel the stream: a flag alone is
+        // only read between reconnects, and a live SSE connection may never
+        // give the loop another turn.
+        if let Ok(mut slot) = self.stream_task.try_lock() {
+            *slot = Some(task);
+        }
     }
 
     /// Sets the deadline for one request.
@@ -137,7 +148,7 @@ impl HttpTransport {
         let response = request
             .send()
             .await
-            .map_err(|error| McpError::Transport(format!("request failed: {error}")))?;
+            .map_err(|error| request_error("request failed", error))?;
         let status = response.status();
 
         // The server names the session once, on the answer to `initialize`.
@@ -160,7 +171,9 @@ impl HttpTransport {
             ));
         }
         if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
+            // An error body that cannot be read is not itself an error: the
+            // status is the answer, and the body only explains it.
+            let body = read_bounded(response).await.unwrap_or_default();
             return Err(McpError::Transport(format!(
                 "the server answered {status}: {}",
                 body.trim()
@@ -173,12 +186,13 @@ impl HttpTransport {
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.starts_with("text/event-stream"));
         if stream {
-            self.read_sse(response).await
+            self.read_sse(response, &self.post_event).await
         } else {
-            // One JSON object, which may be a response or a server request.
-            let value: Value = response
-                .json()
-                .await
+            // One JSON object, which may be a response or a server request. It
+            // is read through the same bound as an error body: the server
+            // decides how large its answer is.
+            let bytes = read_bounded(response).await?;
+            let value: Value = serde_json::from_str(&bytes)
                 .map_err(|error| McpError::Transport(format!("bad answer body: {error}")))?;
             self.deliver(Message::from_value(value)?).await;
             Ok(())
@@ -190,7 +204,13 @@ impl HttpTransport {
     /// The framing is the shared [`SseDecoder`](norte_http::SseDecoder): it
     /// bounds a frame, keeps a character split between chunks whole, and
     /// reports an oversized event as an error instead of buffering without end.
-    async fn read_sse(&self, response: reqwest::Response) -> McpResult<()> {
+    /// `cursor` is the stream's own last-event id, so a resume of one stream
+    /// never reuses another's.
+    async fn read_sse(
+        &self,
+        response: reqwest::Response,
+        cursor: &Mutex<Option<String>>,
+    ) -> McpResult<()> {
         let mut decoder = norte_http::SseDecoder::new();
         let mut stream = response;
         while let Some(chunk) = stream
@@ -202,7 +222,7 @@ impl HttpTransport {
                 let event = event
                     .map_err(|error| McpError::Transport(format!("bad SSE event: {error}")))?;
                 if let Some(id) = &event.id {
-                    *self.last_event.lock().await = Some(id.clone());
+                    *cursor.lock().await = Some(id.clone());
                 }
                 if let Some(message) = sse::message_of(&event)? {
                     self.deliver(message).await;
@@ -232,6 +252,12 @@ impl Transport for HttpTransport {
 
     async fn close(&self) -> McpResult<()> {
         self.streaming.store(false, Ordering::SeqCst);
+        // The background stream is cancelled, not asked to notice a flag: a GET
+        // held open by the server would never give its loop another turn.
+        let task = self.stream_task.lock().await.take();
+        if let Some(task) = task {
+            task.abort();
+        }
         // A session the client no longer needs is ended explicitly, which the
         // specification prefers over leaving it to time out.
         if let Some(session) = self.session.lock().await.clone() {

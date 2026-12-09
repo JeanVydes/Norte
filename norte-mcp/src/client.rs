@@ -4,9 +4,9 @@
 //! directly on the transport and the response is routed back by request id, so
 //! many calls may be in flight at once without serializing on the reader.
 
-use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicI64;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::error::{McpError, McpResult};
@@ -19,7 +19,7 @@ use crate::transport::Transport;
 
 mod pending;
 
-pub(crate) use pending::Pending;
+pub(crate) use pending::Lifecycle;
 
 mod rpc;
 mod tools;
@@ -62,7 +62,7 @@ impl ClientOptions {
 /// A connected MCP client.
 pub struct McpClient {
     transport: Arc<dyn Transport>,
-    pending: Pending,
+    lifecycle: Lifecycle,
     next_id: AtomicI64,
     init: OnceLock<InitializeResult>,
     client_info: Implementation,
@@ -80,11 +80,11 @@ impl McpClient {
     /// Returns a transport error when the handshake cannot be delivered, and an
     /// RPC or protocol error when the peer rejects or malforms it.
     pub async fn connect(transport: Arc<dyn Transport>, options: ClientOptions) -> McpResult<Self> {
-        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
-        let reader = tokio::spawn(read_loop(Arc::clone(&transport), Arc::clone(&pending)));
+        let lifecycle = Lifecycle::new();
+        let reader = tokio::spawn(read_loop(Arc::clone(&transport), lifecycle.clone()));
         let client = Self {
             transport,
-            pending,
+            lifecycle,
             next_id: AtomicI64::new(1),
             init: OnceLock::new(),
             client_info: options.client_info,
@@ -148,21 +148,20 @@ impl std::fmt::Debug for McpClient {
 
 impl Drop for McpClient {
     fn drop(&mut self) {
+        // The reader is stopped and the connection is marked closed: a request
+        // still waiting is resolved with `Closed` instead of hanging on an
+        // answer no task is left to receive.
         self.reader.abort();
+        self.lifecycle.close();
     }
 }
 
-async fn read_loop(transport: Arc<dyn Transport>, pending: Pending) {
+async fn read_loop(transport: Arc<dyn Transport>, lifecycle: Lifecycle) {
     loop {
         match transport.recv().await {
             Ok(Some(Message::Response(response))) => {
-                if let Some(sender) =
-                    norte_core::sync::lock_or_recover(&pending).remove(&response.id)
-                {
-                    let _ = sender.send(response.into_result());
-                } else {
-                    tracing::debug!(id = %response.id, "mcp response for an unknown request");
-                }
+                let id = response.id.clone();
+                lifecycle.answer(&id, response.into_result());
             }
             Ok(Some(Message::Request(request))) => {
                 tracing::debug!(method = %request.method, "mcp server request is not handled");
@@ -186,5 +185,7 @@ async fn read_loop(transport: Arc<dyn Transport>, pending: Pending) {
             }
         }
     }
-    norte_core::sync::lock_or_recover(&pending).clear();
+    // No request is admitted after this, and every waiting one is answered
+    // with `Closed`.
+    lifecycle.close();
 }

@@ -5,7 +5,7 @@
 //! A host that audits a request, or decodes a stream it opened itself, can do
 //! it through this trait without knowing which vendor it holds.
 //!
-//! It is separate from [`Model`](norte_core::Model) because it names this
+//! It is separate from [`norte_core::Model`] because it names this
 //! crate's types ([`VendorProfile`] and the framed stream of
 //! [`WireAdapter::WireStream`]), and `norte-core` cannot depend on
 //! `norte-http`.

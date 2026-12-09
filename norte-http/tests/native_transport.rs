@@ -244,3 +244,37 @@ async fn a_connection_that_never_reached_the_server_is_retried() -> norte_core::
     server.await.expect("server");
     Ok(())
 }
+
+#[tokio::test]
+async fn success_only_native_helpers_reject_provider_documents() {
+    for case in ["json", "bytes", "sse"] {
+        let base = serve(Answer {
+            status: "401 Unauthorized",
+            body: vec![r#"{"error":{"message":"denied"}}"#],
+        })
+        .await
+        .expect("local fixture");
+        let profile = profile(&base).expect("profile");
+        let client = norte_http::HttpClient::new().expect("client");
+        let result = match case {
+            "json" => client
+                .send_post_json(&profile, "events", &serde_json::Value::Null)
+                .await
+                .map(|_| ()),
+            "bytes" => client.send_get_bytes(&profile, "events").await.map(|_| ()),
+            _ => client
+                .send_sse(&profile, "events", &serde_json::Value::Null)
+                .await
+                .map(|_| ()),
+        };
+        let norte_core::Error::Provider(error) = result.expect_err("401 is a provider failure")
+        else {
+            panic!("expected provider error")
+        };
+        assert_eq!(error.status, Some(401));
+        assert_eq!(
+            error.extensions.get("request_id"),
+            Some(&serde_json::json!("req-42"))
+        );
+    }
+}

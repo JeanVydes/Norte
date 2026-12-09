@@ -1,7 +1,7 @@
 //! Embedding models: the port that turns content into vectors, and the types a
 //! request and its answer are made of.
 //!
-//! It is deliberately not [`Model`](crate::Model): an embedding call has no
+//! It is deliberately not [`crate::Model`]: an embedding call has no
 //! conversation, no stream events and no parts to fold. Its input is a batch of
 //! content, its output is one vector per input plus usage, and there is nothing
 //! to stream because a vector only exists when it is whole.
@@ -218,7 +218,7 @@ impl EmbeddingResponse {
 
 /// The port that turns content into vectors.
 ///
-/// It is the embedding counterpart of [`Model`](crate::Model): a contract an
+/// It is the embedding counterpart of [`crate::Model`]: a contract an
 /// adapter implements and a host calls with its own data. It runs nothing by
 /// itself and creates no session.
 #[async_trait::async_trait]

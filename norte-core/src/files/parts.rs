@@ -9,12 +9,17 @@ use futures_util::StreamExt as _;
 use crate::error::{Error, Result};
 use crate::files::FileSource;
 
+enum Input {
+    Bytes(bytes::Bytes),
+    Stream(norte_types::ByteStream<Error>),
+}
+
 /// Yields a source in parts of at most `part_bytes`.
 ///
 /// Only a stream is read incrementally; bytes already in memory are handed out
 /// by splitting them, so nothing is copied twice.
 pub struct PartReader {
-    source: FileSource,
+    source: Input,
     part_bytes: usize,
     /// What is left of the chunk last read from the stream.
     pending: bytes::Bytes,
@@ -33,7 +38,11 @@ impl PartReader {
             ));
         }
         Ok(Self {
-            source,
+            source: match source {
+                FileSource::Bytes(bytes) => Input::Bytes(bytes),
+                FileSource::Stream(stream) => Input::Stream(stream),
+                FileSource::SizedStream(stream) => Input::Stream(Box::pin(stream)),
+            },
             part_bytes,
             pending: bytes::Bytes::new(),
         })
@@ -46,14 +55,14 @@ impl PartReader {
     /// Returns the stream's own error when producing a chunk fails.
     pub async fn next_part(&mut self) -> Result<Option<Vec<u8>>> {
         match &mut self.source {
-            FileSource::Bytes(bytes) => {
+            Input::Bytes(bytes) => {
                 if bytes.is_empty() {
                     return Ok(None);
                 }
                 let take = bytes.len().min(self.part_bytes);
                 Ok(Some(bytes.split_to(take).to_vec()))
             }
-            FileSource::Stream(stream) => {
+            Input::Stream(stream) => {
                 let mut part = Vec::new();
                 while part.len() < self.part_bytes {
                     if self.pending.is_empty() {
@@ -81,6 +90,35 @@ impl PartReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sized(len: u64) -> FileSource {
+        FileSource::stream_with_length(
+            Box::pin(futures_util::stream::iter([
+                Ok(bytes::Bytes::from_static(b"a")),
+                Ok(bytes::Bytes::from_static(b"bc")),
+            ])),
+            len,
+        )
+    }
+
+    #[tokio::test]
+    async fn sized_streams_are_checked_when_read_as_parts_or_collected() {
+        assert_eq!(sized(3).len(), Some(3));
+        assert_eq!(
+            collect(sized(3), 2).await.expect("exact"),
+            vec![b"ab".to_vec(), b"c".to_vec()]
+        );
+        for len in [2, 4] {
+            assert!(matches!(
+                collect(sized(len), 2).await,
+                Err(Error::InvalidInput(_))
+            ));
+            assert!(matches!(
+                sized(len).bytes_with_limit(8).await,
+                Err(Error::InvalidInput(_))
+            ));
+        }
+    }
 
     async fn collect(source: FileSource, part_bytes: usize) -> Result<Vec<Vec<u8>>> {
         let mut reader = PartReader::new(source, part_bytes)?;

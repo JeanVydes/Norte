@@ -55,3 +55,35 @@ fn a_brace_inside_a_string_does_not_end_the_value() {
     let events = decoder.push(br#"{"a":"}"}"#, StreamFraming::JsonSequence);
     assert_eq!(data(events), vec![r#"{"a":"}"}"#]);
 }
+
+#[test]
+fn split_utf8_and_unterminated_ndjson_are_not_lost() {
+    for framing in [StreamFraming::JsonSequence, StreamFraming::Ndjson] {
+        let mut decoder = JsonDecoder::new();
+        let mut events = Vec::new();
+        for byte in r#"{"word":"café"}"#.as_bytes() {
+            events.extend(decoder.push(std::slice::from_ref(byte), framing));
+        }
+        events.extend(decoder.finish().expect("valid EOF").map(Ok));
+        assert_eq!(data(events), vec![r#"{"word":"café"}"#]);
+    }
+}
+
+#[test]
+fn incomplete_json_does_not_turn_into_empty_success_at_eof() {
+    for framing in [StreamFraming::JsonSequence, StreamFraming::Ndjson] {
+        let mut decoder = JsonDecoder::new();
+        assert!(decoder.push(br#"{"unfinished":"#, framing).is_empty());
+        assert!(decoder.finish().is_err());
+    }
+}
+
+#[test]
+fn split_number_keeps_its_fraction_and_exponent() {
+    let mut decoder = JsonDecoder::new();
+    let mut events = Vec::new();
+    for chunk in ["1", ".2", "e-3", " true", "null", r#""end""#] {
+        events.extend(decoder.push(chunk.as_bytes(), StreamFraming::JsonSequence));
+    }
+    assert_eq!(data(events), vec!["1.2e-3", "true", "null", r#""end""#]);
+}

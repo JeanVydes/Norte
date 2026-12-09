@@ -35,14 +35,18 @@ pub async fn read_json(response: HttpResponse) -> Result<Value> {
 /// Returns the stream's own error, and a limit error when the body is larger
 /// than the cap.
 pub async fn read_bounded(response: HttpResponse) -> Result<Vec<u8>> {
+    read_with_limit(response, MAX_RESPONSE_BYTES).await
+}
+
+pub(crate) async fn read_with_limit(response: HttpResponse, limit: usize) -> Result<Vec<u8>> {
     let mut body = response.body;
     let mut bytes = Vec::new();
     while let Some(chunk) = body.next().await {
         let chunk: Bytes = chunk?;
-        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+        if bytes.len().saturating_add(chunk.len()) > limit {
             return Err(Error::LimitExceeded {
                 what: "response body".to_owned(),
-                limit: MAX_RESPONSE_BYTES,
+                limit,
             });
         }
         bytes.extend_from_slice(&chunk);

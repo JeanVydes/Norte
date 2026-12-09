@@ -65,7 +65,7 @@ pub struct GenerationParams {
     /// Token-level log probabilities for this turn: `Some(0)` reports only the
     /// chosen token's probability, `Some(n)` adds up to `n` runner-up tokens,
     /// and `None` keeps probabilities off the wire entirely. The engine rejects
-    /// a count above [`MAX_TOP_LOGPROBS`](crate::MAX_TOP_LOGPROBS), and rejects any count when the model
+    /// a count above [`crate::MAX_TOP_LOGPROBS`], and rejects any count when the model
     /// does not declare [`Feature::Logprobs`](crate::Feature::Logprobs), before
     /// the request is built (FR-LP-1).
     #[serde(default, skip_serializing_if = "Option::is_none")]

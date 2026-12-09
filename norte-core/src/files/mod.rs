@@ -5,19 +5,20 @@
 //! message, session or modality: a document for generation, an image for
 //! vision, a JSONL input for native batching, a fine-tuning dataset, a tool
 //! artifact. The port therefore speaks about files, not about media, and
-//! [`MediaAdapter`](crate::media_adapter::MediaAdapter) is one consumer of it.
+//! [`crate::media_adapter::MediaAdapter`] is one consumer of it.
 //!
-//! The pieces are split by question: [`reference`](mod@self::reference) is what addresses a file,
-//! [`metadata`] is what a provider says about it, [`capability`] is what an
-//! adapter can do, [`listing`] is how a collection is walked, [`transfer`] is
-//! how bytes are sent and read, and [`port`] is the trait that joins them.
+//! References identify remote objects; metadata describes them. Capabilities
+//! describe supported operations, and the provider port performs listing and
+//! byte transfers. See [`crate::files::ProviderFiles`].
 
 pub mod capability;
 pub mod listing;
 pub mod metadata;
 pub mod port;
 pub mod reference;
+mod sized_stream;
 pub mod transfer;
+pub use sized_stream::SizedFileStream;
 
 mod parts;
 
@@ -57,7 +58,24 @@ mod tests {
         assert_eq!(metadata.size_bytes, None);
         assert_eq!(metadata.downloadable, None);
         assert_eq!(metadata.expires_at, None);
-        assert!(!metadata.is_expired(chrono::Utc::now()));
+        assert!(!metadata.is_expired(jiff::Timestamp::now()));
+    }
+
+    #[test]
+    fn persisted_rfc3339_expiry_keeps_its_instant_and_fraction() {
+        let json = serde_json::json!({
+            "reference": ProviderFileRef::new(provider(), "fixture"),
+            "expires_at": "2025-06-18T14:34:56.123456789+02:00"
+        });
+        let metadata: crate::MediaFile =
+            serde_json::from_value(json).expect("old RFC 3339 wire shape");
+        let boundary: jiff::Timestamp = "2025-06-18T12:34:56.123456789Z".parse().expect("instant");
+        assert_eq!(metadata.expires_at, Some(boundary));
+        assert!(metadata.is_expired(boundary));
+        assert_eq!(
+            serde_json::to_value(metadata).expect("wire")["expires_at"],
+            "2025-06-18T12:34:56.123456789Z"
+        );
     }
 
     #[test]

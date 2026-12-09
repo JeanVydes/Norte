@@ -1,7 +1,7 @@
 //! Typed errors for the MCP client, server and transports.
 //!
 //! Every failure the crate can produce is one variant here. At the boundary where
-//! a remote tool becomes a host [`AnyFunction`](norte_core::AnyFunction), the
+//! a remote tool becomes a host [`norte_core::AnyFunction`], the
 //! error is lowered onto the core taxonomy so the engine sees one error type.
 
 use serde_json::Value;
@@ -24,6 +24,10 @@ pub enum McpError {
     /// nothing is admitted until it reconnects.
     #[error("mcp session ended; a new handshake is needed")]
     SessionExpired,
+
+    /// The bounded response or stream capacity is exhausted.
+    #[error("mcp connection capacity exhausted")]
+    Overloaded,
 
     /// The transport itself failed (spawn failure, broken pipe, framing error).
     #[error("mcp transport error: {0}")]

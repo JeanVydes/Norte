@@ -15,10 +15,8 @@ categories = ["development-tools::testing"]
 [dependencies]
 norte-core = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
 serde_json = { workspace = true }
 futures-util = { workspace = true }
-tracing = { workspace = true }
 thiserror = { workspace = true }
 
 # Split by target, like norte-core: tokio's `process` feature pulls in `mio`,
@@ -45,6 +43,7 @@ norte-gemini = { workspace = true }
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
+deprecated = "deny"
 
 # A fixture panics on a caller bug, which is what a wrong `provider/model`
 # string in a test is: the panic lints are for code that handles input, and
@@ -60,5 +59,4 @@ unimplemented = "deny"
 unreachable = "deny"
 indexing_slicing = "deny"
 arithmetic_side_effects = "deny"
-deprecated = "deny"
 allow_attributes_without_reason = "deny"

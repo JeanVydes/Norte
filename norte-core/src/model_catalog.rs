@@ -2,12 +2,12 @@
 //!
 //! Discovery is the one call that describes models instead of using them, so
 //! its answer is here, in core, and every vendor's response is read into it by
-//! [`ModelPage::from_value`].
+//! [`crate::model_catalog::ModelPage::from_value`].
 //!
 //! Only what every vendor reports is a field: an id and a display name.
 //! Everything else differs per vendor (token limits are Gemini's, an owner is
 //! OpenAI's, a canonical slug is OpenRouter's) and is kept verbatim in
-//! [`ModelInfo::vendor`] rather than promoted into a neutral field that would be
+//! [`crate::model_catalog::ModelInfo::vendor`] rather than promoted into a neutral field that would be
 //! empty for the others.
 
 use std::collections::BTreeMap;

@@ -218,6 +218,7 @@ mod tests {
     async fn client_stub() -> Arc<McpClient> {
         let (client_transport, server_transport) = ChannelTransport::pair();
         tokio::spawn(async move {
+            let mut server_transport = server_transport;
             while let Ok(Some(message)) = server_transport.recv().await {
                 if let Message::Request(request) = message {
                     let result = if request.method == "initialize" {
@@ -230,12 +231,15 @@ mod tests {
                         json!({ "content": [ContentBlock::text("stub")] })
                     };
                     let response = Response::success(request.id, result);
-                    let _ = server_transport.send(Message::Response(response)).await;
+                    let _ = server_transport
+                        .sender()
+                        .send(Message::Response(response))
+                        .await;
                 }
             }
         });
         Arc::new(
-            McpClient::connect(Arc::new(client_transport), ClientOptions::default())
+            McpClient::connect(client_transport, ClientOptions::default())
                 .await
                 .expect("connect"),
         )

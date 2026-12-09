@@ -57,8 +57,12 @@ impl HttpTransport for Recorded {
                 head: HttpHead {
                     status,
                     request_id: Some("req-1".to_owned()),
-                    retry_count: 0,
-                    headers: norte_types::Headers::new(),
+                    retry_count: 2,
+                    headers: {
+                        let mut headers = norte_types::Headers::new();
+                        headers.append("retry-after", "7")?;
+                        headers
+                    },
                 },
                 body,
             })
@@ -140,5 +144,31 @@ fn a_json_body_prepares_its_content_type() -> norte_core::Result<()> {
         Some("7".to_owned()).as_deref(),
         "the length is the body's, settled once"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_json_error_document_is_not_a_successful_result() -> Result<()> {
+    for status in [400, 401, 404, 405, 429, 500] {
+        let client = PortedClient::new(Arc::new(Recorded::new(
+            status,
+            vec![r#"{"error":{"message":"denied"}}"#],
+        )));
+        let error = client
+            .send_json(HttpRequest::post_json(&profile()?, "chat", &json!({}))?)
+            .await
+            .expect_err("HTTP failure");
+        let Error::Provider(provider) = error else {
+            panic!("expected provider error")
+        };
+        assert_eq!(provider.status, Some(status));
+        assert_eq!(provider.message, "denied");
+        assert_eq!(provider.transport_retries, 2);
+        assert_eq!(
+            provider.retry_after,
+            Some(std::time::Duration::from_secs(7))
+        );
+        assert_eq!(provider.extensions.get("request_id"), Some(&json!("req-1")));
+    }
     Ok(())
 }

@@ -16,9 +16,9 @@ untouched:
   [`ToolRegistry`](norte_core::ToolRegistry) over any [`Transport`], so the
   same tools a local model sees can be exposed to other MCP clients.
 
-Two transports ship: [`StdioTransport`] for a child process and
-[`ChannelTransport`] for in-process embedding and tests. Both implement
-[`Transport`], which a host can implement for any other channel.
+Built-in transports cover child-process stdio, Streamable HTTP and
+in-process channels. The receiver is owned; custom transports implement
+[`Transport`] and expose a shareable [`transport::MessageSender`].
 
 The crate carries no model catalog and no vendor table: everything is
 host-supplied data and wire mapping."]

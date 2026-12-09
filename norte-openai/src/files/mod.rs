@@ -10,10 +10,10 @@ mod uploads;
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+mod metadata;
 use norte_core::{
     Error, FileCapabilities, FileCursor, FileDeleteResult, FileDownload, FileExpiration,
-    FileListRequest, FileMetadata, FileOperation, FilePage, FileState, FileUploadRequest, MimeType,
+    FileListRequest, FileMetadata, FileOperation, FilePage, FileUploadRequest, MimeType,
     ProviderFileRef, ProviderFiles, Result, UploadMode,
 };
 use norte_http::ported::{check_status, read_json};
@@ -47,6 +47,7 @@ pub struct OpenAiFiles {
     profile: VendorProfile,
     transport: Arc<dyn HttpTransport>,
     capabilities: FileCapabilities,
+    scope: Option<String>,
 }
 
 impl std::fmt::Debug for OpenAiFiles {
@@ -64,6 +65,7 @@ impl OpenAiFiles {
         Self {
             profile,
             transport,
+            scope: None,
             capabilities: FileCapabilities::new()
                 .with_operations([
                     FileOperation::Upload,
@@ -78,65 +80,33 @@ impl OpenAiFiles {
         }
     }
 
+    /// Names this port's persistent file namespace with an opaque, non-secret
+    /// label. Configure different labels for accounts with different files.
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
     /// The profile this port sends through.
     #[must_use]
     pub fn profile(&self) -> &VendorProfile {
         &self.profile
     }
 
-    /// A reference to `id` in this profile's space.
-    fn reference(&self, id: &str) -> ProviderFileRef {
-        ProviderFileRef::new(self.profile.provider.clone(), id)
-    }
-
     fn request(&self, method: HttpMethod, path: &str) -> Result<HttpRequest> {
         HttpRequest::on(&self.profile, method, path)
     }
-    /// One provider file object, as the API reports it.
-    ///
-    /// Every field is read from the answer; none is filled in when the provider
-    /// stayed silent. It is here, not in the adapter, so a completed upload reads
-    /// its file the same way a Files call does.
-    pub(super) fn metadata_of(&self, value: &serde_json::Value) -> Result<FileMetadata> {
-        let id = value
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| Error::Codec("openai files: the response carries no id".to_owned()))?;
-        let mut metadata = FileMetadata::new(self.reference(id));
-        metadata.filename = string(value, "filename");
-        metadata.size_bytes = value.get("bytes").and_then(serde_json::Value::as_u64);
-        metadata.purpose = string(value, "purpose");
-        metadata.created_at = unix_seconds(value, "created_at");
-        metadata.expires_at = unix_seconds(value, "expires_at");
-        // The `status` field is documented as deprecated; it is the only state
-        // the API reports, and it is kept as the provider wrote it.
-        metadata.state = string(value, "status").map(|status| match status.as_str() {
-            "uploaded" | "processed" => FileState::Ready,
-            "error" => FileState::Failed,
-            other => FileState::Unknown(other.to_owned()),
-        });
-        Ok(metadata)
-    }
-}
-
-fn string(value: &serde_json::Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .map(ToOwned::to_owned)
-}
-
-fn unix_seconds(value: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
-    value
-        .get(key)
-        .and_then(serde_json::Value::as_i64)
-        .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
 }
 
 #[async_trait::async_trait]
 impl ProviderFiles for OpenAiFiles {
     fn capabilities(&self) -> &FileCapabilities {
         &self.capabilities
+    }
+
+    fn validate_reference(&self, reference: &ProviderFileRef) -> Result<()> {
+        reference.validate_owner(&self.profile.provider, self.scope.as_deref())
     }
 
     async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
@@ -149,6 +119,23 @@ impl ProviderFiles for OpenAiFiles {
             .clone()
             .unwrap_or_else(|| DEFAULT_PURPOSE.to_owned());
         let expiration = request.expiration;
+        match expiration {
+            Some(FileExpiration::After(duration))
+                if duration.subsec_nanos() != 0
+                    || !(3_600..=2_592_000).contains(&duration.as_secs()) =>
+            {
+                return Err(Error::InvalidInput(
+                    "openai files: expiration must be 3600–2592000 whole seconds".to_owned(),
+                ));
+            }
+            Some(FileExpiration::Never) if purpose == "batch" => {
+                return Err(Error::Unsupported {
+                    what: "permanent batch file retention".to_owned(),
+                    provider: self.profile.provider.clone(),
+                });
+            }
+            _ => {}
+        }
         // A single-request upload carries the whole file in the multipart body,
         // so it is bounded by what the API accepts for one request: a larger
         // file belongs to the Uploads API, which sends parts.
@@ -189,12 +176,12 @@ impl ProviderFiles for OpenAiFiles {
     async fn download(&self, reference: &ProviderFileRef) -> Result<FileDownload> {
         self.capabilities
             .check(FileOperation::Download, &self.profile.provider)?;
+        self.validate_reference(reference)?;
         let path = format!("{COLLECTION}/{}/content", reference.id);
-        let request = HttpRequest {
-            accept: "application/octet-stream".to_owned(),
-            ..HttpRequest::on(&self.profile, HttpMethod::Get, &path)?
-        };
+        let mut request = HttpRequest::on(&self.profile, HttpMethod::Get, &path)?;
+        "application/octet-stream".clone_into(&mut request.accept);
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let head = response.head;
         Ok(FileDownload {
             content_length: head
@@ -211,6 +198,7 @@ impl ProviderFiles for OpenAiFiles {
     async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
         self.capabilities
             .check(FileOperation::Retrieve, &self.profile.provider)?;
+        self.validate_reference(reference)?;
         let path = format!("{COLLECTION}/{}", reference.id);
         let response = self
             .transport
@@ -218,14 +206,19 @@ impl ProviderFiles for OpenAiFiles {
             .await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
-        self.metadata_of(&body)
+        let metadata = self.metadata_of(&body)?;
+        if metadata.reference.id != reference.id {
+            return Err(Error::Codec(
+                "file retrieval returned a different administrative id".to_owned(),
+            ));
+        }
+        Ok(metadata)
     }
 
     async fn list(&self, request: FileListRequest) -> Result<FilePage> {
         self.capabilities
             .check(FileOperation::List, &self.profile.provider)?;
-        let mut path = COLLECTION.to_owned();
-        let mut separator = '?';
+        let mut url = self.profile.endpoint(COLLECTION)?;
         for (name, value) in [
             ("limit", request.limit.map(|limit| limit.to_string())),
             ("purpose", request.purpose.clone()),
@@ -235,39 +228,48 @@ impl ProviderFiles for OpenAiFiles {
             ),
         ] {
             if let Some(value) = value {
-                path.push(separator);
-                path.push_str(name);
-                path.push('=');
-                path.push_str(&value);
-                separator = '&';
+                url.query_pairs_mut().append_pair(name, &value);
             }
         }
         let response = self
             .transport
-            .send(self.request(HttpMethod::Get, &path)?)
+            .send(
+                self.request(HttpMethod::Get, COLLECTION)?
+                    .with_url(url.as_str())?,
+            )
             .await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
         let files = body
             .get("data")
             .and_then(serde_json::Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| self.metadata_of(entry).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let next_cursor = body
-            .get("next_cursor")
-            .and_then(serde_json::Value::as_str)
-            .map(FileCursor::new);
+            .ok_or_else(|| Error::Codec("openai files: expected data array".to_owned()))?
+            .iter()
+            .map(|entry| self.metadata_of(entry))
+            .collect::<Result<Vec<_>>>()?;
+        let next_cursor = match body.get("has_more") {
+            Some(serde_json::Value::Bool(true)) => Some(FileCursor::new(
+                body.get("last_id")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| {
+                        Error::Codec("openai files: a non-final page needs last_id".to_owned())
+                    })?,
+            )),
+            Some(serde_json::Value::Bool(false)) | None => None,
+            _ => {
+                return Err(Error::Codec(
+                    "openai files: expected boolean has_more".to_owned(),
+                ));
+            }
+        };
         Ok(FilePage::new(files, next_cursor))
     }
 
     async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
         self.capabilities
             .check(FileOperation::Delete, &self.profile.provider)?;
+        self.validate_reference(reference)?;
         let path = format!("{COLLECTION}/{}", reference.id);
         let response = self
             .transport
@@ -275,10 +277,17 @@ impl ProviderFiles for OpenAiFiles {
             .await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
+        if body.get("id").and_then(serde_json::Value::as_str) != Some(&reference.id) {
+            return Err(Error::Codec(
+                "openai files: deletion confirmed a different file".to_owned(),
+            ));
+        }
         let deleted = body
             .get("deleted")
             .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+            .ok_or_else(|| {
+                Error::Codec("openai files: missing deletion confirmation".to_owned())
+            })?;
         Ok(FileDeleteResult::new(reference.clone(), deleted))
     }
 }

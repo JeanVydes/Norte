@@ -21,6 +21,8 @@ fn the_request_id_comes_from_whichever_header_carries_it() {
         ("x-request-id", "req_openai"),
         ("request-id", "req_anthropic"),
         ("x-goog-request-id", "req_google"),
+        ("x-amzn-requestid", "req_bedrock"),
+        ("x-amz-request-id", "req_aws"),
     ] {
         let mut one = reqwest::header::HeaderMap::new();
         one.insert(

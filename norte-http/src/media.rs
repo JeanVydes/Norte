@@ -1,7 +1,7 @@
 //! The default media port: resolving stored media into wire form, and
 //! durable-izing what a model returned.
 //!
-//! It is one consumer of the provider-file capability ([`ProviderFiles`]),
+//! It is one consumer of the provider-file capability ([`norte_core::ProviderFiles`]),
 //! which it reaches through the shared transport: a URL is fetched with a
 //! plain `GET`, and a provider file is downloaded or re-uploaded through the
 //! attached file port. It owns no HTTP client of its own.
@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::limit::MAX_RESPONSE_BYTES;
 use crate::port::{BodyStream, HttpMethod, HttpRequest, HttpTransport};
-use chrono::Utc;
+use jiff::Timestamp;
 use norte_core::{
     BlobStore, Error, FileSource, FileUploadRequest, MediaAdapter, MediaFile, MediaPart,
     MediaSource, ProviderFileRef, ProviderFiles, Result,
@@ -17,7 +17,7 @@ use norte_core::{
 
 mod revival;
 
-use revival::{Gates, Held, Restored, RestoredCache, revival_key};
+use revival::{Gates, Reservation, Restored, RestoredCache, revival_key};
 
 /// The default media port, shared by the `HTTP` adapters.
 ///
@@ -74,6 +74,10 @@ impl HttpMedia {
     /// (FR-PART-4, FR-PART-5).
     #[must_use]
     pub fn with_provider_files(mut self, files: Arc<dyn ProviderFiles>) -> Self {
+        // Plain clones share a port and its revived IDs. Rebinding a clone
+        // creates a new owner: an unscoped ID is not portable across accounts.
+        self.restored = RestoredCache::default();
+        self.revival = Gates::default();
         self.files = Some(files);
         self
     }
@@ -95,7 +99,7 @@ impl HttpMedia {
         }
         let mut request = HttpRequest::to(parsed, HttpMethod::Get);
         "application/octet-stream".clone_into(&mut request.accept);
-        let response = self.transport.send(request).await?;
+        let response = crate::ported::check_status(self.transport.send(request).await?).await?;
         let bytes = collect_bounded(response.body).await?;
         Ok(bytes)
     }
@@ -105,6 +109,7 @@ impl HttpMedia {
             .files
             .as_deref()
             .ok_or_else(|| unavailable(reference, "no provider-file port is configured"))?;
+        files.validate_reference(reference)?;
         let download = files.download(reference).await?;
         download.collect_with_limit(MAX_RESPONSE_BYTES).await
     }
@@ -124,15 +129,21 @@ impl HttpMedia {
         blobs: &dyn BlobStore,
     ) -> Result<Restored> {
         let key = revival_key(&file.reference);
-        // The gate is taken before the second look, so a resolution that waited
-        // here sees the reference the first one uploaded instead of uploading
-        // it again. It is per key: another file is not made to wait. The guard
-        // is held for the whole revival and released on every way out, an error
-        // or a cancelled future included, because dropping it is what releases
-        // it.
-        let gate = self.revival.acquire(&key);
-        let held = Held::new(gate, self.revival.clone(), key.clone()).await;
-        if let Some(cached) = self.restored.get(&key, Utc::now()) {
+        let _owner = loop {
+            if let Some(cached) = self.restored.get(&key, Timestamp::now()) {
+                return Ok(cached);
+            }
+            match self.revival.reserve(&key) {
+                Reservation::Owner(owner) => break owner,
+                Reservation::Wait(mut finished) => {
+                    // Closing the channel means the owner finished or was
+                    // cancelled. Retry the lookup, not necessarily the upload.
+                    let _ = finished.changed().await;
+                }
+            }
+        };
+        // A previous owner could have finished between lookup and reservation.
+        if let Some(cached) = self.restored.get(&key, Timestamp::now()) {
             return Ok(cached);
         }
         let Some(blob) = file.blob else {
@@ -155,12 +166,28 @@ impl HttpMedia {
             FileSource::Bytes(bytes::Bytes::from(bytes)),
         );
         let metadata = files.upload(request).await?;
+        if metadata.reference.provider != file.reference.provider
+            || metadata.reference.scope != file.reference.scope
+        {
+            return Err(unavailable(
+                &file.reference,
+                "the upload returned a different provider or scope",
+            ));
+        }
+        if metadata
+            .expires_at
+            .is_some_and(|expiration| expiration <= Timestamp::now())
+        {
+            return Err(unavailable(
+                &file.reference,
+                "the upload returned an expired reference",
+            ));
+        }
         let fresh = Restored {
-            reference: metadata.reference.clone(),
+            reference: metadata.reference,
             expires_at: metadata.expires_at,
         };
         self.restored.remember(key, fresh.clone());
-        drop(held);
         Ok(fresh)
     }
 }
@@ -179,9 +206,12 @@ impl MediaAdapter for HttpMedia {
     }
 
     async fn resolve(&self, mut part: MediaPart, blobs: &dyn BlobStore) -> Result<MediaPart> {
+        if let (Some(files), MediaSource::ProviderFile(file)) = (&self.files, &part.source) {
+            files.validate_reference(&file.reference)?;
+        }
         let resolved = match &part.source {
             MediaSource::Blob(id) => Some(MediaSource::Inline(blobs.get(*id).await?)),
-            MediaSource::ProviderFile(file) if file.is_expired(Utc::now()) => {
+            MediaSource::ProviderFile(file) if file.is_expired(Timestamp::now()) => {
                 let fresh = self
                     .revive(file, &part.mime, &default_filename(&part.mime), blobs)
                     .await?;

@@ -4,7 +4,7 @@
 //! so this file is the contract between them: the request and response in
 //! types of our own, and the trait a host implements.
 //!
-//! [`HttpClient`](crate::HttpClient) is the default implementation for a native
+//! [`crate::HttpClient`] is the default implementation for a native
 //! process. A host building for wasm, an edge worker or a test harness
 //! implements [`HttpTransport`] instead: the browser has no socket to open, it
 //! has the `Fetch` API, and a runtime like `Wasmtime` has whatever `wasi:http`
@@ -120,6 +120,15 @@ pub enum Body {
     Multipart(Vec<MultipartField>),
 }
 
+/// Preferred request identifiers exposed by the supported wire families.
+pub(crate) const REQUEST_ID_HEADERS: [&str; 5] = [
+    "x-request-id",
+    "request-id",
+    "x-goog-request-id",
+    "x-amzn-requestid",
+    "x-amz-request-id",
+];
+
 /// The response head, before its body is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HttpHead {
@@ -195,7 +204,7 @@ pub trait HttpTransport: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns a mapped provider error for any non-success status or transport
-    /// failure.
+    /// Returns an error when transport fails. Every valid HTTP status is returned
+    /// as a raw response for the calling protocol to interpret.
     fn send(&self, request: HttpRequest) -> TransportFuture<'_>;
 }

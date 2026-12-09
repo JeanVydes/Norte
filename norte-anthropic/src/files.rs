@@ -2,14 +2,14 @@
 //!
 //! The Files API is not the Messages API: it has its own version header, its
 //! own metadata, and its own rule about what can be downloaded. The profile
-//! carries the `anthropic-version` the API requires; [`FILES_API_VERSION`] is
+//! carries the `anthropic-version` the API requires; [`crate::files::FILES_API_VERSION`] is
 //! the contract this adapter is written against, and a profile that names
 //! another version is a profile whose answers this adapter does not promise to
 //! read.
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+mod metadata;
 use norte_core::{
     Error, FileCapabilities, FileCursor, FileDeleteResult, FileDownload, FileExpiration,
     FileListRequest, FileMetadata, FileOperation, FilePage, FileUploadRequest, MimeType,
@@ -20,6 +20,9 @@ use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, V
 
 /// Path of the Files collection, relative to the profile's base `URL`.
 const COLLECTION: &str = "files";
+
+/// Maximum bytes of a single upload (500 MB).
+const MAX_FILE_BYTES: u64 = 500_000_000;
 
 /// The Files API contract this adapter is written against.
 ///
@@ -52,6 +55,7 @@ pub struct AnthropicFiles {
     profile: VendorProfile,
     transport: Arc<dyn HttpTransport>,
     capabilities: FileCapabilities,
+    scope: Option<String>,
 }
 
 impl std::fmt::Debug for AnthropicFiles {
@@ -69,6 +73,7 @@ impl AnthropicFiles {
         Self {
             profile,
             transport,
+            scope: None,
             capabilities: FileCapabilities::new()
                 .with_operations([
                     FileOperation::Upload,
@@ -78,9 +83,17 @@ impl AnthropicFiles {
                     FileOperation::Delete,
                 ])
                 .with_upload_modes([UploadMode::SingleRequest])
-                .with_limits(None, None, None)
+                .with_limits(Some(MAX_FILE_BYTES), Some(MAX_FILE_BYTES), None)
                 .with_features(true, false, false),
         }
+    }
+
+    /// Names this port's persistent file namespace with an opaque, non-secret
+    /// label. Configure different labels for accounts with different files.
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
     }
 
     /// The profile this port sends through.
@@ -88,45 +101,6 @@ impl AnthropicFiles {
     pub fn profile(&self) -> &VendorProfile {
         &self.profile
     }
-
-    /// One provider file object, as the API reports it.
-    ///
-    /// `downloadable` is kept exactly as reported: its absence means the API
-    /// said nothing, which is not the same as `false`.
-    fn metadata_of(&self, value: &serde_json::Value) -> Result<FileMetadata> {
-        let id = value
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                Error::Codec("anthropic files: the response carries no id".to_owned())
-            })?;
-        let mut metadata =
-            FileMetadata::new(ProviderFileRef::new(self.profile.provider.clone(), id));
-        metadata.filename = string(value, "filename");
-        metadata.mime = string(value, "mime_type").and_then(|mime| MimeType::new(mime).ok());
-        metadata.size_bytes = value.get("size_bytes").and_then(serde_json::Value::as_u64);
-        metadata.downloadable = value
-            .get("downloadable")
-            .and_then(serde_json::Value::as_bool);
-        metadata.created_at = rfc3339(value, "created_at");
-        metadata.expires_at = rfc3339(value, "expires_at");
-        Ok(metadata)
-    }
-}
-
-fn string(value: &serde_json::Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .map(ToOwned::to_owned)
-}
-
-fn rfc3339(value: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
-    value
-        .get(key)
-        .and_then(serde_json::Value::as_str)
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc))
 }
 
 #[async_trait::async_trait]
@@ -135,13 +109,25 @@ impl ProviderFiles for AnthropicFiles {
         &self.capabilities
     }
 
+    fn validate_reference(&self, reference: &ProviderFileRef) -> Result<()> {
+        reference.validate_owner(&self.profile.provider, self.scope.as_deref())
+    }
+
     async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
         self.capabilities
             .check(FileOperation::Upload, &self.profile.provider)?;
+        if request.purpose.is_some() {
+            return Err(Error::Unsupported {
+                what: "an upload purpose on an anthropic file".to_owned(),
+                provider: self.profile.provider.clone(),
+            });
+        }
         let filename = request.filename.clone();
         let mime = request.mime.clone();
         let expiration = request.expiration;
-        let bytes = request.bytes_with_limit(usize::MAX).await?;
+        let bytes = request
+            .bytes_with_limit(usize::try_from(MAX_FILE_BYTES).unwrap_or(usize::MAX))
+            .await?;
         let mut fields = vec![MultipartField::File {
             name: "file".to_owned(),
             filename,
@@ -150,7 +136,9 @@ impl ProviderFiles for AnthropicFiles {
         }];
         if let Some(FileExpiration::After(duration)) = expiration {
             let seconds = duration.as_secs();
-            if !(MIN_EXPIRATION_SECONDS..=MAX_EXPIRATION_SECONDS).contains(&seconds) {
+            if duration.subsec_nanos() != 0
+                || !(MIN_EXPIRATION_SECONDS..=MAX_EXPIRATION_SECONDS).contains(&seconds)
+            {
                 return Err(Error::InvalidInput(format!(
                     "anthropic files: expires_in_seconds must be between {MIN_EXPIRATION_SECONDS} and {MAX_EXPIRATION_SECONDS}, got {seconds}"
                 )));
@@ -171,9 +159,11 @@ impl ProviderFiles for AnthropicFiles {
     async fn download(&self, reference: &ProviderFileRef) -> Result<FileDownload> {
         self.capabilities
             .check(FileOperation::Download, &self.profile.provider)?;
+        self.validate_reference(reference)?;
         let path = format!("{COLLECTION}/{}/content", reference.id);
         let request = HttpRequest::on(&self.profile, HttpMethod::Get, &path)?;
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         let head = response.head;
         Ok(FileDownload {
             content_length: head
@@ -190,6 +180,7 @@ impl ProviderFiles for AnthropicFiles {
     async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
         self.capabilities
             .check(FileOperation::Retrieve, &self.profile.provider)?;
+        self.validate_reference(reference)?;
         let path = format!("{COLLECTION}/{}", reference.id);
         let response = self
             .transport
@@ -197,7 +188,13 @@ impl ProviderFiles for AnthropicFiles {
             .await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
-        self.metadata_of(&body)
+        let metadata = self.metadata_of(&body)?;
+        if metadata.reference.id != reference.id {
+            return Err(Error::Codec(
+                "file retrieval returned a different administrative id".to_owned(),
+            ));
+        }
+        Ok(metadata)
     }
 
     async fn list(&self, request: FileListRequest) -> Result<FilePage> {
@@ -212,8 +209,7 @@ impl ProviderFiles for AnthropicFiles {
                 provider: self.profile.provider.clone(),
             });
         }
-        let mut path = COLLECTION.to_owned();
-        let mut separator = '?';
+        let mut url = self.profile.endpoint(COLLECTION)?;
         for (name, value) in [
             ("limit", request.limit.map(|limit| limit.to_string())),
             (
@@ -222,29 +218,25 @@ impl ProviderFiles for AnthropicFiles {
             ),
         ] {
             if let Some(value) = value {
-                path.push(separator);
-                path.push_str(name);
-                path.push('=');
-                path.push_str(&value);
-                separator = '&';
+                url.query_pairs_mut().append_pair(name, &value);
             }
         }
         let response = self
             .transport
-            .send(HttpRequest::on(&self.profile, HttpMethod::Get, &path)?)
+            .send(
+                HttpRequest::on(&self.profile, HttpMethod::Get, COLLECTION)?
+                    .with_url(url.as_str())?,
+            )
             .await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
         let files = body
             .get("data")
             .and_then(serde_json::Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| self.metadata_of(entry).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+            .ok_or_else(|| Error::Codec("anthropic files: expected data array".to_owned()))?
+            .iter()
+            .map(|entry| self.metadata_of(entry))
+            .collect::<Result<Vec<_>>>()?;
         let next_cursor = body
             .get("next_page")
             .and_then(serde_json::Value::as_str)
@@ -255,10 +247,13 @@ impl ProviderFiles for AnthropicFiles {
     async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
         self.capabilities
             .check(FileOperation::Delete, &self.profile.provider)?;
+        self.validate_reference(reference)?;
         let path = format!("{COLLECTION}/{}", reference.id);
-        self.transport
+        let response = self
+            .transport
             .send(HttpRequest::on(&self.profile, HttpMethod::Delete, &path)?)
             .await?;
+        check_status(response).await?;
         // The API answers a deletion with no body: the head's success is the
         // confirmation, and nothing more is claimed.
         Ok(FileDeleteResult::new(reference.clone(), true))

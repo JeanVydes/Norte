@@ -98,7 +98,7 @@ impl HttpOutcome {
 impl Started {
     /// The operation of `request`, with its endpoint read and its clock running.
     pub(super) fn of(request: &HttpRequest) -> Self {
-        let url = &request.url;
+        let url = request.url();
         let port = url
             .port_or_known_default()
             .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
@@ -186,6 +186,7 @@ impl Started {
         self.status = Some(response.status);
         self.retries = response.retries;
         self.request_id = response.request_id;
+        self.retry_after = response.retry_after;
         self.time_to_headers = Some(self.clock.elapsed());
         self
     }
@@ -232,6 +233,7 @@ pub(super) fn error_status(error: &Error) -> Option<u16> {
 
 /// The head of an opened response, as the measurement reads it.
 pub(super) struct Response {
+    pub(super) retry_after: Option<std::time::Duration>,
     pub(super) status: u16,
     pub(super) retries: u32,
     pub(super) request_id: Option<String>,

@@ -32,7 +32,7 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::sync::lock_or_recover;
 use norte_core::{
     BlobId, BlobStore, Cancellation, Digest, Error, FnExecutor, Part, Result, ToolContext,

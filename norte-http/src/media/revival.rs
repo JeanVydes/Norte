@@ -1,4 +1,4 @@
-//! The revival bookkeeping of [`HttpMedia`](super::HttpMedia): which fresh
+//! The revival bookkeeping of [`super::HttpMedia`]: which fresh
 //! references are remembered, and which file is being revived right now.
 //!
 //! Both maps are keyed by [`RevivalKey`], so the identity of a revival is
@@ -9,11 +9,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::ProviderFileRef;
 use norte_core::sync::lock_or_recover;
 
-/// How many revived references the cache keeps before the oldest is dropped.
+/// How many revived references the cache keeps before one is dropped.
 ///
 /// The cache exists so repeated reconstruction of the same media is
 /// byte-stable, not to remember every file a long process ever saw: a bound
@@ -36,11 +36,11 @@ pub(super) fn revival_key(reference: &ProviderFileRef) -> RevivalKey {
 #[derive(Clone, Debug)]
 pub(super) struct Restored {
     pub(super) reference: ProviderFileRef,
-    pub(super) expires_at: Option<DateTime<Utc>>,
+    pub(super) expires_at: Option<Timestamp>,
 }
 
 impl Restored {
-    fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    fn is_expired(&self, now: Timestamp) -> bool {
         self.expires_at.is_some_and(|expires_at| expires_at <= now)
     }
 }
@@ -56,7 +56,7 @@ impl RestoredCache {
     ///
     /// The provider's expiration is the only thing that says a reference still
     /// works, so a stale entry is dropped here rather than handed back.
-    pub(super) fn get(&self, key: &RevivalKey, now: DateTime<Utc>) -> Option<Restored> {
+    pub(super) fn get(&self, key: &RevivalKey, now: Timestamp) -> Option<Restored> {
         let mut entries = lock_or_recover(&self.entries);
         match entries.get(key) {
             Some(entry) if !entry.is_expired(now) => Some(entry.clone()),
@@ -86,82 +86,49 @@ impl RestoredCache {
     }
 }
 
-/// One gate per file being revived.
-///
-/// Two resolutions of the same expired file cannot both miss the cache and
-/// mint two remote files, while resolutions of different files still run at
-/// once. Each gate is an async mutex on purpose: it is held across the upload,
-/// which a synchronous one must not be.
+/// One outstanding upload per key. Waiters hold only a receiver; cancelling
+/// one cannot strand an entry. No lock is held during I/O.
 #[derive(Clone, Default)]
 pub(super) struct Gates {
-    gates: Arc<Mutex<BTreeMap<RevivalKey, Arc<tokio::sync::Mutex<()>>>>>,
+    entries: Arc<Mutex<BTreeMap<RevivalKey, tokio::sync::watch::Sender<()>>>>,
+}
+
+pub(super) enum Reservation {
+    Owner(Owner),
+    Wait(tokio::sync::watch::Receiver<()>),
 }
 
 impl Gates {
-    /// The gate for `key`, created on first use and shared by everyone waiting
-    /// on the same file.
-    pub(super) fn acquire(&self, key: &RevivalKey) -> Arc<tokio::sync::Mutex<()>> {
-        let mut gates = lock_or_recover(&self.gates);
-        Arc::clone(gates.entry(key.clone()).or_default())
-    }
-
-    /// Drops the gate for `key` once the last holder is done: an entry with
-    /// another waiter is kept, so the next one still finds it instead of
-    /// creating a second gate and reviving the same file twice.
-    ///
-    /// It is called when a [`Held`] guard is dropped, with no other reference
-    /// of this holder left: the map's own handle is then the only one, and
-    /// `strong_count` is exactly one.
-    pub(super) fn release(&self, key: &RevivalKey) {
-        let mut gates = lock_or_recover(&self.gates);
-        if gates
-            .get(key)
-            .is_some_and(|gate| Arc::strong_count(gate) == 1)
-        {
-            gates.remove(key);
+    pub(super) fn reserve(&self, key: &RevivalKey) -> Reservation {
+        use std::collections::btree_map::Entry;
+        match lock_or_recover(&self.entries).entry(key.clone()) {
+            Entry::Occupied(entry) => Reservation::Wait(entry.get().subscribe()),
+            Entry::Vacant(entry) => {
+                let (sender, _) = tokio::sync::watch::channel(());
+                entry.insert(sender);
+                Reservation::Owner(Owner {
+                    gates: self.clone(),
+                    key: key.clone(),
+                })
+            }
         }
     }
 
-    /// Whether no gate is kept, which is what a finished revival leaves.
     #[cfg(test)]
     pub(super) fn gates_empty(&self) -> bool {
-        lock_or_recover(&self.gates).is_empty()
+        lock_or_recover(&self.entries).is_empty()
     }
 }
 
-/// One holder of a gate, released when it is dropped.
-///
-/// A guard instead of a final statement on purpose: a revival that returns an
-/// error or whose future is cancelled never reaches its own cleanup code, but
-/// its locals are dropped, so the gate is released on every path.
-pub(super) struct Held {
-    /// The lock of the gate, held for the whole revival. It is taken out in
-    /// `drop`, before the gate is released: the lock holds a handle of its own,
-    /// and releasing while it is still held would see two and keep the entry.
-    locked: Option<tokio::sync::OwnedMutexGuard<()>>,
+/// The sole authority to remove an entry. Dropping the sender wakes all
+/// waiters on success, failure, or cancellation, even before their first poll.
+pub(super) struct Owner {
     gates: Gates,
     key: RevivalKey,
 }
 
-impl Held {
-    /// Waits for the gate of `key` to be free and holds it.
-    pub(super) async fn new(
-        gate: Arc<tokio::sync::Mutex<()>>,
-        gates: Gates,
-        key: RevivalKey,
-    ) -> Self {
-        let locked = gate.lock_owned().await;
-        Self {
-            locked: Some(locked),
-            gates,
-            key,
-        }
-    }
-}
-
-impl Drop for Held {
+impl Drop for Owner {
     fn drop(&mut self) {
-        drop(self.locked.take());
-        self.gates.release(&self.key);
+        lock_or_recover(&self.gates.entries).remove(&self.key);
     }
 }

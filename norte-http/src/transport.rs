@@ -18,14 +18,11 @@ pub fn parse_retry_after(value: &str) -> Option<Duration> {
     if let Ok(seconds) = value.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
-    let target = parse_http_date(value)?;
-    let now = chrono::Utc::now();
-    let delta = target.signed_duration_since(now);
-    if delta <= chrono::Duration::zero() {
-        Some(Duration::ZERO)
-    } else {
-        delta.to_std().ok()
-    }
+    let target = jiff::fmt::rfc2822::DateTimeParser::new()
+        .parse_timestamp(value)
+        .ok()?;
+    let delta = target.duration_since(jiff::Timestamp::now());
+    Some(Duration::try_from(delta).unwrap_or_default())
 }
 
 /// Parses a provider's `JSON` duration, the `19.104108766s` form Google puts in
@@ -38,15 +35,6 @@ pub fn parse_retry_delay(value: &str) -> Option<Duration> {
         return None;
     }
     Duration::try_from_secs_f64(seconds).ok()
-}
-
-fn parse_http_date(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    if let Ok(parsed) = chrono::DateTime::parse_from_rfc2822(value) {
-        return Some(parsed.with_timezone(&chrono::Utc));
-    }
-    chrono::DateTime::parse_from_str(value, "%a, %d %b %Y %H:%M:%S GMT")
-        .ok()
-        .map(|parsed| parsed.with_timezone(&chrono::Utc))
 }
 
 /// What the `HTTP` transport does by itself: how it retries a connection that

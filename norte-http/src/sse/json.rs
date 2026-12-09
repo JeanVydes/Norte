@@ -1,127 +1,168 @@
-//! Decoding a stream that is not `SSE`.
+//! Incremental newline-delimited and concatenated JSON framing.
 //!
-//! `NDJSON` and a bare `JSON` sequence carry the same `JSON` documents without
-//! the `data:` prefix and the blank-line framing, so the only difference the
-//! decoder sees is where a document ends: a line, or a value that closed.
-//!
-//! Both keep the same bound as the `SSE` decoder: a frame over 8 MiB fails, and
-//! a failed decoder never resumes.
+//! Bound one document, not one transport chunk. Preserve the original bytes
+//! across reads; a UTF-8 character may straddle any chunk boundary.
 
-use norte_core::Result;
+use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
 use super::{MAX_FRAME_BYTES, SseEvent, oversized};
 use crate::StreamFraming;
 
-/// A decoder for a stream that is not `SSE`.
+#[derive(Debug, Default)]
+enum ValueEnd {
+    #[default]
+    Start,
+    Compound(usize),
+    String,
+    Literal(usize),
+    Number,
+}
+
+/// Incremental decoder for newline-delimited or concatenated JSON values.
 #[derive(Debug, Default)]
 pub struct JsonDecoder {
     buffer: Vec<u8>,
+    end: ValueEnd,
+    quoted: bool,
+    escape: bool,
     failed: bool,
 }
 
 impl JsonDecoder {
-    /// A decoder with an empty buffer.
+    /// An empty decoder.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Appends a chunk and returns the documents that completed.
-    ///
-    /// For [`StreamFraming::Ndjson`] a document is one line; for
-    /// [`StreamFraming::JsonSequence`] it is a value that parses, which the
-    /// decoder finds by trying the buffer as it grows.
+    /// Returns complete frames in order. A malformed frame terminates decoding.
     pub fn push(&mut self, chunk: &[u8], framing: StreamFraming) -> Vec<Result<SseEvent>> {
+        let mut events = Vec::new();
         if self.failed {
-            return Vec::new();
+            return events;
         }
-        self.buffer.extend_from_slice(chunk);
-        if self.buffer.len() > MAX_FRAME_BYTES {
-            self.failed = true;
-            self.buffer.clear();
-            return vec![Err(oversized())];
+        for &byte in chunk {
+            let result = match framing {
+                StreamFraming::Ndjson if byte == b'\n' => self.emit(&mut events),
+                StreamFraming::Ndjson => self.append(byte),
+                StreamFraming::JsonSequence => self.sequence(byte, &mut events),
+                StreamFraming::Sse => Err(invalid()),
+            };
+            if let Err(error) = result {
+                self.failed = true;
+                self.buffer.clear();
+                events.push(Err(error));
+                break;
+            }
         }
-        match framing {
-            StreamFraming::Ndjson => self.lines(),
-            StreamFraming::Sse | StreamFraming::JsonSequence => self.values(),
-        }
+        events
     }
 
-    /// Every complete line of the buffer, as an event.
-    fn lines(&mut self) -> Vec<Result<SseEvent>> {
-        let mut events = Vec::new();
-        while let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = self.buffer.drain(..=end).collect();
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim();
-            if text.is_empty() {
-                continue;
+    fn sequence(&mut self, byte: u8, events: &mut Vec<Result<SseEvent>>) -> Result<()> {
+        if matches!(self.end, ValueEnd::Number)
+            && !matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+        {
+            self.emit(events)?;
+        }
+        if matches!(self.end, ValueEnd::Start) {
+            if matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
+                return Ok(());
             }
+            self.end = match byte {
+                b'{' | b'[' => ValueEnd::Compound(1),
+                b'"' => {
+                    self.quoted = true;
+                    ValueEnd::String
+                }
+                b't' | b'n' => ValueEnd::Literal(4),
+                b'f' => ValueEnd::Literal(5),
+                b'-' | b'0'..=b'9' => ValueEnd::Number,
+                _ => return Err(invalid()),
+            };
+            return self.append(byte);
+        }
+        self.append(byte)?;
+        if self.quoted {
+            if self.escape {
+                self.escape = false;
+            } else if byte == b'\\' {
+                self.escape = true;
+            } else if byte == b'"' {
+                self.quoted = false;
+                if matches!(self.end, ValueEnd::String) {
+                    self.emit(events)?;
+                }
+            }
+        } else {
+            match &mut self.end {
+                ValueEnd::Compound(_) if byte == b'"' => self.quoted = true,
+                ValueEnd::Compound(depth) => match byte {
+                    b'{' | b'[' => *depth = depth.saturating_add(1),
+                    b'}' | b']' => {
+                        *depth = depth.saturating_sub(1);
+                        if *depth == 0 {
+                            self.emit(events)?;
+                        }
+                    }
+                    _ => {}
+                },
+                ValueEnd::Literal(n) if self.buffer.len() == *n => self.emit(events)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, byte: u8) -> Result<()> {
+        if self.buffer.len() >= MAX_FRAME_BYTES {
+            return Err(oversized());
+        }
+        self.buffer.push(byte);
+        Ok(())
+    }
+
+    fn emit(&mut self, events: &mut Vec<Result<SseEvent>>) -> Result<()> {
+        self.end = ValueEnd::Start;
+        let text = std::str::from_utf8(&self.buffer)
+            .map_err(|_| invalid())?
+            .trim_matches([' ', '\t', '\r', '\n']);
+        if !text.is_empty() {
+            serde_json::from_str::<serde::de::IgnoredAny>(text).map_err(|_| invalid())?;
             events.push(Ok(SseEvent {
                 data: text.to_owned(),
                 ..SseEvent::default()
             }));
         }
-        events
+        self.buffer.clear();
+        Ok(())
     }
 
-    /// Every complete `JSON` value of the buffer, as an event.
+    /// Completes the final document, or rejects incomplete input.
     ///
-    /// The longest prefix that parses is taken; a partial value stays buffered.
-    fn values(&mut self) -> Vec<Result<SseEvent>> {
-        let mut events = Vec::new();
-        loop {
-            let text = String::from_utf8_lossy(&self.buffer);
-            let trimmed = text.trim_start();
-            let skipped = text.len().saturating_sub(trimmed.len());
-            let Some(end) = complete_value(trimmed) else {
-                self.buffer.drain(..skipped.min(self.buffer.len()));
-                return events;
-            };
-            let value = trimmed.get(..end).unwrap_or_default().to_owned();
-            self.buffer.drain(..skipped.saturating_add(end));
-            events.push(Ok(SseEvent {
-                data: value,
-                ..SseEvent::default()
-            }));
+    /// # Errors
+    ///
+    /// Returns a decode error on invalid UTF-8, malformed JSON or incomplete input.
+    pub fn finish(&mut self) -> Result<Option<SseEvent>> {
+        if self.failed {
+            return Err(invalid());
         }
+        let mut events = Vec::new();
+        self.emit(&mut events)?;
+        events.pop().transpose()
     }
 
-    /// Whether the buffer holds a partial document.
+    /// Whether no bytes of an unfinished document remain.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.buffer.is_empty()
     }
 }
 
-/// The length of the first complete `JSON` value in `text`, if one is there.
-fn complete_value(text: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (position, character) in text.char_indices() {
-        if in_string {
-            match character {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                '"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match character {
-            '"' => in_string = true,
-            '{' | '[' => depth = depth.saturating_add(1),
-            '}' | ']' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(position.saturating_add(character.len_utf8()));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+fn invalid() -> Error {
+    Error::provider(ProviderError::new(
+        ProviderErrorKind::Decode,
+        "invalid or incomplete JSON stream frame",
+    ))
 }
 
 #[cfg(test)]

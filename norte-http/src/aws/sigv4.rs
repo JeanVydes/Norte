@@ -2,8 +2,8 @@
 //!
 //! Reference: the AWS Signature Version 4 process. It signs what is actually
 //! sent, so it runs after the URL is resolved, the body serialized and every
-//! header set, immediately before each attempt. A retry signs again, because
-//! `X-Amz-Date` is part of the string to sign.
+//! header set, immediately before transmission. Native automatic retries skip signed requests;
+//! a new request gets a fresh `X-Amz-Date` and signature.
 //!
 //! The canonicalization is the configuration's, not the service's: the general
 //! AWS rule is the default ([`UriCanonicalization`]), and a service that
@@ -13,8 +13,8 @@
 use std::fmt::Write as _;
 use std::fmt::{Debug, Formatter};
 
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use super::AwsCredentials;
@@ -145,10 +145,10 @@ pub fn sign(
     request: &SigningRequest<'_>,
     credentials: &AwsCredentials,
     config: &AwsSigningConfig,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> SignedHeaders {
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date = now.format("%Y%m%d").to_string();
+    let amz_date = now.strftime("%Y%m%dT%H%M%SZ").to_string();
+    let date = now.strftime("%Y%m%d").to_string();
 
     let mut headers: Vec<(&str, String)> = request
         .headers

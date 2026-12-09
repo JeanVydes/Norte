@@ -45,25 +45,18 @@ const OWNED: [&str; 2] = ["traceparent", "tracestate"];
 ///
 /// Returns an error when a header name or value is not valid for `HTTP`, which
 /// a trace id and a trace state from this crate never are not.
-pub(super) fn inject(context: &Context, headers: &mut Headers) -> Result<()> {
+pub(super) fn inject(
+    context: &Context,
+    headers: &mut Headers,
+    operation: &mut Headers,
+) -> Result<()> {
     let span_context = context.span().span_context().clone();
     if !span_context.is_valid() {
         return Ok(());
     }
-    let kept: Vec<(String, Vec<String>)> = headers
-        .iter()
-        .filter(|(name, _)| {
-            !OWNED
-                .iter()
-                .any(|owned| name.as_str().eq_ignore_ascii_case(owned))
-        })
-        .map(|(name, values)| (name.as_str().to_owned(), values.to_vec()))
-        .collect();
-    *headers = Headers::new();
-    for (name, values) in kept {
-        for value in values {
-            headers.append(name.clone(), value)?;
-        }
+    for name in OWNED {
+        headers.remove(name);
+        operation.remove(name);
     }
     // The version, the two ids and the flags byte: the standard representation,
     // so a flag this crate does not interpret is not lost.
@@ -98,7 +91,7 @@ mod tests {
     #[test]
     fn an_invalid_context_writes_nothing() {
         let mut headers = headers();
-        inject(&Context::new(), &mut headers).expect("inject");
+        inject(&Context::new(), &mut headers, &mut Headers::new()).expect("inject");
         assert_eq!(
             headers.iter().count(),
             3,
@@ -119,7 +112,11 @@ mod tests {
         );
         let context = Context::new().with_remote_span_context(span_context);
         let mut headers = headers();
-        inject(&context, &mut headers).expect("inject");
+        let mut operation = self::headers();
+        inject(&context, &mut headers, &mut operation).expect("inject");
+        assert_eq!(operation.get("traceparent"), None);
+        assert_eq!(operation.get("tracestate"), None);
+        assert_eq!(operation.get("authorization"), Some("kept"));
         assert_eq!(
             headers.get("traceparent"),
             Some("00-00000000000000000000000000000abc-0000000000000def-01")

@@ -137,26 +137,26 @@ async fn a_retrieve_reads_the_metadata_of_the_answer() -> Result<()> {
 #[tokio::test]
 async fn a_list_keeps_the_cursor_opaque_and_sends_the_filters() -> Result<()> {
     let server = Server::start(vec![Answer::json(
-        r#"{"data":[{"id":"file-1"},{"id":"file-2"}],"next_cursor":"cursor-2"}"#,
+        r#"{"data":[{"id":"file-1"},{"id":"file-2"}],"last_id":"file-2","has_more":true}"#,
     )]);
     let page = files(&server.base)?
         .list(
             FileListRequest::new()
                 .with_limit(2)
                 .with_purpose("batch")
-                .with_cursor(FileCursor::new("cursor-1")),
+                .with_cursor(FileCursor::new("page+x/1==")),
         )
         .await?;
 
     assert_eq!(page.files.len(), 2);
     assert_eq!(
         page.next_cursor.map(|c| c.as_str().to_owned()),
-        Some("cursor-2".to_owned())
+        Some("file-2".to_owned())
     );
     let path = server.one().path().to_owned();
     assert!(path.contains("limit=2"), "{path}");
     assert!(path.contains("purpose=batch"), "{path}");
-    assert!(path.contains("after=cursor-1"), "{path}");
+    assert!(path.contains("after=page%2Bx%2F1%3D%3D"), "{path}");
     Ok(())
 }
 
@@ -219,7 +219,33 @@ fn metadata_of_a_file_without_a_fallback_blob_is_still_valid() {
         provider: norte_core::ProviderId::new("openai").expect("provider"),
         id: "file-abc".to_owned(),
         scope: None,
+        inference_uri: None,
     });
     assert_eq!(metadata.size_bytes, None);
     assert_eq!(metadata.downloadable, None);
+}
+
+#[tokio::test]
+async fn a_malformed_list_entry_is_not_silently_dropped() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"data":[{}]}"#)]);
+    assert!(matches!(
+        files(&server.base)?.list(FileListRequest::new()).await,
+        Err(norte_core::Error::Codec(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_configured_file_scope_is_retained_and_checked_before_io() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"id":"file-abc"}"#)]);
+    let port = files(&server.base)?.with_scope("workspace-a");
+    let reference = reference("file-abc")?.with_scope("workspace-a");
+    let metadata = port.retrieve(&reference).await?;
+    assert_eq!(metadata.reference.scope.as_deref(), Some("workspace-a"));
+    assert!(matches!(
+        port.delete(&reference.with_scope("workspace-b")).await,
+        Err(norte_core::Error::ProviderFileUnavailable { .. })
+    ));
+    assert_eq!(server.recorded().len(), 1);
+    Ok(())
 }

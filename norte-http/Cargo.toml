@@ -22,14 +22,14 @@ norte-types = { workspace = true }
 norte-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-reqwest = { workspace = true }
+http = "1"
 url = { workspace = true }
 bytes = { workspace = true }
 crc32fast = "1"
 futures-core = { workspace = true }
 futures-util = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 hmac = "0.12"
 sha2 = { workspace = true }
 tracing = { workspace = true }
@@ -41,16 +41,21 @@ tracing = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { workspace = true }
 tokio = { workspace = true }
-tokio-util = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 tokio-stream = { version = "0.1", features = ["sync"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Headers",
+    "AbortController",
+    "AbortSignal",
+    "RequestRedirect",
+    "Location",
     "ReadableStream",
     "ReadableStreamDefaultReader",
     "Request",
@@ -65,16 +70,12 @@ web-sys = { version = "0.3", features = [
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_env = "p2"))'.dependencies]
 wasip2 = { version = "1", optional = true }
 
-[dev-dependencies]
-# The socket-backed tests are native; a wasm test only needs the runtime the
-# browser tests use.
-tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 
 # Mio has no wasm backend, so the socket-backed tests are built for native
 # targets only; the pure SSE and vendor tests run everywhere.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-reqwest = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
 
 [lints]

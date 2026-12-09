@@ -104,14 +104,12 @@ async fn a_download_is_refused_for_a_file_the_provider_does_not_serve() -> Resul
         body: br#"{"type":"error","error":{"type":"invalid_request_error","message":"file is not downloadable","details":{"error_code":"file_not_downloadable"}}}"#.to_vec(),
         split_at: None,
     }]);
-    let download = files(&server.base)?
+    let error = files(&server.base)?
         .download(&reference("file_abc")?)
-        .await?;
-    // The transport reports the provider's answer; the status is what says the
-    // file cannot be served, and check_status keeps the provider's own message.
-    assert_eq!(
-        download.headers.get("content-type"),
-        Some("application/json")
+        .await
+        .expect_err("not downloadable");
+    assert!(
+        matches!(error, Error::Provider(ref error) if error.status == Some(400) && error.message == "file is not downloadable")
     );
     assert_eq!(server.one().path(), "/files/file_abc/content");
     Ok(())
@@ -179,5 +177,41 @@ async fn an_undeclared_operation_is_refused_before_any_request() -> Result<()> {
     let files = files(&server.base)?;
     assert!(files.capabilities().supports(FileOperation::List));
     assert!(!files.capabilities().supports(FileOperation::Register));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_malformed_list_entry_is_not_silently_dropped() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"data":[{}]}"#)]);
+    assert!(matches!(
+        files(&server.base)?.list(FileListRequest::new()).await,
+        Err(norte_core::Error::Codec(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_configured_file_scope_is_retained_and_checked_before_io() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"id":"file_abc"}"#)]);
+    let port = files(&server.base)?.with_scope("workspace-a");
+    let reference = reference("file_abc")?.with_scope("workspace-a");
+    let metadata = port.retrieve(&reference).await?;
+    assert_eq!(metadata.reference.scope.as_deref(), Some("workspace-a"));
+    assert!(matches!(
+        port.delete(&reference.with_scope("workspace-b")).await,
+        Err(norte_core::Error::ProviderFileUnavailable { .. })
+    ));
+    assert_eq!(server.recorded().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delete_cannot_succeed_on_a_non_success_status() -> Result<()> {
+    let server = Server::start(vec![Answer::status("404 Not Found")]);
+    let error = files(&server.base)?
+        .delete(&reference("file_absent")?)
+        .await
+        .expect_err("status");
+    assert!(matches!(error, Error::Provider(ref error) if error.status == Some(404)));
     Ok(())
 }

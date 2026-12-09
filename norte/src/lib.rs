@@ -30,12 +30,13 @@
 //! | `anthropic` | norte-anthropic, http |
 //! | `gemini` | norte-gemini, http |
 //! | `bedrock` | norte-bedrock, http |
+//! | `otel` | norte-otel, http |
 //! | `google` | gemini |
 //! | `tools` | norte-tools |
 //! | `media` | norte-core/media |
 //! | `mcp` | norte-mcp |
 //! | `testing` | norte-testing |
-//! | `full` | openai, anthropic, gemini, bedrock, tools, media, mcp |
+//! | `full` | openai, anthropic, gemini, bedrock, otel, tools, media, mcp |
 //! <!-- END GENERATED: features -->
 
 #![forbid(unsafe_code)]
@@ -63,6 +64,8 @@ pub use norte_gemini as gemini;
 pub use norte_mcp as mcp;
 #[cfg(feature = "openai")]
 pub use norte_openai as openai;
+#[cfg(feature = "otel")]
+pub use norte_otel as otel;
 #[cfg(feature = "testing")]
 pub use norte_testing as testing;
 #[cfg(feature = "tools")]

@@ -24,6 +24,7 @@ norte-openai = { workspace = true, optional = true }
 norte-anthropic = { workspace = true, optional = true }
 norte-gemini = { workspace = true, optional = true }
 norte-bedrock = { workspace = true, optional = true }
+norte-otel = { workspace = true, optional = true }
 norte-tools = { workspace = true, optional = true }
 norte-mcp = { workspace = true, optional = true }
 norte-testing = { workspace = true, optional = true }
@@ -39,13 +40,14 @@ openai = ["dep:norte-openai", "http"]
 anthropic = ["dep:norte-anthropic", "http"]
 gemini = ["dep:norte-gemini", "http"]
 bedrock = ["dep:norte-bedrock", "http"]
+otel = ["dep:norte-otel", "http"]
 google = ["gemini"]
 tools = ["dep:norte-tools"]
 media = ["norte-core/media"]
 mcp = ["dep:norte-mcp"]
 # Test helpers are opt-in: they are not part of what an application ships.
 testing = ["dep:norte-testing"]
-full = ["openai", "anthropic", "gemini", "bedrock", "tools", "media", "mcp"]
+full = ["openai", "anthropic", "gemini", "bedrock", "otel", "tools", "media", "mcp"]
 
 [dev-dependencies]
 async-trait = { workspace = true }

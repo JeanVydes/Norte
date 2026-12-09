@@ -93,6 +93,7 @@ pub(crate) fn build(
 #[cfg(test)]
 mod tests {
     use norte_core::{Capabilities, Message, Modality, Model, ReasoningRequest};
+    use norte_http::WireAdapter;
 
     use super::*;
     use crate::converse::BedrockConverse;
@@ -203,6 +204,22 @@ mod tests {
         )
         .expect_err("budget");
         assert!(error.to_string().contains("budget"), "{error}");
+    }
+
+    #[test]
+    fn a_seed_is_refused_because_the_wire_has_no_field() {
+        // The parameter check is the adapter's, not the body builder's: a
+        // body built directly would not see it.
+        let adapter = adapter();
+        let mut request = ModelRequest::new(adapter.reference().clone(), vec![Message::user("x")]);
+        request.params.seed = Some(7);
+        let error = <BedrockConverse as WireAdapter>::request_body_with_quirks(
+            &adapter,
+            &request,
+            &Quirks::new(),
+        )
+        .expect_err("seed");
+        assert!(error.to_string().contains("Seed"), "{error}");
     }
 
     #[test]

@@ -21,7 +21,7 @@ async fn connect() -> Result<Arc<McpClient>, Box<dyn std::error::Error>> {
     .with_timeout(Duration::from_secs(30));
     Ok(Arc::new(
         McpClient::connect(
-            Arc::new(transport),
+            transport,
             ClientOptions::default().with_request_timeout(Duration::from_secs(30)),
         )
         .await?,

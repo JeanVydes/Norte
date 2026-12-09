@@ -39,5 +39,5 @@ pub(super) async fn read_bounded(response: HttpResponse) -> McpResult<String> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    String::from_utf8(bytes).map_err(|_| McpError::Protocol("MCP body is not UTF-8".into()))
 }

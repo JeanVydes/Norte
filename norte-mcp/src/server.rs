@@ -74,7 +74,7 @@ impl McpServer {
     ///
     /// Returns a transport error when reading or writing fails, and the registry's
     /// error only when a response cannot be encoded.
-    pub async fn serve(&self, transport: Arc<dyn Transport>) -> McpResult<()> {
+    pub async fn serve(&self, mut transport: impl Transport) -> McpResult<()> {
         loop {
             let Some(message) = transport.recv().await? else {
                 break;
@@ -82,7 +82,7 @@ impl McpServer {
             match message {
                 Message::Request(request) => {
                     let response = self.dispatch(&request).await;
-                    transport.send(Message::Response(response)).await?;
+                    transport.sender().send(Message::Response(response)).await?;
                 }
                 Message::Notification(notification) => {
                     tracing::debug!(method = %notification.method, "mcp client notification");

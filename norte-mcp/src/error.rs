@@ -25,6 +25,10 @@ pub enum McpError {
     #[error("mcp session ended; a new handshake is needed")]
     SessionExpired,
 
+    /// The bounded response or stream capacity is exhausted.
+    #[error("mcp connection capacity exhausted")]
+    Overloaded,
+
     /// The transport itself failed (spawn failure, broken pipe, framing error).
     #[error("mcp transport error: {0}")]
     Transport(String),

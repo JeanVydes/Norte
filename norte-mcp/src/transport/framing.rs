@@ -5,7 +5,7 @@
 //! writes without a delimiter cannot grow a buffer without end.
 
 use serde_json::Value;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::ChildStderr;
 
 use crate::error::McpError;
@@ -18,9 +18,10 @@ use crate::jsonrpc::Message;
 /// the peer would read one corrupt message instead of failing cleanly. This
 /// remembers the cut and refuses every later write, so a cancelled transport is
 /// discarded rather than reused in a state nobody can repair.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct FrameWriter {
     broken: bool,
+    connection: Option<super::Connection>,
 }
 
 /// The largest frame a transport will read before refusing it.
@@ -47,9 +48,9 @@ where
         if read == 0 {
             return Ok(None);
         }
-        if !line.ends_with('\n') && read >= MAX_FRAME_BYTES {
+        if !line.ends_with('\n') {
             return Err(McpError::Transport(format!(
-                "a frame exceeds the {MAX_FRAME_BYTES} byte limit"
+                "truncated or oversized frame (limit {MAX_FRAME_BYTES} bytes)"
             )));
         }
         let trimmed = line.trim();
@@ -73,11 +74,16 @@ pub async fn write_framed<W>(writer: &mut W, message: &Message) -> crate::error:
 where
     W: AsyncWrite + Unpin,
 {
-    let mut line = serde_json::to_string(message)?;
-    line.push('\n');
-    writer.write_all(line.as_bytes()).await?;
+    let bytes = encoded_frame(message)?;
+    writer.write_all(&bytes).await?;
     writer.flush().await?;
     Ok(())
+}
+
+fn encoded_frame(message: &Message) -> crate::error::McpResult<Vec<u8>> {
+    let mut line = super::queue::encode(message, MAX_FRAME_BYTES - 1)?;
+    line.push(b'\n');
+    Ok(line)
 }
 
 impl FrameWriter {
@@ -85,6 +91,13 @@ impl FrameWriter {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn for_connection(connection: super::Connection) -> Self {
+        Self {
+            broken: false,
+            connection: Some(connection),
+        }
     }
 
     /// Writes one frame, unless an earlier write was cut short.
@@ -113,8 +126,10 @@ impl FrameWriter {
         // The guard is marked done only once the frame is whole: a write that
         // fails, or a future dropped between two awaits, leaves it armed and
         // the writer broken.
-        let in_flight = InFlight::new(&mut self.broken);
-        write_framed(writer, message).await?;
+        let bytes = encoded_frame(message)?;
+        let in_flight = InFlight::new(&mut self.broken, self.connection.as_ref());
+        writer.write_all(&bytes).await?;
+        writer.flush().await?;
         in_flight.done();
         Ok(())
     }
@@ -123,13 +138,15 @@ impl FrameWriter {
 /// Marks a writer broken unless a frame is known to be whole.
 struct InFlight<'a> {
     broken: &'a mut bool,
+    connection: Option<&'a super::Connection>,
     done: bool,
 }
 
 impl<'a> InFlight<'a> {
-    fn new(broken: &'a mut bool) -> Self {
+    fn new(broken: &'a mut bool, connection: Option<&'a super::Connection>) -> Self {
         Self {
             broken,
+            connection,
             done: false,
         }
     }
@@ -144,32 +161,14 @@ impl Drop for InFlight<'_> {
     fn drop(&mut self) {
         if !self.done {
             *self.broken = true;
+            if let Some(connection) = self.connection {
+                connection.finish(super::Terminal::Failed);
+            }
         }
     }
 }
 
-/// Drains a child's stderr into the `tracing` log, one bounded line at a time.
-pub async fn drain_stderr(stderr: ChildStderr) {
-    let mut reader = BufReader::new(stderr);
-    // A line is bounded like a frame: a child that writes without a newline
-    // cannot grow this buffer without end, and the rest of its output is still
-    // drained so it never blocks on a full pipe.
-    let mut line: Vec<u8> = Vec::new();
-    loop {
-        line.clear();
-        let mut bounded = tokio::io::AsyncReadExt::take(&mut reader, MAX_FRAME_BYTES as u64);
-        match AsyncBufReadExt::read_until(&mut bounded, b'\n', &mut line).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                // The child's own diagnostics, at debug: they can hold anything
-                // it prints, a credential included, so they are never promoted
-                // to a higher level by this crate.
-                tracing::debug!(
-                    target: "norte_mcp::stderr",
-                    "{}",
-                    String::from_utf8_lossy(&line).trim_end()
-                );
-            }
-        }
-    }
+/// Drains the child's stderr without exposing arbitrary process output to observers.
+pub async fn drain_stderr(mut stderr: ChildStderr) {
+    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
 }

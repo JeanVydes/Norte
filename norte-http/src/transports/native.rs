@@ -51,7 +51,7 @@ impl NativeTransport {
     /// Returns [`Error::InvalidInput`] when the path cannot be joined onto the
     /// base `URL`, or when an auth header is not a valid header.
     pub fn builder(&self, request: &HttpRequest) -> Result<RequestBuilder> {
-        let mut url = request.profile.endpoint(&request.path)?;
+        let mut url = request.url()?;
         if let Some((name, value)) = request.profile.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
@@ -68,16 +68,26 @@ impl NativeTransport {
             .iter()
             .map(|(name, value)| (name.to_lowercase(), value.clone()))
             .collect();
+        // Operation headers come after the profile's: they describe this
+        // request, and authentication is applied last over both.
+        headers.extend(request.headers.iter().flat_map(|(name, values)| {
+            values
+                .iter()
+                .map(move |value| (name.as_str().to_owned(), value.clone()))
+        }));
         headers.push(("accept".to_owned(), request.accept.clone()));
         // The host is a header the signer must cover, even though the HTTP
         // client writes it from the URL rather than from this list.
         headers.push(("host".to_owned(), host_of(&url)));
-        if let Body::Bytes { content_type, .. } = &request.body {
-            headers.push(("content-type".to_owned(), content_type.clone()));
+        match &request.body {
+            Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
+                headers.push(("content-type".to_owned(), content_type.clone()));
+            }
+            Body::Empty | Body::Multipart(_) => {}
         }
         let body = match &request.body {
             Body::Bytes { bytes, .. } => bytes.as_ref(),
-            Body::Empty | Body::Multipart(_) => &[],
+            Body::Empty | Body::Multipart(_) | Body::Stream { .. } => &[],
         };
         let outgoing = crate::aws::Outgoing {
             method: method.as_str(),
@@ -106,10 +116,29 @@ impl NativeTransport {
     /// transport failure.
     pub async fn send_once(&self, request: HttpRequest) -> Result<HttpResponse> {
         let builder = self.builder(&request)?;
-        let builder = match &request.body {
+        let builder = match request.body {
             Body::Empty => builder,
-            Body::Bytes { bytes, .. } => builder.body(bytes.clone()),
+            Body::Bytes { bytes, .. } => builder.body(bytes),
             Body::Multipart(fields) => builder.multipart(form(fields)?),
+            Body::Stream {
+                bytes,
+                content_length,
+                ..
+            } => {
+                // `reqwest` takes a stream of `Result<Bytes, E>` whose error is
+                // `Into<BoxError>`; the port's error is ours, so it is boxed.
+                // The stream is moved out, not cloned: it is consumed once.
+                let stream = bytes.map(|chunk| {
+                    chunk.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
+                        Box::new(error)
+                    })
+                });
+                let mut builder = builder.body(reqwest::Body::wrap_stream(stream));
+                if let Some(length) = content_length {
+                    builder = builder.header(reqwest::header::CONTENT_LENGTH, length);
+                }
+                builder
+            }
         };
         let response = builder.send().await.map_err(|error| transport(&error))?;
         let status = response.status();
@@ -131,6 +160,7 @@ impl NativeTransport {
             status: status.as_u16(),
             request_id: Self::request_id(response.headers()),
             retry_count: 0,
+            headers: headers_of(response.headers()),
         };
         Ok(HttpResponse {
             head,
@@ -162,8 +192,22 @@ impl HttpTransport for NativeTransport {
 /// The headers a provider names its request with, in the order they are tried.
 const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
 
+/// Every response header as the neutral type.
+///
+/// A header whose name or value is not representable is skipped rather than
+/// failing the response: the head is still a usable answer without it.
+pub(crate) fn headers_of(headers: &reqwest::header::HeaderMap) -> norte_types::Headers {
+    let mut out = norte_types::Headers::new();
+    for (name, value) in headers {
+        if let Ok(value) = value.to_str() {
+            let _ = out.append(name.as_str(), value);
+        }
+    }
+    out
+}
+
 /// The body of a multipart request.
-fn form(fields: &[MultipartField]) -> Result<reqwest::multipart::Form> {
+fn form(fields: Vec<MultipartField>) -> Result<reqwest::multipart::Form> {
     let mut form = reqwest::multipart::Form::new();
     for field in fields {
         form = match field {
@@ -182,7 +226,27 @@ fn form(fields: &[MultipartField]) -> Result<reqwest::multipart::Form> {
             } => {
                 let part = reqwest::multipart::Part::bytes(bytes.clone())
                     .file_name(filename.clone())
-                    .mime_str(mime)
+                    .mime_str(&mime)
+                    .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
+                form.part(name.clone(), part)
+            }
+            MultipartField::StreamedFile {
+                name,
+                filename,
+                mime,
+                bytes,
+            } => {
+                // A multipart part is assembled by `reqwest` from a body it can
+                // stream: the file is never held whole, only the chunk being
+                // written.
+                let stream = bytes.map(|chunk| {
+                    chunk.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
+                        Box::new(error)
+                    })
+                });
+                let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(stream))
+                    .file_name(filename.clone())
+                    .mime_str(&mime)
                     .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
                 form.part(name.clone(), part)
             }

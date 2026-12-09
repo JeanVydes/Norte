@@ -46,7 +46,7 @@ impl WasiHttpTransport {
     /// capability error for a multipart body, which this port has no boundary
     /// to assemble.
     pub async fn send_blocking(&self, request: HttpRequest) -> Result<HttpResponse> {
-        let mut url = request.profile.endpoint(&request.path)?;
+        let mut url = request.url()?;
         if let Some((name, value)) = request.profile.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
@@ -80,17 +80,24 @@ impl WasiHttpTransport {
                 request.accept.as_bytes().to_vec(),
             )))
             .chain(match &request.body {
-                Body::Bytes { content_type, .. } => {
+                Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
                     Some(("content-type".to_owned(), content_type.as_bytes().to_vec()))
                 }
                 Body::Empty | Body::Multipart(_) => None,
-            });
+            })
+            // Operation headers last, before authentication: they describe this
+            // request, and the signature covers them.
+            .chain(request.headers.iter().flat_map(|(name, values)| {
+                values
+                    .iter()
+                    .map(move |value| (name.as_str().to_owned(), value.as_bytes().to_vec()))
+            }));
         let mut headers: Vec<(String, Vec<u8>)> = headers.collect();
         // Authentication that covers the whole request is applied last, once
         // the method, the URL and the headers are final.
         let body_bytes = match &request.body {
             Body::Bytes { bytes, .. } => bytes.as_ref(),
-            Body::Empty | Body::Multipart(_) => &[],
+            Body::Empty | Body::Multipart(_) | Body::Stream { .. } => &[],
         };
         let outgoing = crate::aws::Outgoing {
             method: match request.method {
@@ -186,6 +193,7 @@ impl WasiHttpTransport {
             status,
             request_id,
             retry_count: 0,
+            headers: headers_of(&headers),
         };
         if !head.is_success() {
             // An error status is an answer, not a transport failure: its body
@@ -235,4 +243,19 @@ fn scheme(url: &url::Url) -> Scheme {
     } else {
         Scheme::Https
     }
+}
+
+/// Every response header as the neutral type.
+///
+/// A header whose name or value is not representable is skipped rather than
+/// failing the response: the head is still a usable answer without it.
+fn headers_of(headers: &types::Fields) -> norte_types::Headers {
+    let mut out = norte_types::Headers::new();
+    for (name, value) in headers.entries() {
+        // `entries` flattens the repeats: one pair per value, in order.
+        if let Ok(value) = String::from_utf8(value) {
+            let _ = out.append(name, value);
+        }
+    }
+    out
 }

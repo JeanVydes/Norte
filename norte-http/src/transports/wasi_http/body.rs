@@ -20,9 +20,9 @@ pub(super) fn write_body(body: &OutgoingBody, request: &Body) -> Result<()> {
     let bytes: &[u8] = match request {
         Body::Empty => &[],
         Body::Bytes { bytes, .. } => bytes.as_ref(),
-        Body::Multipart(_) => {
+        Body::Multipart(_) | Body::Stream { .. } => {
             return Err(transport(
-                "a multipart body: this port has no boundary to assemble it with",
+                "a body this port cannot write: it has no boundary to assemble a multipart one, and it writes bytes, not a stream",
             ));
         }
     };

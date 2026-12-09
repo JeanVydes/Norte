@@ -79,7 +79,7 @@ fn audio_format(media: &MediaPart) -> Result<AudioFormat> {
 fn file_block(media: &MediaPart) -> Result<ContentBlock> {
     let (file_data, file_id) = match &media.source {
         MediaSource::Inline(bytes) => (Some(data_url(media.mime.as_str(), bytes)), None),
-        MediaSource::ProviderFile(reference) => (None, Some(reference.file_id.clone())),
+        MediaSource::ProviderFile(reference) => (None, Some(reference.reference.id.clone())),
         _ => {
             return Err(Error::InvalidInput(
                 "openai chat: document must be inline bytes or a provider file".to_owned(),

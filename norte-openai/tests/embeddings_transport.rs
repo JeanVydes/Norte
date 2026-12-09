@@ -31,6 +31,7 @@ impl HttpTransport for Recorded {
                     status: 200,
                     request_id: Some("req-7".to_owned()),
                     retry_count: 0,
+                    headers: norte_http::Headers::new(),
                 },
                 body: stream,
             })

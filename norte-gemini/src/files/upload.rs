@@ -1,0 +1,163 @@
+//! The resumable upload protocol of the Gemini Files API.
+//!
+//! Two requests, as the API documents them. The start request states the
+//! length, the media type and the display name, and the answer carries the
+//! session `URL` in the `x-goog-upload-url` header. The second request sends the
+//! bytes to that `URL` with an offset and the `upload, finalize` command, and
+//! the answer is the File resource.
+//!
+//! The `URL` is a location the API hands out, not the configured endpoint, so
+//! the second request goes to it as given and carries no credential of the
+//! profile: a signed location is its own authorization, and repeating the API
+//! key to whatever host it names would leak it.
+
+use norte_core::{Error, FileSource, FileUploadRequest, Result};
+use norte_http::ported::read_json;
+use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, VendorProfile};
+
+/// A started upload: where to send the bytes, and what was announced.
+#[derive(Clone, Debug)]
+pub struct UploadProtocol {
+    /// The session `URL` the API answered with.
+    pub url: String,
+    /// The length announced at the start.
+    pub content_length: u64,
+    /// The media type announced at the start.
+    pub content_type: String,
+}
+
+impl UploadProtocol {
+    /// Opens a resumable session for `request`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidInput`] when the source's length is unknown, and
+    /// the transport's error when the start request fails or its answer
+    /// carries no session `URL`.
+    pub async fn start(
+        profile: &VendorProfile,
+        transport: &dyn HttpTransport,
+        request: FileUploadRequest,
+    ) -> Result<(Self, FileSource)> {
+        let content_length = request.source.len().ok_or_else(|| {
+            Error::InvalidInput(
+                "gemini files: a resumable upload needs the total length up front".to_owned(),
+            )
+        })?;
+        let content_type = request.mime.as_str().to_owned();
+        let body = serde_json::json!({ "file": { "displayName": request.filename } });
+        let source = request.source;
+        let request = HttpRequest::post_json(profile, &upload_root(profile), &body);
+        let request = request.with_headers([
+            ("X-Goog-Upload-Protocol".to_owned(), "resumable".to_owned()),
+            ("X-Goog-Upload-Command".to_owned(), "start".to_owned()),
+            (
+                "X-Goog-Upload-Header-Content-Length".to_owned(),
+                content_length.to_string(),
+            ),
+            (
+                "X-Goog-Upload-Header-Content-Type".to_owned(),
+                content_type.clone(),
+            ),
+        ])?;
+        let response = transport.send(request).await?;
+        let url = response
+            .head
+            .header("x-goog-upload-url")
+            .ok_or_else(|| {
+                Error::Codec("gemini files: the start answer carries no upload url".to_owned())
+            })?
+            .to_owned();
+        Ok((
+            Self {
+                url,
+                content_length,
+                content_type,
+            },
+            source,
+        ))
+    }
+
+    /// Sends the bytes and finalizes the upload, returning the File resource.
+    ///
+    /// The source is streamed, so memory depends on the chunks the source
+    /// produces and never on the file's size.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source's error when a chunk cannot be read, and the
+    /// transport's error when the upload request fails.
+    pub async fn send(
+        self,
+        profile: &VendorProfile,
+        transport: &dyn HttpTransport,
+        source: FileSource,
+    ) -> Result<serde_json::Value> {
+        // The upload URL is a location the API handed out, so the request is
+        // made with a profile that carries no credential and no vendor header.
+        let anonymous = VendorProfile::unauthenticated(profile.wire.clone(), &profile.base_url)?;
+        let stream: norte_types::ByteStream<norte_core::Error> = match source {
+            FileSource::Bytes(bytes) => {
+                Box::pin(futures_util::stream::once(async move { Ok(bytes) }))
+            }
+            FileSource::Stream(stream) => stream,
+            other => {
+                return Err(Error::InvalidInput(format!(
+                    "gemini files: a source this upload cannot send: {other:?}"
+                )));
+            }
+        };
+        let request = HttpRequest {
+            body: Body::Stream {
+                content_type: self.content_type,
+                bytes: stream,
+                content_length: Some(self.content_length),
+            },
+            ..HttpRequest::empty(&anonymous, HttpMethod::Post, self.url)
+        };
+        let request = request.with_headers([
+            ("X-Goog-Upload-Offset".to_owned(), "0".to_owned()),
+            (
+                "X-Goog-Upload-Command".to_owned(),
+                "upload, finalize".to_owned(),
+            ),
+        ])?;
+        let response = transport.send(request).await?;
+        read_json(response).await
+    }
+}
+
+/// The upload collection: the API root with its version segment kept and
+/// `upload` inserted before it.
+fn upload_root(profile: &VendorProfile) -> String {
+    let path = profile.base_url.path().trim_end_matches('/');
+    let (parent, version) = path.rsplit_once('/').unwrap_or(("", path));
+    let mut root = profile.base_url.clone();
+    root.set_path(&format!("{parent}/upload/{version}/files"));
+    root.set_query(None);
+    root.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use norte_core::ProviderId;
+    use norte_core::WireFamily;
+
+    fn profile() -> VendorProfile {
+        VendorProfile::new(
+            ProviderId::new("google").expect("provider"),
+            WireFamily::new("google.gemini").expect("wire"),
+            "https://generativelanguage.googleapis.com/v1beta",
+        )
+        .expect("profile")
+    }
+
+    #[test]
+    fn the_upload_root_is_a_sibling_of_the_api_root() {
+        assert_eq!(
+            upload_root(&profile()),
+            "https://generativelanguage.googleapis.com/upload/v1beta/files"
+        );
+    }
+}

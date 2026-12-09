@@ -22,7 +22,7 @@ fn image_block(media: &MediaPart) -> Result<ContentBlock> {
     let (image_url, file_id) = match &media.source {
         MediaSource::Inline(bytes) => (Some(data_url(media.mime.as_str(), bytes)), None),
         MediaSource::Url(url) => (Some(url.clone()), None),
-        MediaSource::ProviderFile(reference) => (None, Some(reference.file_id.clone())),
+        MediaSource::ProviderFile(reference) => (None, Some(reference.reference.id.clone())),
         _ => return Err(unresolved_media()),
     };
     Ok(ContentBlock::Input(InputBlock::InputImage {
@@ -35,7 +35,7 @@ fn file_block(media: &MediaPart) -> Result<ContentBlock> {
     let (file_data, file_url, file_id) = match &media.source {
         MediaSource::Inline(bytes) => (Some(data_url(media.mime.as_str(), bytes)), None, None),
         MediaSource::Url(url) => (None, Some(url.clone()), None),
-        MediaSource::ProviderFile(reference) => (None, None, Some(reference.file_id.clone())),
+        MediaSource::ProviderFile(reference) => (None, None, Some(reference.reference.id.clone())),
         _ => return Err(unresolved_media()),
     };
     Ok(ContentBlock::Input(InputBlock::InputFile {

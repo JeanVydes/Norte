@@ -6,7 +6,7 @@ use serde_json::Value;
 use norte_core::{Error, Result};
 
 use crate::port::{
-    HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
+    HttpHead, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
 };
 use crate::sse::SseStream;
 use crate::transport::TransportPolicy;
@@ -172,6 +172,12 @@ impl HttpClient {
                         .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
                     form.part(name, part)
                 }
+                MultipartField::StreamedFile { .. } => {
+                    return Err(Error::Unsupported {
+                        what: "a streamed multipart file".to_owned(),
+                        provider: profile.provider.clone(),
+                    });
+                }
             };
         }
         let builder = request(self, profile, Method::POST, path)?.multipart(form);
@@ -238,6 +244,7 @@ impl HttpClient {
                 status,
                 request_id,
                 retry_count,
+                headers: crate::transports::native::headers_of(response.headers()),
             },
             body: Box::pin(
                 response
@@ -253,36 +260,17 @@ impl HttpClient {
 }
 
 impl HttpTransport for HttpClient {
+    /// Sends the whole request through the native transport, which applies the
+    /// profile's auth and headers, the operation's headers and the body.
+    ///
+    /// It delegates instead of rebuilding the request: a port request carries
+    /// a body this client's ad-hoc methods do not model, and dropping it would
+    /// turn an upload into an empty `POST`.
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
         Box::pin(async move {
-            let profile = request.profile.clone();
-            let method = match request.method {
-                HttpMethod::Get => Method::GET,
-                HttpMethod::Post => Method::POST,
-                HttpMethod::Put => Method::PUT,
-                HttpMethod::Patch => Method::PATCH,
-                HttpMethod::Delete => Method::DELETE,
-            };
-            let opened = deadline(
-                self.policy.request_timeout,
-                self.send_retry(&profile, method, &request.path, None, &request.accept),
-            )
-            .await?;
-            let retry_count = opened.retry_count;
-            let response = opened.response;
-            let head = HttpHead {
-                status: response.status().as_u16(),
-                request_id: request_id(response.headers()),
-                retry_count,
-            };
-            Ok(HttpResponse {
-                head,
-                body: Box::pin(
-                    response
-                        .bytes_stream()
-                        .map(|chunk| chunk.map_err(|error| transport(&error))),
-                ),
-            })
+            crate::transports::native::NativeTransport::with_client(self.inner.clone())
+                .send_once(request)
+                .await
         })
     }
 }

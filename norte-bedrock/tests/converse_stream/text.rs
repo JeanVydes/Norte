@@ -112,6 +112,7 @@ async fn the_response_head_metadata_reaches_the_stream() -> Result<()> {
             status: 200,
             request_id: Some("req-42".to_owned()),
             retry_count: 2,
+            headers: norte_http::Headers::new(),
         },
         body: norte_http::ported::body_of(bytes(frames::STOP_END_TURN)?),
     };

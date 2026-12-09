@@ -9,7 +9,7 @@
 
 use futures_util::StreamExt;
 use norte_core::{ProviderId, WireFamily};
-use norte_http::port::{HttpHead, HttpRequest, HttpResponse, HttpTransport};
+use norte_http::port::{HttpRequest, HttpResponse, HttpTransport};
 use norte_http::transports::native::NativeTransport;
 use norte_http::{Endpoint, VendorProfile};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -82,14 +82,12 @@ async fn a_streamed_body_arrives_in_chunks() {
         .await
         .expect("send");
 
-    assert_eq!(
-        head,
-        HttpHead {
-            status: 200,
-            request_id: Some("req-42".to_owned()),
-            retry_count: 0,
-        }
-    );
+    assert_eq!(head.status, 200);
+    assert_eq!(head.request_id.as_deref(), Some("req-42"));
+    // The head carries every response header, so a transfer can read a
+    // location, a range or a disposition without a second call.
+    assert_eq!(head.header("Content-Type"), Some("text/event-stream"));
+    assert_eq!(head.header("X-Request-Id"), Some("req-42"));
     let chunks: Vec<_> = body.map(|chunk| chunk.expect("chunk")).collect().await;
     assert!(
         chunks.len() > 1,

@@ -7,8 +7,7 @@ pub mod chat;
 pub mod continuity;
 /// The embeddings surface, on its own wire.
 pub mod embeddings;
-/// The Files API, as a [`norte_core::ProviderFiles`] port.
-#[cfg(not(target_arch = "wasm32"))]
+/// The Files and Uploads APIs, as [`norte_core::ProviderFiles`] infrastructure.
 pub mod files;
 /// Helpers for reading and writing the wire bodies.
 pub mod json;
@@ -20,8 +19,7 @@ mod stream_shared;
 pub use chat::OpenAiChat;
 pub use continuity::OpenAiContinuity;
 pub use embeddings::OpenAiEmbeddings;
-#[cfg(not(target_arch = "wasm32"))]
-pub use files::OpenAiFiles;
+pub use files::{OpenAiFiles, OpenAiUploads, UploadSession};
 pub use presets::{
     openai_chat, openai_chat_profile, openai_embeddings, openai_embeddings_profile,
     openai_endpoints, openai_responses, openai_responses_profile, openrouter_profile,

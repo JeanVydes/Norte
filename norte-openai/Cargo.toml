@@ -27,6 +27,8 @@ chrono = { workspace = true }
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 base64 = { workspace = true }
+bytes = { workspace = true }
+norte-testing = { workspace = true }
 
 [features]
 fuzz = []

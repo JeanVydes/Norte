@@ -241,6 +241,7 @@ pub async fn list_models(
         path,
         body: crate::Body::Empty,
         accept: "application/json".to_owned(),
+        headers: norte_types::Headers::new(),
         timeout: None,
     };
     let response = transport.send(request).await?;

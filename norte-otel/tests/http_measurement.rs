@@ -119,6 +119,7 @@ async fn a_non_success_status_is_an_error_span_even_when_returned_as_ok() {
             status: 404,
             request_id: None,
             retry_count: 0,
+            headers: norte_http::Headers::new(),
         },
         chunks: vec![Ok(bytes::Bytes::from_static(b"not found"))],
     });

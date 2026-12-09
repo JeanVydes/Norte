@@ -33,7 +33,7 @@ async fn sent(
     Ok(scripted
         .requests()
         .first()
-        .map(|request| request.profile.headers.clone())
+        .map(|request| request.profile_headers.clone())
         .unwrap_or_default())
 }
 
@@ -110,7 +110,7 @@ async fn the_flags_of_the_span_are_the_written_ones() -> norte_core::Result<()> 
     let headers = scripted
         .requests()
         .first()
-        .map(|request| request.profile.headers.clone())
+        .map(|request| request.profile_headers.clone())
         .unwrap_or_default();
     let Some(traceparent) = headers.get("traceparent") else {
         return Err(norte_core::Error::Other("no traceparent".to_owned()));

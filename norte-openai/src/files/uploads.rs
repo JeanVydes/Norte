@@ -1,0 +1,204 @@
+//! The `OpenAI` Uploads API: a transfer in parts that ends in one File.
+//!
+//! It is separate from [`OpenAiFiles`](super::OpenAiFiles) on purpose. The
+//! upload resource has its own id, its own expiration and its own lifecycle;
+//! only `complete` turns it into a [`ProviderFileRef`]. A transport failure
+//! during any of these calls is ambiguous, because the provider may have
+//! accepted the request, so none of them is retried blindly.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use norte_core::{Error, FileMetadata, FileSource, MimeType, PartReader, ProviderFileRef, Result};
+use norte_http::ported::read_json;
+use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
+
+/// The largest part the Uploads API accepts.
+pub const MAX_PART_BYTES: usize = 64 * 1024 * 1024;
+
+/// A transfer in progress: an id that is not yet a file id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadSession {
+    /// The transfer's id, `upload_*`.
+    pub id: String,
+    /// The filename the completed file will carry.
+    pub filename: String,
+    /// The bytes the provider expects in total.
+    pub bytes: u64,
+    /// When the transfer stops being accepted.
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// The `OpenAI` Uploads API, over the shared transport.
+#[derive(Clone)]
+pub struct OpenAiUploads {
+    profile: VendorProfile,
+    transport: Arc<dyn HttpTransport>,
+}
+
+impl std::fmt::Debug for OpenAiUploads {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenAiUploads")
+            .field("profile", &self.profile)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenAiUploads {
+    /// An Uploads client against `profile`, sending through `transport`.
+    #[must_use]
+    pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
+        Self { profile, transport }
+    }
+
+    /// Starts a transfer of `bytes` named `filename`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the provider refuses the creation. A transport
+    /// failure here is ambiguous and is not retried.
+    pub async fn create(
+        &self,
+        filename: &str,
+        mime: &MimeType,
+        purpose: &str,
+        bytes: u64,
+    ) -> Result<UploadSession> {
+        let body = serde_json::json!({
+            "filename": filename,
+            "mime_type": mime.as_str(),
+            "purpose": purpose,
+            "bytes": bytes,
+        });
+        let request = HttpRequest::post_json(&self.profile, "uploads", &body);
+        let response = self.transport.send(request).await?;
+        let value = read_json(response).await?;
+        let id = value
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Codec("openai uploads: the transfer carries no id".to_owned()))?;
+        Ok(UploadSession {
+            id: id.to_owned(),
+            filename: filename.to_owned(),
+            bytes,
+            expires_at: value
+                .get("expires_at")
+                .and_then(serde_json::Value::as_i64)
+                .and_then(|seconds| DateTime::from_timestamp(seconds, 0)),
+        })
+    }
+
+    /// Adds one part and returns the id that names it in `complete`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the part is larger than [`MAX_PART_BYTES`] or the
+    /// provider refuses it.
+    pub async fn add_part(&self, session: &UploadSession, bytes: Vec<u8>) -> Result<String> {
+        if bytes.len() > MAX_PART_BYTES {
+            return Err(Error::LimitExceeded {
+                what: "upload part".to_owned(),
+                limit: MAX_PART_BYTES,
+            });
+        }
+        let path = format!("uploads/{}/parts", session.id);
+        let fields = vec![MultipartField::File {
+            name: "data".to_owned(),
+            filename: session.filename.clone(),
+            mime: "application/octet-stream".to_owned(),
+            bytes,
+        }];
+        let mut request = HttpRequest::empty(&self.profile, HttpMethod::Post, path);
+        request.body = Body::Multipart(fields);
+        let response = self.transport.send(request).await?;
+        let value = read_json(response).await?;
+        value
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| Error::Codec("openai uploads: the part carries no id".to_owned()))
+    }
+
+    /// Finishes the transfer and returns the file it produced.
+    ///
+    /// `part_ids` is ordered: the provider concatenates the parts in this
+    /// order, not in the order they were sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the provider refuses the completion. It is not
+    /// idempotent and is not retried blindly.
+    pub async fn complete(
+        &self,
+        session: &UploadSession,
+        part_ids: &[String],
+    ) -> Result<FileMetadata> {
+        let path = format!("uploads/{}/complete", session.id);
+        let body = serde_json::json!({ "part_ids": part_ids });
+        let request = HttpRequest::post_json(&self.profile, &path, &body);
+        let response = self.transport.send(request).await?;
+        let value = read_json(response).await?;
+        let file = value.get("file").unwrap_or(&value);
+        let id = file
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Codec("openai uploads: no file in the completion".to_owned()))?;
+        let mut metadata =
+            FileMetadata::new(ProviderFileRef::new(self.profile.provider.clone(), id));
+        metadata.filename = file
+            .get("filename")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned);
+        metadata.size_bytes = file.get("bytes").and_then(serde_json::Value::as_u64);
+        metadata.purpose = file
+            .get("purpose")
+            .and_then(serde_json::Value::as_str)
+            .map(ToOwned::to_owned);
+        Ok(metadata)
+    }
+
+    /// Cancels a transfer that has not been completed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the provider refuses the cancellation.
+    pub async fn cancel(&self, session: &UploadSession) -> Result<()> {
+        let path = format!("uploads/{}/cancel", session.id);
+        let request = HttpRequest::empty(&self.profile, HttpMethod::Post, path);
+        self.transport.send(request).await?;
+        Ok(())
+    }
+
+    /// Uploads `source` by parts and completes it, returning the file.
+    ///
+    /// Memory stays bounded by one part, never by the file: each part is read
+    /// from the source, sent, and dropped before the next is read. The source
+    /// must know its length, because `create` states the total up front.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source cannot be read or the provider refuses
+    /// any step. A failure after `create` leaves the transfer to expire on its
+    /// own: it is reported, not silently cancelled, because cancelling would
+    /// hide that the caller may still be able to complete it.
+    pub async fn upload(
+        &self,
+        filename: &str,
+        mime: &MimeType,
+        purpose: &str,
+        source: FileSource,
+    ) -> Result<FileMetadata> {
+        let length = source.len().ok_or_else(|| {
+            Error::InvalidInput(
+                "openai uploads: the transfer needs the total length up front".to_owned(),
+            )
+        })?;
+        let session = self.create(filename, mime, purpose, length).await?;
+        let mut parts = PartReader::new(source, MAX_PART_BYTES)?;
+        let mut part_ids = Vec::new();
+        while let Some(part) = parts.next_part().await? {
+            part_ids.push(self.add_part(&session, part).await?);
+        }
+        self.complete(&session, &part_ids).await
+    }
+}

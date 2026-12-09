@@ -1,5 +1,11 @@
+//! The media seam, and the part of the file lifecycle media needs.
+//!
+//! [`MediaAdapter`] is the only contract here. The provider-file capability it
+//! used to share this module with now lives in [`crate::files`], so a consumer
+//! that has nothing to do with media can use it.
+
 use crate::blob::BlobStore;
-use crate::domain::media::{MediaKind, MediaPart, MimeType, ProviderFileRef};
+use crate::domain::media::MediaPart;
 use crate::error::Result;
 
 /// The seam where media meets a vendor wire format.
@@ -26,34 +32,4 @@ pub trait MediaAdapter: Send + Sync {
     /// Returns an error when a part cannot be rebuilt, for example an expired
     /// vendor reference whose blob is gone (FR-PART-4).
     async fn resolve(&self, part: MediaPart, blobs: &dyn BlobStore) -> Result<MediaPart>;
-}
-
-/// The vendor half of the `ProviderFile` lifecycle (FR-PART-4, FR-PART-5).
-///
-/// A wire adapter implements it: [`download`](ProviderFiles::download) fetches a
-/// vendor file's bytes so an output reference can be durable-ized into the blob
-/// store, and [`upload`](ProviderFiles::upload) stores bytes and returns a fresh
-/// reference so an expired one can be revived from its blob. Implementations
-/// must be deterministic for the same bytes so the reconstructed prefix stays
-/// stable (FR-RECON-3, FR-RECON-4).
-#[async_trait::async_trait]
-pub trait ProviderFiles: Send + Sync {
-    /// Downloads the bytes a vendor file reference points at.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be fetched.
-    async fn download(&self, reference: &ProviderFileRef) -> Result<Vec<u8>>;
-
-    /// Uploads bytes and returns a fresh vendor file reference.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be uploaded.
-    async fn upload(
-        &self,
-        kind: MediaKind,
-        mime: &MimeType,
-        bytes: &[u8],
-    ) -> Result<ProviderFileRef>;
 }

@@ -1,60 +1,72 @@
 //! The `Google` Gemini Files API, as a [provider-file port](norte_core::ProviderFiles).
+//!
+//! Three references are kept apart, because the API gives them different
+//! meanings: `name` is the administrative identifier (`files/abc`), `uri` is
+//! what a generation request refers to, and `downloadUri` is where the content
+//! can be read when the API offers one. Collapsing them into one string loses
+//! which of them a stored reference holds and what may be done with it.
+//!
+//! Uploading uses the resumable protocol the API documents: a start request
+//! with the length and media type answers an upload `URL` in a header, and the
+//! bytes are then sent to it with an offset and a command.
+
+mod upload;
+
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use norte_core::{BlobId, Error, MediaKind, MimeType, ProviderFileRef, ProviderFiles, Result};
-use norte_http::{HttpClient, MultipartField, VendorProfile};
+use norte_core::{
+    ChecksumAlgorithm, Error, FileCapabilities, FileChecksum, FileCursor, FileDeleteResult,
+    FileDownload, FileListRequest, FileMetadata, FileOperation, FilePage, FileState,
+    FileUploadRequest, MimeType, ProviderFileRef, ProviderFiles, Result, UploadMode,
+};
+use norte_http::ported::read_json;
+use norte_http::{HttpMethod, HttpRequest, HttpTransport, VendorProfile};
 
-/// Path appended to the derived upload root, for a single-shot upload.
-const UPLOAD_PATH: &str = "files?uploadType=multipart";
-/// Suffix, including the download root, that names a stored file's bytes.
-const DOWNLOAD_SUFFIX: &str = ":download?alt=media";
+pub use upload::UploadProtocol;
+
+/// Path of the Files collection, relative to the profile's base `URL`.
+const COLLECTION: &str = "files";
 
 /// The `Google` Gemini Files API as a [provider-file port](norte_core::ProviderFiles).
 ///
-/// Uploads bytes through the Files API's single-shot `uploadType=multipart`
-/// path and fetches them back with `files/{id}:download?alt=media`. Like the
-/// other ports it is not part of the request path: the host attaches it to
-/// [`GeminiMedia`](crate::GeminiMedia) with `with_provider_files`.
-///
-/// `Gemini` stores uploaded files for 48 hours and reports the deadline as
-/// `expirationTime`, which becomes the reference's `expires_at` so the engine
-/// re-uploads from the fallback blob before it lapses. As on the other
-/// vendors, only files the service *generated* are downloadable —
-/// [`download`](norte_core::ProviderFiles::download) of an uploaded reference is refused
-/// server-side.
-///
-/// The port assumes the profile's base `URL` ends in the API version segment,
-/// `.../v1beta`, the shape the [`gemini_profile`](crate::presets::gemini_profile)
-/// preset fixes: the upload and download roots are siblings of it, `.../upload/v1beta`
-/// and `.../download/v1beta`.
+/// The profile's base `URL` is the API root, `.../v1beta`, the shape the
+/// [`gemini_profile`](crate::presets::gemini_profile) preset fixes. Uploads
+/// start at `.../upload/v1beta/files`, which the start request derives from it.
 #[derive(Clone)]
 pub struct GeminiFiles {
     profile: VendorProfile,
-    upload: VendorProfile,
-    download: VendorProfile,
-    client: HttpClient,
+    transport: Arc<dyn HttpTransport>,
+    capabilities: FileCapabilities,
+}
+
+impl std::fmt::Debug for GeminiFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeminiFiles")
+            .field("profile", &self.profile)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GeminiFiles {
-    /// A Files port against `profile`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the default `HTTP` client cannot be built.
-    pub fn new(profile: VendorProfile) -> Result<Self> {
-        Ok(Self {
-            upload: shifted(&profile, "upload"),
-            download: shifted(&profile, "download"),
-            profile,
-            client: HttpClient::new()?,
-        })
-    }
-
-    /// Uses an existing transport instead of building one.
+    /// A Files port against `profile`, sending through `transport`.
     #[must_use]
-    pub fn with_client(mut self, client: HttpClient) -> Self {
-        self.client = client;
-        self
+    pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
+        Self {
+            profile,
+            transport,
+            capabilities: FileCapabilities::new()
+                .with_operations([
+                    FileOperation::Upload,
+                    FileOperation::Download,
+                    FileOperation::Retrieve,
+                    FileOperation::List,
+                    FileOperation::Delete,
+                ])
+                .with_upload_modes([UploadMode::ResumableSession])
+                .with_limits(None, None, None)
+                .with_features(true, false, false),
+        }
     }
 
     /// The profile this port sends through.
@@ -62,214 +74,181 @@ impl GeminiFiles {
     pub fn profile(&self) -> &VendorProfile {
         &self.profile
     }
+
+    /// One provider file object, as the API reports it.
+    fn metadata_of(&self, value: &serde_json::Value) -> Result<FileMetadata> {
+        // An upload answer nests the resource under `file`; a get or list
+        // answer is the resource itself.
+        let file = value.get("file").unwrap_or(value);
+        let id = file
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Codec("gemini files: the response carries no name".to_owned()))?;
+        let mut metadata =
+            FileMetadata::new(ProviderFileRef::new(self.profile.provider.clone(), id));
+        metadata.filename = string(file, "displayName");
+        metadata.mime = string(file, "mimeType").and_then(|mime| MimeType::new(mime).ok());
+        // `sizeBytes` is a decimal string in this API, not a number.
+        metadata.size_bytes = file
+            .get("sizeBytes")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| value.parse().ok());
+        metadata.created_at = rfc3339(file, "createTime");
+        metadata.updated_at = rfc3339(file, "updateTime");
+        metadata.expires_at = rfc3339(file, "expirationTime");
+        metadata.state = string(file, "state").map(|state| match state.as_str() {
+            "PROCESSING" => FileState::Processing,
+            "ACTIVE" => FileState::Ready,
+            "FAILED" => FileState::Failed,
+            other => FileState::Unknown(other.to_owned()),
+        });
+        metadata.origin = string(file, "source").and_then(|source| match source.as_str() {
+            "UPLOADED" => Some(norte_core::FileOrigin::Uploaded),
+            "GENERATED" => Some(norte_core::FileOrigin::Generated),
+            "REGISTERED" => Some(norte_core::FileOrigin::Registered),
+            _ => None,
+        });
+        metadata.checksum = string(file, "sha256Hash").map(|value| FileChecksum {
+            algorithm: ChecksumAlgorithm::Sha256,
+            value,
+        });
+        // The URI a generation request refers to, and the download location
+        // when the API offers one, are kept under their own keys: neither is
+        // the administrative name, and inferring one from the other is what
+        // this module exists to avoid.
+        for key in ["uri", "downloadUri"] {
+            if let Some(uri) = string(file, key) {
+                metadata
+                    .extensions
+                    .insert(key.to_owned(), serde_json::Value::from(uri));
+            }
+        }
+        Ok(metadata)
+    }
+}
+
+fn string(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(ToOwned::to_owned)
+}
+
+fn rfc3339(value: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.with_timezone(&Utc))
 }
 
 #[async_trait::async_trait]
 impl ProviderFiles for GeminiFiles {
-    async fn download(&self, reference: &ProviderFileRef) -> Result<Vec<u8>> {
-        let path = format!("{}{DOWNLOAD_SUFFIX}", resource_name(&reference.file_id));
-        self.client.send_get_bytes(&self.download, &path).await
+    fn capabilities(&self) -> &FileCapabilities {
+        &self.capabilities
     }
 
-    async fn upload(
-        &self,
-        kind: MediaKind,
-        mime: &MimeType,
-        bytes: &[u8],
-    ) -> Result<ProviderFileRef> {
-        let name = filename(kind, mime);
-        let metadata = serde_json::json!({ "file": { "displayName": name } });
-        let fields = vec![
-            MultipartField::Json {
-                name: "metadata".to_owned(),
-                value: metadata.to_string(),
-            },
-            MultipartField::File {
-                name: "file".to_owned(),
-                filename: name,
-                mime: mime.as_str().to_owned(),
-                bytes: bytes.to_vec(),
-            },
-        ];
-        let body = self
-            .client
-            .send_post_multipart(&self.upload, UPLOAD_PATH, fields)
+    async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
+        self.capabilities
+            .check(FileOperation::Upload, &self.profile.provider)?;
+        // The start request consumes the request and hands the source back:
+        // nothing that is not `Sync` is held across the await.
+        let (protocol, source) =
+            UploadProtocol::start(&self.profile, self.transport.as_ref(), request).await?;
+        let value = protocol
+            .send(&self.profile, self.transport.as_ref(), source)
             .await?;
-        let file = body.get("file").unwrap_or(&body);
-        let uri = file
-            .get("uri")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| Error::Codec("gemini files: the response carries no uri".to_owned()))?;
-        let expires_at = file
-            .get("expirationTime")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&Utc));
-        Ok(ProviderFileRef {
-            // The `generateContent` wire puts `file_id` straight into
-            // `fileData.fileUri`, so for `Gemini` the reference holds the full
-            // file `URI`, not a bare id.
-            provider: self.profile.provider.clone(),
-            file_id: uri.to_owned(),
-            expires_at,
-            blob: Some(BlobId::of(bytes)),
+        self.metadata_of(&value)
+    }
+
+    async fn download(&self, reference: &ProviderFileRef) -> Result<FileDownload> {
+        self.capabilities
+            .check(FileOperation::Download, &self.profile.provider)?;
+        // The administrative name addresses the resource; `alt=media` asks for
+        // its bytes rather than its metadata.
+        let path = format!("{}?alt=media", reference.id);
+        let request = HttpRequest::empty(&self.profile, HttpMethod::Get, path);
+        let response = self.transport.send(request).await?;
+        let head = response.head;
+        Ok(FileDownload {
+            content_length: head
+                .header("content-length")
+                .and_then(|value| value.parse().ok()),
+            mime: head
+                .header("content-type")
+                .and_then(|value| MimeType::new(value).ok()),
+            headers: head.headers,
+            body: response.body,
         })
     }
-}
 
-/// A profile like `profile` but rooted at `.../{segment}/v1beta` instead of
-/// `.../v1beta`: the Files API's upload and download roots are siblings of the
-/// model base, keeping the version segment.
-fn shifted(profile: &VendorProfile, segment: &str) -> VendorProfile {
-    let path = profile.base_url.path().trim_end_matches('/');
-    let (parent, version) = path.rsplit_once('/').unwrap_or(("", path));
-    let mut shifted = profile.clone();
-    shifted
-        .base_url
-        .set_path(&format!("{parent}/{segment}/{version}"));
-    shifted
-}
-
-/// The Files API resource name, `files/{id}`, from whatever a reference holds:
-/// a bare id, the full file `URI`, or the name itself.
-fn resource_name(file_id: &str) -> String {
-    let id = file_id
-        .split('/')
-        .next_back()
-        .filter(|segment| !segment.is_empty())
-        .unwrap_or(file_id);
-    format!("files/{id}")
-}
-
-/// The display name the vendor records and echoes back in its metadata.
-fn filename(kind: MediaKind, mime: &MimeType) -> String {
-    let extension = mime
-        .as_str()
-        .split_once('/')
-        .map_or("bin", |(_, subtype)| subtype);
-    let stem = match kind {
-        MediaKind::Image => "image",
-        MediaKind::Audio => "audio",
-        MediaKind::Video => "video",
-        MediaKind::Document => "document",
-        _ => "file",
-    };
-    format!("{stem}.{extension}")
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::TcpListener;
-
-    use norte_core::{ProviderId, WireFamily};
-
-    use super::*;
-
-    fn profile(base: &str) -> VendorProfile {
-        VendorProfile::new(
-            ProviderId::new("google").expect("provider"),
-            WireFamily::new("google.gemini").expect("wire"),
-            base,
-        )
-        .expect("profile")
+    async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
+        self.capabilities
+            .check(FileOperation::Retrieve, &self.profile.provider)?;
+        let request = HttpRequest::empty(&self.profile, HttpMethod::Get, reference.id.clone());
+        let response = self.transport.send(request).await?;
+        let body = read_json(response).await?;
+        self.metadata_of(&body)
     }
 
-    fn mime(value: &str) -> MimeType {
-        MimeType::new(value).expect("mime")
-    }
-
-    #[test]
-    fn the_files_roots_are_siblings_of_the_model_base() {
-        let base = profile("https://example.test/v1beta");
-        assert_eq!(
-            shifted(&base, "upload").base_url.as_str(),
-            "https://example.test/upload/v1beta"
-        );
-        assert_eq!(
-            shifted(&base, "download").base_url.as_str(),
-            "https://example.test/download/v1beta"
-        );
-    }
-
-    #[test]
-    fn a_resource_name_is_derived_from_a_uri_or_id() {
-        assert_eq!(
-            resource_name("https://example.test/v1beta/files/abc"),
-            "files/abc"
-        );
-        assert_eq!(resource_name("files/abc"), "files/abc");
-        assert_eq!(resource_name("abc"), "files/abc");
-    }
-
-    #[tokio::test]
-    async fn a_file_round_trips_through_the_files_api() {
-        let base = format!("{}/v1beta", serve(route));
-        let files = GeminiFiles::new(profile(&base)).expect("files");
-        let reference = files
-            .upload(MediaKind::Audio, &mime("audio/mpeg"), b"clip")
-            .await
-            .expect("upload");
-        assert_eq!(reference.file_id, "https://example.test/v1beta/files/abc");
-        assert_eq!(reference.provider.as_str(), "google");
-        assert_eq!(reference.blob, Some(BlobId::of(b"clip")));
-        assert!(reference.expires_at.is_some());
-        let bytes = files.download(&reference).await.expect("download");
-        assert_eq!(bytes, b"clip");
-    }
-
-    /// See the sibling test in `norte-openai`: it answers only the derived
-    /// upload and download routes, and only for a metadata-plus-file body.
-    fn serve(route: fn(&str, &[u8]) -> (&'static str, Vec<u8>)) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let address = listener.local_addr().expect("addr");
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-                let mut line = String::new();
-                let _ = reader.read_line(&mut line);
-                let mut length = 0usize;
-                loop {
-                    let mut header = String::new();
-                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
-                        break;
-                    }
-                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:")
-                    {
-                        length = value.trim().parse().unwrap_or(0);
-                    }
-                }
-                let mut body = vec![0u8; length];
-                let _ = reader.read_exact(&mut body);
-                let (status, body) = route(&line, &body);
-                let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(&body);
-                let _ = stream.flush();
+    async fn list(&self, request: FileListRequest) -> Result<FilePage> {
+        self.capabilities
+            .check(FileOperation::List, &self.profile.provider)?;
+        // The filter is not applied to one page locally: a page holds ten
+        // entries of the whole collection, so filtering it would silently hide
+        // files that a later page holds.
+        if request.purpose.is_some() {
+            return Err(Error::Unsupported {
+                what: "a purpose filter on a gemini file listing".to_owned(),
+                provider: self.profile.provider.clone(),
+            });
+        }
+        let mut path = COLLECTION.to_owned();
+        let mut separator = '?';
+        for (name, value) in [
+            ("pageSize", request.limit.map(|limit| limit.to_string())),
+            (
+                "pageToken",
+                request.cursor.as_ref().map(|c| c.as_str().to_owned()),
+            ),
+        ] {
+            if let Some(value) = value {
+                path.push(separator);
+                path.push_str(name);
+                path.push('=');
+                path.push_str(&value);
+                separator = '&';
             }
-        });
-        format!("http://{address}")
+        }
+        let response = self
+            .transport
+            .send(HttpRequest::empty(&self.profile, HttpMethod::Get, path))
+            .await?;
+        let body = read_json(response).await?;
+        let files = body
+            .get("files")
+            .and_then(serde_json::Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| self.metadata_of(entry).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let next_cursor = body
+            .get("nextPageToken")
+            .and_then(serde_json::Value::as_str)
+            .map(FileCursor::new);
+        Ok(FilePage::new(files, next_cursor))
     }
 
-    fn route(line: &str, body: &[u8]) -> (&'static str, Vec<u8>) {
-        if line.starts_with("POST /upload/v1beta/files") {
-            let body = String::from_utf8_lossy(body);
-            return if body.contains("name=\"metadata\"") && body.contains("name=\"file\"") {
-                (
-                    "200 OK",
-                    br#"{"file":{"name":"files/abc","uri":"https://example.test/v1beta/files/abc","expirationTime":"2026-01-01T00:00:00Z"}}"#.to_vec(),
-                )
-            } else {
-                ("400 Bad Request", b"{}".to_vec())
-            };
-        }
-        if line.starts_with("GET /download/v1beta/files/abc:download") {
-            return ("200 OK", b"clip".to_vec());
-        }
-        ("404 Not Found", b"{}".to_vec())
+    async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
+        self.capabilities
+            .check(FileOperation::Delete, &self.profile.provider)?;
+        let request = HttpRequest::empty(&self.profile, HttpMethod::Delete, reference.id.clone());
+        self.transport.send(request).await?;
+        // The API answers a deletion with an empty body: the head's success is
+        // the confirmation, and nothing more is claimed.
+        Ok(FileDeleteResult::new(reference.clone(), true))
     }
 }

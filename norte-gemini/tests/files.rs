@@ -109,6 +109,34 @@ async fn an_upload_uses_the_resumable_protocol() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_declined_start_returns_the_provider_status() -> Result<()> {
+    let server = Server::start(vec![Answer::status("400 Bad Request")]);
+    let result = files(&server.base)?
+        .upload(FileUploadRequest::new(
+            "clip.mp3",
+            mime()?,
+            FileSource::empty(),
+        ))
+        .await;
+    assert!(matches!(result, Err(norte_core::Error::Provider(error)) if error.status == Some(400)));
+    assert_eq!(server.one().header("x-goog-upload-command"), Some("start"));
+    Ok(())
+}
+
+#[test]
+fn upload_protocol_debug_shows_metadata_but_not_the_location() {
+    let protocol = norte_gemini::files::UploadProtocol {
+        url: "https://example.invalid/fixture-location".to_owned(),
+        content_length: 5,
+        content_type: "audio/mpeg".to_owned(),
+    };
+    for debug in [format!("{protocol:?}"), format!("{protocol:#?}")] {
+        assert!(debug.contains("content_length") && debug.contains("audio/mpeg"));
+        assert!(!debug.contains("example.invalid") && !debug.contains("fixture-location"));
+    }
+}
+
 /// The identity fields are kept apart: `name` is the reference, while `uri` and
 /// `downloadUri` stay under their own keys.
 #[tokio::test]

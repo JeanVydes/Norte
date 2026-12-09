@@ -85,6 +85,38 @@ impl WasiHttpTransport {
                 }
                 Body::Empty | Body::Multipart(_) => None,
             });
+        let mut headers: Vec<(String, Vec<u8>)> = headers.collect();
+        // Authentication that covers the whole request is applied last, once
+        // the method, the URL and the headers are final.
+        let body_bytes = match &request.body {
+            Body::Bytes { bytes, .. } => bytes.as_ref(),
+            Body::Empty | Body::Multipart(_) => &[],
+        };
+        let outgoing = crate::aws::Outgoing {
+            method: match request.method {
+                HttpMethod::Get => "GET",
+                HttpMethod::Post => "POST",
+                HttpMethod::Put => "PUT",
+                HttpMethod::Patch => "PATCH",
+                HttpMethod::Delete => "DELETE",
+            },
+            url: &url,
+            headers: headers
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.to_lowercase(),
+                        String::from_utf8_lossy(value).into_owned(),
+                    )
+                })
+                .collect(),
+            body: body_bytes,
+        };
+        for (name, value) in
+            crate::aws::apply_auth(&request.profile, &outgoing, chrono::Utc::now())?
+        {
+            headers.push((name, value.into_bytes()));
+        }
         for (name, value) in headers {
             fields
                 .append(&name, &value)

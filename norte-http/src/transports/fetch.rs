@@ -29,6 +29,14 @@ use helpers::{js, method, stream_of};
 /// The headers a provider names its request with, in the order they are tried.
 const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
 
+/// The host header value of `url`: the authority, port included when it has one.
+fn host_of(url: &url::Url) -> String {
+    match url.port() {
+        Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
+        None => url.host_str().unwrap_or_default().to_owned(),
+    }
+}
+
 /// The browser transport: one `fetch` per request.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FetchTransport;
@@ -98,6 +106,38 @@ impl FetchTransport {
                     "a multipart body through fetch: the browser sets the boundary".to_owned(),
                 ));
             }
+        }
+        // Authentication that covers the whole request is applied last, once
+        // the method, the URL and the headers are final: a signature computed
+        // before the body or a header was set would cover another request.
+        let body = match &request.body {
+            Body::Bytes { bytes, .. } => bytes.as_ref(),
+            Body::Empty | Body::Multipart(_) => &[],
+        };
+        let mut sent: Vec<(String, String)> = vec![
+            ("accept".to_owned(), request.accept.clone()),
+            ("host".to_owned(), host_of(&url)),
+        ];
+        sent.extend(
+            request
+                .profile
+                .headers
+                .iter()
+                .map(|(name, value)| (name.to_lowercase(), value.clone())),
+        );
+        if let Body::Bytes { content_type, .. } = &request.body {
+            sent.push(("content-type".to_owned(), content_type.clone()));
+        }
+        let outgoing = crate::aws::Outgoing {
+            method: method(request.method),
+            url: &url,
+            headers: sent,
+            body,
+        };
+        for (name, value) in
+            crate::aws::apply_auth(&request.profile, &outgoing, chrono::Utc::now())?
+        {
+            headers.set(&name, &value).map_err(js)?;
         }
         Request::new_with_str_and_init(url.as_str(), &init).map_err(js)
     }

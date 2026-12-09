@@ -101,3 +101,29 @@ fn preset_header_and_credential_contracts_are_checked_at_binding() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn host_replaces_a_public_preset_header_before_transport_preparation() -> Result<()> {
+    let surface = WirePreset::new(
+        "custom".parse()?,
+        "wire".parse()?,
+        "https://example.invalid",
+        &[],
+    )?
+    .with_public_header("X-Title", "preset")?;
+    let bound = surface
+        .profile(AuthScheme::bearer("fixture"))?
+        .with_header("x-title", "host")
+        .with_header("aUtHoRiZaTiOn", "not-the-bound-credential");
+    let mut req = crate::HttpRequest::on(&bound, crate::HttpMethod::Get, "resource")?;
+    req.headers.append("x-tag", "first")?;
+    req.headers.append("X-Tag", "second")?;
+    let outbound = crate::prepared::Prepared::new(req)?;
+    assert_eq!(outbound.headers.get_all("X-TITLE"), &["host"]);
+    assert_eq!(outbound.headers.get_all("x-tag"), &["first", "second"]);
+    assert_eq!(
+        outbound.headers.get_all("Authorization"),
+        &["Bearer fixture"]
+    );
+    Ok(())
+}

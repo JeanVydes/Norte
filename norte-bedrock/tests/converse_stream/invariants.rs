@@ -272,6 +272,38 @@ async fn a_block_that_closed_gives_its_bytes_back() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_redacted_block_over_the_limit_is_refused() -> Result<()> {
+    let limits = StreamLimits {
+        max_part_bytes: 1024,
+        ..StreamLimits::default()
+    };
+    let (_, error) = decoded_with(invariants::REDACTED_OVER_LIMIT, &limits).await?;
+    let error = error.expect("the redacted bytes are bounded");
+    assert!(matches!(error, Error::LimitExceeded { .. }), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tool_call_open_at_the_stop_is_not_complete() -> Result<()> {
+    let (events, error) =
+        decoded_with(invariants::TOOL_OPEN_AT_STOP, &StreamLimits::default()).await?;
+    assert!(error.is_none(), "{error:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::Finish(FinishReason::Length))),
+        "the wire said the length, not a tool"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallDone { .. })),
+        "the call has no complete arguments, so it is not done"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn many_open_blocks_stay_open_until_the_budget_says_no() -> Result<()> {
     // The same blocks without their stops are held together, so the count is
     // what refuses them, not the bytes.
@@ -283,4 +315,30 @@ async fn many_open_blocks_stay_open_until_the_budget_says_no() -> Result<()> {
     let error = error.expect("the block count is bounded");
     assert!(matches!(error, Error::LimitExceeded { .. }), "{error}");
     Ok(())
+}
+
+#[test]
+fn a_continuity_token_debug_names_lengths_and_never_its_payload() {
+    // The token holds signed reasoning and redacted bytes; what a log may
+    // hold is the family, the scope and the lengths.
+    let payload = norte_bedrock::BedrockContinuityPayload::Reasoning {
+        text: Some("private reasoning".to_owned()),
+        signature: Some("signature-value".to_owned()),
+        redacted: Some("YWI=".to_owned()),
+    };
+    let continuity = norte_bedrock::BedrockContinuity::new(
+        norte_core::WireFamily::new(norte_bedrock::WIRE_CONVERSE).expect("family"),
+        adapter().expect("adapter").reference().clone(),
+    );
+    let fragment = continuity
+        .fragment(&payload, norte_core::ContinuitySemantics::Replace)
+        .expect("fragment");
+    let debug = format!("{fragment:?}");
+    assert!(!debug.contains("signature-value"), "{debug}");
+    assert!(!debug.contains("private reasoning"), "{debug}");
+    assert!(!debug.contains("YWI="), "{debug}");
+    let token = continuity.merge(None, fragment).expect("token");
+    let debug = format!("{token:?}");
+    assert!(!debug.contains("signature-value"), "{debug}");
+    assert!(!debug.contains("private reasoning"), "{debug}");
 }

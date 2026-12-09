@@ -113,6 +113,20 @@ impl CapabilitiesBuilder {
         self
     }
 
+    /// Declares an execution mode for one independent inference operation.
+    #[must_use]
+    pub fn operation(
+        mut self,
+        operation: crate::operation::InferenceOperation,
+        support: crate::operation::OperationSupport,
+    ) -> Self {
+        let modes = self.capabilities.operations.entry(operation).or_default();
+        if !modes.contains(&support) {
+            modes.push(support);
+        }
+        self
+    }
+
     /// Finishes the descriptor.
     #[must_use]
     pub fn build(self) -> Capabilities {

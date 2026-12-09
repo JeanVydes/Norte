@@ -238,8 +238,6 @@ pub enum Feature {
     ParallelToolCalls,
     /// The host can force a tool call.
     ForcedToolChoice,
-    /// The provider offers a batch endpoint.
-    Batch,
     /// Token-level log probabilities (`top_logprobs`) for a turn.
     Logprobs,
 }

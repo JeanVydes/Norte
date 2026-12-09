@@ -15,6 +15,13 @@ use crate::model::ToolChoice;
 pub struct Capabilities {
     /// What the model accepts and produces, with the host's limits.
     pub modalities: ModalityCapabilities,
+    /// Additional operations explicitly configured for this model. Parameters
+    /// specific to a wire are validated by its executable port.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub operations: std::collections::BTreeMap<
+        crate::operation::InferenceOperation,
+        Vec<crate::operation::OperationSupport>,
+    >,
     /// Known generation parameters; an incomplete list leaves others unknown.
     #[serde(default)]
     pub generation: GenerationSupport,

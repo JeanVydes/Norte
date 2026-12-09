@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = "`Norte` core: the domain model, the streaming pipeline, capabilities, and the contracts a provider or an adapter implements."]
 
+pub mod assessment;
 pub mod audio_inference;
 pub mod batch;
 pub mod classification;

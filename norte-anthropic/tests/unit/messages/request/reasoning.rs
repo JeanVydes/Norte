@@ -123,15 +123,21 @@ fn a_disabled_request_on_a_non_disableable_model_is_an_error() {
 }
 
 #[test]
-fn a_count_request_omits_the_reasoning_controls() {
+fn counting_preserves_the_same_budget_effort_and_schema_as_generation() {
     for reasoning in [
         ReasoningRequest::Effort(ReasoningEffort::Max),
         ReasoningRequest::Budget(4096),
     ] {
         let mut request = ModelRequest::new(model(), vec![Message::user("hi")]);
         request.reasoning = reasoning;
-        let body = build_count(&model(), &continuity(), &request).expect("build");
-        assert!(body.get("output_config").is_none());
-        assert!(body.get("thinking").is_none());
+        request.params.max_output_tokens = Some(8192);
+        request.params.output_schema =
+            Some(serde_json::json!({"type":"object","properties":{"choice":{"type":"string"}}}));
+        let count = build_count(&model(), &continuity(), &request).expect("count");
+        let generation = build(&model(), &continuity(), &request).expect("generate");
+        assert_eq!(count.get("output_config"), generation.get("output_config"));
+        assert_eq!(count.get("thinking"), generation.get("thinking"));
+        assert!(count.pointer("/output_config/format/schema").is_some());
+        assert!(count.get("max_tokens").is_none());
     }
 }

@@ -1,5 +1,23 @@
 //! Native bounded decisions: the caller asks named questions and receives typed answers.
 //! No answer causes an action or implies a host acceptance threshold.
+//!
+//! ```
+//! use norte_core::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question, QuestionKind};
+//! use norte_core::Result;
+//! use std::collections::BTreeMap;
+//!
+//! async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionOutcome> {
+//!     let response = model.decide(DecisionRequest {
+//!         state: Evidence::Text(text),
+//!         media: Vec::new(),
+//!         questions: BTreeMap::from([("readable".into(), Question {
+//!             instructions: "Is the writing legible?".into(),
+//!             kind: QuestionKind::Predicate { positive: None, negative: None },
+//!         })]),
+//!     }).await?;
+//!     Ok(response.outcome)
+//! }
+//! ```
 use crate::{MediaPart, ModelRef, Result, Usage};
 use std::collections::BTreeMap;
 
@@ -127,3 +145,8 @@ pub trait DecisionModel: Send + Sync {
     /// Obtain native answers to bounded questions.
     async fn decide(&self, request: DecisionRequest) -> Result<DecisionResponse>;
 }
+
+/// Exact answer correlation and domain distribution validation.
+pub mod correlation;
+/// Input and aggregate bounds that wire codecs may share.
+pub mod validation;

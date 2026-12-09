@@ -113,6 +113,11 @@ models for tests.
 | [`norte-openai`](norte-openai/) | OpenAI client: the Responses and Chat Completions APIs with streaming, tool calls and reasoning. |
 | [`norte-gemini`](norte-gemini/) | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content. |
 | [`norte-bedrock`](norte-bedrock/) | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity. |
+| [`norte-mistral`](norte-mistral/) | Native file jobs, classification and moderation on Mistral-compatible wires. |
+| [`norte-voyage`](norte-voyage/) | Native file batches on Voyage-compatible wires. |
+| [`norte-systemone`](norte-systemone/) | System One decision snapshots over a host-configured HTTP wire. |
+| [`norte-stability`](norte-stability/) | Native Stability image generation and inpainting over Norte HTTP. |
+| [`norte-elevenlabs`](norte-elevenlabs/) | Native sound effects and music generation over Norte HTTP. |
 | [`norte-otel`](norte-otel/) | Optional OpenTelemetry instrumentation for Norte: GenAI and HTTP spans and metrics over the existing ports. |
 | [`norte-tools`](norte-tools/) | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited. |
 | [`norte-mcp`](norte-mcp/) | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools. |
@@ -121,6 +126,7 @@ models for tests.
 
 ## Documentation
 
+- [Inference capability and runtime matrix](guide/src/reference/inference.md)
 - [User guide](https://jeanvydes.github.io/Norte/)
 - [API reference](https://docs.rs/norte/)
 - [Contributing](CONTRIBUTING.md)

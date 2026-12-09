@@ -37,6 +37,30 @@ pub fn bedrock_base_url(region: &str) -> String {
     format!("https://bedrock-runtime.{region}.amazonaws.com")
 }
 
+/// Control-plane profile for native batch jobs, separate from the runtime host.
+///
+/// # Errors
+/// Rejects invalid region labels and origins.
+pub fn bedrock_batch_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
+    if region.is_empty()
+        || !region
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(norte_core::Error::InvalidInput(
+            "invalid Bedrock control-plane region".into(),
+        ));
+    }
+    Ok(VendorProfile::new(
+        ProviderId::new(BEDROCK_PROVIDER)?,
+        WireFamily::new("bedrock-batch")?,
+        &format!("https://bedrock.{region}.amazonaws.com"),
+    )?
+    .with_endpoint(Endpoint::BatchSubmit, "model-invocation-job")
+    .with_endpoint(Endpoint::BatchJobs, "model-invocation-job")
+    .with_endpoint(Endpoint::BatchList, "model-invocation-jobs")
+    .with_auth(auth))
+}
 /// The profile of `Converse` for `region`, authenticated with `auth`.
 ///
 /// # Errors
@@ -108,6 +132,7 @@ pub fn bedrock_endpoints() -> Endpoints {
     [
         (Endpoint::Inference, CONVERSE_STREAM),
         (Endpoint::InferenceBlocking, CONVERSE),
+        (Endpoint::CountTokens, "model/{model}/count-tokens"),
     ]
     .into_iter()
     .map(|(endpoint, path)| (endpoint, path.to_owned()))

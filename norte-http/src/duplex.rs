@@ -164,3 +164,6 @@ impl NativeSocket {
         self.stream.close(None).await.map_err(map_error)
     }
 }
+
+/// Exclusive socket ownership and bounded protocol sessions.
+pub mod session;

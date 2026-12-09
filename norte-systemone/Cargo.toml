@@ -1,0 +1,25 @@
+[package]
+name = "norte-systemone"
+description = "System One decision snapshots over a host-configured HTTP wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme = "README.md"
+
+[dependencies]
+serde.workspace = true
+norte-core.workspace = true
+norte-http.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+
+[dev-dependencies]
+norte-testing.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{CacheControl, OutputConfig, ToolChoiceBody};
+use crate::messages::block::{TextKind, ToolUseBlock};
 
 /// The body of one `POST /v1/messages`.
 #[derive(Clone, Debug, Serialize)]
@@ -86,32 +87,6 @@ pub(crate) struct TextBlock {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_control: Option<CacheControl>,
-}
-
-/// The only text block the API has.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TextKind {
-    Text,
-}
-
-/// A call the model made.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct ToolUseBlock {
-    #[serde(rename = "type")]
-    pub kind: ToolUseKind,
-    pub id: String,
-    pub name: String,
-    pub input: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_control: Option<CacheControl>,
-}
-
-/// The only tool-use block the API has.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ToolUseKind {
-    ToolUse,
 }
 
 /// The result of a call, back to the model.

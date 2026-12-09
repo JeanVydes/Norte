@@ -1,4 +1,4 @@
-//! Shared model parameter and wire quirk types, plus the byte stream and
+//! Shared capability and execution vocabulary, wire quirks, plus the byte stream and
 //! header types the HTTP transport and the provider-file port both use.
 
 #![forbid(unsafe_code)]
@@ -25,3 +25,8 @@ pub use quirk::{
     StreamTermination, StreamUsageMode, ThinkingControl, ToolArgumentsFormat,
 };
 pub use supported_param::SupportedParam;
+
+mod operation;
+pub use operation::{
+    ExecutionMode, InferenceOperation, JobAction, JobPhase, Modality, OperationTransport,
+};

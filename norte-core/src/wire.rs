@@ -90,6 +90,23 @@ pub fn merge(into: &mut Value, from: &Value) {
     }
 }
 
+/// Deserialize a field that may be absent, but must match `T` if present.
+/// Pair with Serde's `default` on an `Option<T>`: absence stays `None`;
+/// an explicit null is valid only when `T` itself accepts it.
+///
+/// # Errors
+/// Returns the deserializer's error for a value that does not match `T`.
+pub fn present<'de, D, T>(d: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+/// Typed map decoding with duplicate correlation checks.
+pub mod unique;
+
 #[cfg(test)]
 mod tests {
     use super::*;

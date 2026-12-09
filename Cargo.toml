@@ -11,6 +11,11 @@ members = [
     "norte-openai",
     "norte-gemini",
     "norte-bedrock",
+    "norte-mistral",
+    "norte-voyage",
+    "norte-systemone",
+    "norte-stability",
+    "norte-elevenlabs",
     "norte-otel",
     "norte-tools",
     "norte-mcp",
@@ -34,6 +39,11 @@ norte-http = { path = "norte-http", version = "0.0.2" }
 norte-anthropic = { path = "norte-anthropic", version = "0.0.2" }
 norte-openai = { path = "norte-openai", version = "0.0.2" }
 norte-gemini = { path = "norte-gemini", version = "0.0.2" }
+norte-elevenlabs = { path = "norte-elevenlabs", version = "0.0.2" }
+norte-stability = { path = "norte-stability", version = "0.0.2" }
+norte-mistral = { path = "norte-mistral", version = "0.0.2" }
+norte-voyage = { path = "norte-voyage", version = "0.0.2" }
+norte-systemone = { path = "norte-systemone", version = "0.0.2" }
 norte-bedrock = { path = "norte-bedrock", version = "0.0.2" }
 norte-otel = { path = "norte-otel", version = "0.0.2" }
 norte-tools = { path = "norte-tools", version = "0.0.2" }
@@ -45,7 +55,7 @@ tokio-tungstenite = "0.26"
 quote = "1"
 syn = { version = "2", features = ["full", "extra-traits"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 schemars = "1.1.0"
 thiserror = "2.0.17"
 uuid = { version = "1", features = ["v4", "serde"] }

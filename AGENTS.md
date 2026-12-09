@@ -58,7 +58,7 @@ Optimize for: **correctness, a single source of truth, minimal LOC, type safety.
 
 ## 5. Architecture and Organization
 
-- **Organize by domain, not by technical layer.** Group by feature/concept (`billing/`, `auth/`, `orders/`), each owning its types, logic, and errors. Avoid global `types.rs`, `utils.rs`, `helpers.rs`, `models.rs` dumping grounds.
+- **Organize within the existing crate boundary.** Group modules by feature/concept (`billing/`, `auth/`, `orders/`), each owning its types, logic, and errors. Avoid global `types.rs`, `utils.rs`, `helpers.rs`, `models.rs` dumping grounds.
 - **Small files.** Target under ~300 lines per file. Split a file when it holds more than one responsibility. Split large modules into submodules (`mod.rs` or `module.rs` + `module/`).
   - The benchmarks are the one exception: each is a standalone binary with its own scenario, not library code, and `scripts/check-file-length.sh` leaves them out.
 - **Small functions.** One function, one job. Target under ~40 lines.
@@ -249,7 +249,7 @@ Before finishing, verify:
 
 - [ ] No duplicated enum, struct, constant, or logic. Everything reuses the single source of truth.
 - [ ] No `String` where a closed enum belongs.
-- [ ] No `serde_json::Value`, `json!`, or gratuitous `serde`.
+- [ ] Known production schemas use concrete types. Any opaque JSON has a named owner and a resource bound (section 3).
 - [ ] Repetition replaced by traits, generics, or macros where it reduces LOC.
 - [ ] Code organized by domain, no oversized files or functions.
 - [ ] Unit tests are in-file under `#[cfg(test)]` (or in `tests/` by domain where the crate keeps them there). Test count is minimal and meaningful.
@@ -281,3 +281,13 @@ Define each operation once as a narrow, open core port. Application callers must
 Place each native implementation beside the wire it belongs to: a capability of Responses, Messages, or generateContent belongs in the crate that already owns that wire, just like embeddings and generation. Use a separate, sibling adapter only for a genuinely different protocol. Share framing, ownership, limits and format helpers only for contracts that really match. Do not introduce a multi-provider crate that branches on provider identity.
 
 A host's vendor profile supplies identity, relative endpoint, credentials, headers and typed quirks. A small deviation of an otherwise compatible wire is a quirk; it does not justify a new wire or a branching provider-name check. A genuinely different protocol gets a separate implementation, never a fabricated fallback. Validate an operation from its actual port, supported mode, modalities and parameters. Test a provider-blind caller with different native wires and a host-defined profile.
+
+### Wire owner checklist
+
+Follow the established generation wires: a crate describes the native protocol, exposes its supported operation modules, and keeps wire request/response shapes, codec differences and protocol fixtures with the owner. Split modules when there is meaningful behavior to separate; do not create empty layers. The public contract lives in core, shared HTTP machinery in HTTP. A new operation is not a reason to create a new crate. Reuse compatible protocols through injected profiles and typed quirks; never dispatch by brand or model identifier. No production model IDs, default models or built-in model catalog; model IDs and declared capabilities come from the host. Crate READMEs document construction, actual native scope, unsupported behavior, offline fixture entry points and links to the wire specification. See [the wire convention guide](guide/src/reference/wire-conventions.md).
+
+Known protocol fields and lifecycle/stream discriminators are concrete Serde DTOs, not string-key JSON trees. Share a typed native request encoder between unary, streaming, batch and count modes when semantics match; make exclusions explicit in the encoder. Keep host-authored JSON, tool schema/arguments and provider-owned unknown extensions bounded and narrowly documented. Shared capability vocabulary belongs in norte-types, executable/domain contracts in norte-core, framing and transport in norte-http, native codec DTOs in wire owners.
+
+### Before parallel work crosses a boundary
+
+Assign a workstream (e.g. Batch), not unilateral ownership of every crate it touches. For a new crate, public contract, or shared codec, the implementer must first show the integrator the existing paths/symbols searched, consumers, native shape or behavior difference, and proposed owner. The integrator reviews the boundary before implementation; changes wholly inside an agreed boundary need no extra handoff. Use the [wire review procedure](guide/src/reference/wire-conventions.md#cross-workstream-review) for evidence and final acceptance.

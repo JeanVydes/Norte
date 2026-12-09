@@ -1,0 +1,12 @@
+Native batch + structured input count	Responses file jobs; Messages inline jobs; Gemini Developer inline/file jobs; Bedrock S3 control plane + Converse count	norte-openai/tests/native_batch.rs norte-anthropic/tests/native_batch.rs norte-gemini/tests/native_batch.rs norte-bedrock/tests/native_batch.rs
+Native file batch	Mistral jobs; Voyage batch for embeddings, contextualized embeddings and rerank; not a generic compatible wire	norte/tests/batch_wires.rs
+Reranking	Cohere v2; Voyage; Jina text/visual document; Bedrock Agent Runtime text/JSON, including paged results	norte/tests/ranking_wires.rs
+Classification and moderation	Mistral text or chat; OpenAI text/image moderation; no implicit allow/block policy	norte/tests/assessment/wires.rs norte/tests/assessment/chat.rs
+Decisions	System One (hosted and Snap-compatible), OpenAI Decisions and Gemini Decisions; distinct native schemas and refusal semantics	norte/tests/assessment/wires.rs norte/tests/assessment/gemini.rs norte/tests/assessment/cancellation.rs norte/tests/assessment/ports.rs
+Image inference	OpenAI generation/referenced or multipart edits and masks; Stability Core generation and mask inpainting	norte-openai/tests/media_inference.rs norte-stability/tests/inference.rs
+Speech	OpenAI transcription, native English translation, optional word/segment timing and bounded speech synthesis	norte-openai/tests/media_inference.rs
+Sound and music	ElevenLabs sound effects and music composition; no text-to-speech emulation	norte-elevenlabs/tests/audio.rs
+Video	Google Cloud Veo long-running creation and clip extension using host-configured cloud model/storage; no Developer API/Sora claim	norte-gemini/tests/video.rs
+Realtime	OpenAI GA Realtime and Gemini Developer Live, distinct full-duplex native WebSocket protocols	norte/tests/realtime_wires.rs
+Logical telemetry	Explicit operation stages, local drop and provider job facts; redacted by default	norte-otel/tests/operation.rs
+Interchangeable ports	Same application functions on two count/inline-batch wires and on two image generation wires, under host-defined model and provider names	norte/tests/injected_ports.rs

@@ -107,6 +107,35 @@ impl WireAdapter for OpenAiResponses {
     /// vendor extensions) conflicts with the profile's quirks, or when the
     /// profile does not declare a parameter the request asks for.
     fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
+        Ok(serde_json::to_value(self.prepare(
+            request,
+            quirks,
+            request::Mode::Stream,
+        )?)?)
+    }
+
+    fn continuity(&self) -> &dyn ContinuityAdapter {
+        &self.continuity
+    }
+
+    fn decode_stream(&self, sse: SseStream) -> ModelStream {
+        stream::map(sse, self.continuity.clone())
+    }
+}
+
+impl OpenAiResponses {
+    /// Native row body for a file-backed Responses job. No streaming fields
+    /// are serialized; explicitly requested streaming extensions are errors.
+    pub(crate) fn batch_request(&self, request: &ModelRequest) -> Result<impl serde::Serialize> {
+        self.prepare(request, self.profile.quirks(), request::Mode::Batch)
+    }
+
+    fn prepare(
+        &self,
+        request: &ModelRequest,
+        quirks: &Quirks,
+        mode: request::Mode,
+    ) -> Result<request::Prepared> {
         self.capabilities.check_request(&self.reference, request)?;
         if matches!(request.reasoning, norte_core::ReasoningRequest::Budget(_)) {
             return Err(norte_core::Error::Capability {
@@ -134,14 +163,8 @@ impl WireAdapter for OpenAiResponses {
                 SupportedParam::MaxOutputTokens,
             ],
         )?;
-        request::build_with_quirks(&self.reference, &self.continuity, quirks, request)
-    }
-
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
-    }
-
-    fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone())
+        request::prepare(&self.reference, &self.continuity, quirks, request, mode)
     }
 }
+
+mod token_count;

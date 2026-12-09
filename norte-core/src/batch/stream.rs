@@ -27,8 +27,42 @@ impl Default for ResultLimits {
     }
 }
 
+impl ResultLimits {
+    pub(super) fn check_line(self, previous: usize, additional: usize) -> Result<()> {
+        if additional > self.line_bytes.saturating_sub(previous) {
+            return Err(Error::LimitExceeded {
+                what: "batch result line".into(),
+                limit: self.line_bytes,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn decode_line<T>(
+        self,
+        seen: &mut BTreeSet<ItemId>,
+        line: &[u8],
+        decode: impl FnOnce(&[u8]) -> Result<ItemResult<T>>,
+    ) -> Result<Option<ItemResult<T>>> {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        if seen.len() >= self.records {
+            return Err(Error::LimitExceeded {
+                what: "batch result records".into(),
+                limit: self.records,
+            });
+        }
+        let item = decode(line)?;
+        if !seen.insert(item.id.clone()) {
+            return Err(Error::Codec("duplicate batch result id".into()));
+        }
+        Ok(Some(item))
+    }
+}
+
 struct Reader {
-    body: norte_types::ByteStream<Error>,
+    body: stream::Fuse<norte_types::ByteStream<Error>>,
     chunk: Bytes,
     partial: Vec<u8>,
     seen: BTreeSet<ItemId>,
@@ -46,12 +80,7 @@ impl Reader {
             }
             let delimiter = self.chunk.iter().position(|byte| *byte == b'\n');
             let take = delimiter.unwrap_or(self.chunk.len());
-            if take > self.limits.line_bytes.saturating_sub(self.partial.len()) {
-                return Err(Error::LimitExceeded {
-                    what: "batch result line".into(),
-                    limit: self.limits.line_bytes,
-                });
-            }
+            self.limits.check_line(self.partial.len(), take)?;
             self.partial.extend_from_slice(&self.chunk.split_to(take));
             if delimiter.is_some() {
                 self.chunk.advance(1);
@@ -70,7 +99,7 @@ pub fn stream_jsonl<T: Send + 'static>(
     decode: fn(&[u8]) -> Result<ItemResult<T>>,
 ) -> ResultStream<T> {
     let reader = Reader {
-        body,
+        body: body.fuse(),
         chunk: Bytes::new(),
         partial: Vec::new(),
         seen: BTreeSet::new(),
@@ -78,22 +107,13 @@ pub fn stream_jsonl<T: Send + 'static>(
     };
     Box::pin(stream::try_unfold(reader, move |mut reader| async move {
         while reader.line().await? {
-            if reader.partial.iter().all(u8::is_ascii_whitespace) {
-                reader.partial.clear();
-                continue;
-            }
-            if reader.seen.len() >= reader.limits.records {
-                return Err(Error::LimitExceeded {
-                    what: "batch result records".into(),
-                    limit: reader.limits.records,
-                });
-            }
-            let item = decode(&reader.partial)?;
+            let item = reader
+                .limits
+                .decode_line(&mut reader.seen, &reader.partial, decode)?;
             reader.partial.clear();
-            if !reader.seen.insert(item.id.clone()) {
-                return Err(Error::Codec("duplicate batch result id".into()));
+            if let Some(item) = item {
+                return Ok(Some((item, reader)));
             }
-            return Ok(Some((item, reader)));
         }
         Ok(None)
     }))
@@ -162,5 +182,53 @@ impl BatchBody {
     #[must_use]
     pub fn finish(self) -> Vec<u8> {
         self.bytes
+    }
+}
+
+/// Lazily prepare native rows during Serde sequence serialization. Pair with a
+/// bounded writer; only one native row is constructed at a time.
+pub struct PreparedRows<'a, I, F> {
+    input: &'a [I],
+    prepare: F,
+    error: std::cell::RefCell<Option<Error>>,
+}
+impl<'a, I, F> PreparedRows<'a, I, F> {
+    /// Borrow the source rows; conversion errors retain their domain type.
+    pub fn new(input: &'a [I], prepare: F) -> Self {
+        Self {
+            input,
+            prepare,
+            error: std::cell::RefCell::default(),
+        }
+    }
+    /// Return the original conversion error in preference to Serde's diagnostic.
+    ///
+    /// # Errors
+    /// Propagates validation, byte-limit or serialization failures.
+    pub fn finish<T>(&self, encoded: Result<T>) -> Result<T> {
+        self.error.take().map_or(encoded, Err)
+    }
+}
+impl<I, F, T> serde::Serialize for PreparedRows<'_, I, F>
+where
+    F: Fn(&I) -> Result<T>,
+    T: serde::Serialize,
+{
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::{Error as _, SerializeSeq};
+        let mut seq = serializer.serialize_seq(Some(self.input.len()))?;
+        for item in self.input {
+            match (self.prepare)(item) {
+                Ok(row) => seq.serialize_element(&row)?,
+                Err(e) => {
+                    self.error.replace(Some(e));
+                    return Err(S::Error::custom("invalid native batch row"));
+                }
+            }
+        }
+        seq.end()
     }
 }

@@ -207,12 +207,12 @@ impl HttpRequest {
     pub fn post_json(
         profile: &VendorProfile,
         path: &str,
-        body: &serde_json::Value,
+        body: &impl serde::Serialize,
     ) -> Result<Self> {
         Ok(Self {
             body: Body::Bytes {
                 content_type: "application/json".to_owned(),
-                bytes: Bytes::from(body.to_string()),
+                bytes: Bytes::from(serde_json::to_vec(body)?),
             },
             ..Self::on(profile, HttpMethod::Post, path)?
         })

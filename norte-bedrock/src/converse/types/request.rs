@@ -5,8 +5,8 @@
 //! the envelope, the inference parameters, the system field and the output
 //! configuration.
 
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::messages::Message;
 
@@ -14,17 +14,34 @@ use super::messages::Message;
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ConverseRequest {
+    #[serde(flatten)]
+    pub prompt: ConversePrompt,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inference_config: Option<InferenceConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_config: Option<OutputConfig>,
+    #[serde(flatten)]
+    pub extensions: GenerationExtensions,
+}
+
+/// Input shared by Converse generation and the native `CountTokens` endpoint.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ConversePrompt {
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<Vec<SystemContent>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub inference_config: Option<InferenceConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_config: Option<super::tools::ToolConfig>,
+    // This is the model's own parameter vocabulary, supplied by the host.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_config: Option<OutputConfig>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub additional_model_request_fields: Option<Value>,
+    pub additional_model_request_fields: Option<Map<String, Value>>,
+}
+
+/// Explicit host extensions emitted by generation, never by `CountTokens`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GenerationExtensions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additional_model_response_field_paths: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -32,7 +49,7 @@ pub(crate) struct ConverseRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub performance_config: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub request_metadata: Option<Value>,
+    pub request_metadata: Option<std::collections::BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<Value>,
 }

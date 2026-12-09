@@ -1,0 +1,75 @@
+//! Native multipart Stability fixtures with real loopback transport only.
+use norte_core::{
+    Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result,
+    image_inference::{
+        ImageEdit, ImageEditor, ImageGenerator, ImageMask, ImagePrompt, ImageRendering, MaskMode,
+    },
+};
+use norte_http::HttpClient;
+use norte_stability::{StabilityImages, profile};
+use norte_testing::files_server::{Answer, Server};
+use std::{num::NonZeroU32, sync::Arc};
+
+#[tokio::test]
+async fn generation_and_white_mask_inpainting_preserve_seeds_and_filter_results() -> Result<()> {
+    let png = b"\x89PNG\r\n\x1a\n";
+    let server = Server::start(vec![
+        Answer::bytes(png)
+            .with_header("seed", "47")
+            .with_header("finish-reason", "CONTENT_FILTERED"),
+        Answer::bytes(png),
+        Answer::status("422 Unprocessable Entity"),
+    ]);
+    let mut p = profile("fixture")?;
+    p.base_url = server.base.parse().expect("loopback");
+    let model = ModelRef::new(p.provider.clone(), "deployment".parse()?);
+    let api = StabilityImages::new(model.clone(), p, Arc::new(HttpClient::new()?))?;
+    let prompt = || ImagePrompt {
+        model: model.clone(),
+        prompt: "tree".into(),
+        size: None,
+        count: NonZeroU32::MIN,
+        rendering: ImageRendering {
+            seed: NonZeroU32::new(47),
+            ..ImageRendering::default()
+        },
+    };
+    let image = || -> Result<_> {
+        Ok(MediaPart::new(
+            MediaKind::Image,
+            MediaSource::Inline(png.to_vec()),
+            MimeType::new("image/png")?,
+        ))
+    };
+    let edit = |mode| -> Result<_> {
+        Ok(ImageEdit {
+            instructions: prompt(),
+            image: image()?,
+            references: vec![],
+            mask: Some(ImageMask {
+                media: image()?,
+                mode,
+            }),
+        })
+    };
+    assert!(matches!(
+        api.edit_image(edit(MaskMode::Transparent)?).await,
+        Err(Error::Capability { .. })
+    ));
+    let result = api.generate_image(prompt()).await?;
+    assert_eq!(result.images[0].seed, Some(47));
+    assert_eq!(
+        result.images[0].finish_reason.as_deref(),
+        Some("CONTENT_FILTERED")
+    );
+    api.edit_image(edit(MaskMode::White)?).await?;
+    assert!(api.generate_image(prompt()).await.is_err());
+    let r = server.recorded.lock().expect("recorder");
+    assert_eq!(r.len(), 3);
+    assert_eq!(r[0].path(), "/stable-image/generate/core");
+    assert_eq!(r[0].header("accept"), Some("image/*"));
+    assert!(r[0].body_text().contains("name=\"seed\""));
+    assert_eq!(r[1].path(), "/stable-image/edit/inpaint");
+    assert!(r[1].body_text().contains("name=\"mask\""));
+    Ok(())
+}

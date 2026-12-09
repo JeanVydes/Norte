@@ -7,7 +7,7 @@ use crate::{
     Error, ProviderFileRef, Result,
     operation::{JobPhase, JobRef},
 };
-pub use stream::{BatchBody, ResultLimits, ResultStream, stream_jsonl};
+pub use stream::{BatchBody, PreparedRows, ResultLimits, ResultStream, stream_jsonl};
 
 /// Caller-chosen correlation key. Result order need not match submission order.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -129,27 +129,35 @@ pub enum ItemOutcome<T> {
     Expired,
 }
 
-/// Parses a bounded sequence of JSONL results incrementally supplied by the
-/// caller as a slice, rejecting duplicate correlation keys within this file.
+/// Parses an in-memory result file under the default [`ResultLimits`].
+/// For a download body use [`stream_jsonl`] instead of buffering the file.
 ///
 /// # Errors
-///
-/// Fails on malformed records or duplicate IDs; never silently drops a record.
+/// Rejects oversized lines, excess records, malformed rows and duplicate IDs.
 pub fn decode_jsonl<T>(
     bytes: &[u8],
+    decode: impl FnMut(&[u8]) -> Result<ItemResult<T>>,
+) -> Result<Vec<ItemResult<T>>> {
+    decode_jsonl_with_limits(bytes, ResultLimits::default(), decode)
+}
+
+/// Parses in-memory JSONL with the same per-line and record limits as [`stream_jsonl`].
+/// Callers own the input buffer and must separately bound its aggregate size.
+///
+/// # Errors
+/// Rejects oversized lines, excess records, malformed rows and duplicate IDs.
+pub fn decode_jsonl_with_limits<T>(
+    bytes: &[u8],
+    limits: ResultLimits,
     mut decode: impl FnMut(&[u8]) -> Result<ItemResult<T>>,
 ) -> Result<Vec<ItemResult<T>>> {
     let mut seen = std::collections::BTreeSet::new();
     let mut results = Vec::new();
-    for line in bytes
-        .split(|b| *b == b'\n')
-        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-    {
-        let item = decode(line)?;
-        if !seen.insert(item.id.clone()) {
-            return Err(Error::Codec("duplicate batch result id".into()));
+    for line in bytes.split(|b| *b == b'\n') {
+        limits.check_line(0, line.len())?;
+        if let Some(item) = limits.decode_line(&mut seen, line, &mut decode)? {
+            results.push(item);
         }
-        results.push(item);
     }
     Ok(results)
 }
@@ -157,3 +165,6 @@ pub fn decode_jsonl<T>(
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
+
+mod manifest;
+pub use manifest::{FileOperation, Submission};

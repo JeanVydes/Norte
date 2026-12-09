@@ -36,6 +36,8 @@ pub struct Instruments {
     pub cache_write_tokens: Counter<u64>,
     /// Output tokens spent reasoning.
     pub reasoning_tokens: Counter<u64>,
+    /// Logical capability call duration; distinct from remote job runtime.
+    pub operation_duration: Histogram<f64>,
     /// Embeddings duration, in seconds.
     pub embeddings_duration: Histogram<f64>,
     /// Embedding input tokens, per embeddings operation: the convention
@@ -103,6 +105,11 @@ impl Instruments {
                 .u64_counter(metrics::REASONING_TOKENS)
                 .with_unit("{token}")
                 .with_description("Output tokens spent reasoning")
+                .build(),
+            operation_duration: meter
+                .f64_histogram("norte.operation.duration")
+                .with_unit("s")
+                .with_description("Duration of one logical capability call")
                 .build(),
             embeddings_duration: meter
                 .f64_histogram(metrics::EMBEDDINGS_DURATION)

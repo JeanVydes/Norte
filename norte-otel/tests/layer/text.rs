@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use norte_core::{Layer, Message, ModelRequest, StreamEvent};
+use norte_core::{Error, Layer, Message, ModelRequest, StreamEvent};
 use opentelemetry::trace::SpanKind;
 
 use super::shared::*;
@@ -175,6 +175,45 @@ async fn the_time_to_first_chunk_is_the_first_content_event() -> Result<()> {
             .any(|(name, _)| name == "gen_ai.operation.name"),
         "the bounded dimensions are there"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_per_chunk_metric_is_recorded_for_every_chunk_after_the_first() -> Result<()> {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let _ = run(&sdk, || {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                index: 0,
+                text: "one".to_owned(),
+            }),
+            Ok(StreamEvent::TextDelta {
+                index: 0,
+                text: "two".to_owned(),
+            }),
+            Ok(StreamEvent::TextDelta {
+                index: 0,
+                text: "three".to_owned(),
+            }),
+            Ok(finish()),
+        ]
+    })
+    .await?;
+    let metrics = sdk.metrics();
+    let per_chunk = metrics
+        .iter()
+        .find(|metric| metric.name == "gen_ai.client.inference.time_per_output_chunk")
+        .ok_or_else(|| Error::Codec("no per-chunk metric".to_owned()))?;
+    // The first chunk has no previous one to measure from, so two gaps are
+    // recorded for three chunks.
+    assert_eq!(per_chunk.points[0].count, 2);
+    // Its dimensions are bounded: the operation and the provider.
+    let names: Vec<&str> = per_chunk.points[0]
+        .attributes
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(names, vec!["gen_ai.operation.name", "gen_ai.provider.name"]);
     Ok(())
 }
 

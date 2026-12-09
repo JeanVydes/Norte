@@ -120,11 +120,24 @@ impl Layer for OtelLayer {
         };
         let telemetry = self.telemetry.clone();
         let operation = self.operation;
+        // The chunk metric's dimensions are the operation's, not the
+        // request's: they are built once here and borrowed for every chunk,
+        // instead of a vector per delta.
+        let chunk_attributes = chunk_attributes(&telemetry, operation);
+        let chunk_telemetry = telemetry.clone();
         let observed = InstrumentedStream::new(
             stream,
             move |observation: &mut Observation, item: &Result<norte_core::StreamEvent>| match item
             {
-                Ok(event) => observation.event(event),
+                Ok(event) => {
+                    observation.event(event);
+                    if let Some(gap) = observation.last_gap() {
+                        chunk_telemetry
+                            .instruments()
+                            .time_per_output_chunk
+                            .record(gap.as_secs_f64(), &chunk_attributes);
+                    }
+                }
                 Err(error) => {
                     observation.finish(Outcome::Failed(error_type(error)));
                 }
@@ -147,6 +160,20 @@ impl Layer for OtelLayer {
         );
         Ok(Box::pin(observed))
     }
+}
+
+/// The bounded dimensions of the per-chunk metric: the operation and the
+/// provider, which do not change during one stream.
+fn chunk_attributes(telemetry: &Telemetry, operation: &'static str) -> Vec<KeyValue> {
+    let provider = telemetry
+        .config()
+        .provider_name
+        .clone()
+        .unwrap_or_else(|| "norte".to_owned());
+    vec![
+        KeyValue::new(gen_ai::OPERATION_NAME, operation),
+        KeyValue::new(gen_ai::PROVIDER_NAME, provider),
+    ]
 }
 
 impl OtelLayer {

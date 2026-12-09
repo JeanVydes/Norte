@@ -82,7 +82,7 @@ impl Model for BedrockConverse {
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::Inference)?;
-        let mut http = HttpRequest::post_json(&self.profile, &path, &body);
+        let mut http = HttpRequest::post_json(&self.profile, &path, &body)?;
         "application/vnd.amazon.eventstream".clone_into(&mut http.accept);
         let response = self.transport.send(http).await?;
         let stream = EventStreamEvent::stream_of(response);

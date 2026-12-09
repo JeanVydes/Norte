@@ -10,30 +10,24 @@
 //! let a page set. A key shipped in a public page is readable by anyone who
 //! loads it, so a browser host normally proxies through its own server.
 
-use js_sys::{Reflect, Uint8Array};
+use js_sys::Reflect;
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AbortController, AbortSignal, Headers, Request, RequestInit, Response};
+use web_sys::{AbortController, AbortSignal, Request, Response};
 
-use crate::port::{Body, HttpHead, HttpRequest, HttpResponse, HttpTransport, TransportFuture};
+use crate::port::{HttpHead, HttpRequest, HttpResponse, HttpTransport, TransportFuture};
 
 mod helpers;
 mod reader;
+mod request;
 
-use helpers::{js, method, stream_of};
+use helpers::{js, stream_of};
 use reader::read_text;
+use request::request_with;
 
 /// The headers a provider names its request with, in the order they are tried.
 const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
-
-/// The host header value of `url`: the authority, port included when it has one.
-fn host_of(url: &url::Url) -> String {
-    match url.port() {
-        Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
-        None => url.host_str().unwrap_or_default().to_owned(),
-    }
-}
 
 /// The browser transport: one `fetch` per request.
 #[derive(Clone, Copy, Debug, Default)]
@@ -59,102 +53,7 @@ impl FetchTransport {
     /// `URL`, when the browser refuses a header, and a capability error for a
     /// multipart body, whose boundary only the browser may set.
     pub fn request(&self, request: &HttpRequest) -> Result<Request> {
-        self.request_with(request, None)
-    }
-
-    /// The `fetch` request for one port request, carrying `signal` so the host
-    /// can abort it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an input error when the path cannot be joined onto the base
-    /// `URL`, when the browser refuses a header, and a capability error for a
-    /// multipart body, whose boundary only the browser may set.
-    fn request_with(&self, request: &HttpRequest, signal: Option<&AbortSignal>) -> Result<Request> {
-        let mut url = request.url()?;
-        if let Some((name, value)) = request.profile.auth.query_param() {
-            url.query_pairs_mut().append_pair(name, value);
-        }
-        let init = RequestInit::new();
-        init.set_method(method(request.method));
-        let headers = Headers::new().map_err(js)?;
-        headers.set("accept", &request.accept).map_err(js)?;
-        for (name, value) in request.profile.auth.headers()? {
-            let value = value.to_str().unwrap_or_default();
-            headers.set(name.as_str(), value).map_err(js)?;
-        }
-        for (name, value) in &request.profile.headers {
-            headers.set(name, value).map_err(js)?;
-        }
-        // Operation headers come after the profile's: they describe this
-        // request, and authentication is applied last over both.
-        for (name, values) in request.headers.iter() {
-            for value in values {
-                headers.set(name.as_str(), value).map_err(js)?;
-            }
-        }
-        init.set_headers(&headers);
-        if let Some(signal) = signal {
-            init.set_signal(Some(signal));
-        }
-        match &request.body {
-            Body::Empty => {}
-            Body::Bytes {
-                content_type,
-                bytes,
-            } => {
-                headers.set("content-type", content_type).map_err(js)?;
-                init.set_body(&Uint8Array::from(bytes.as_ref()));
-            }
-            Body::Multipart(_) => {
-                return Err(Error::InvalidInput(
-                    "a multipart body through fetch: the browser sets the boundary".to_owned(),
-                ));
-            }
-            Body::Stream { .. } => {
-                // `fetch` only takes a streaming request body with
-                // `duplex: "half"`, which needs an origin trial: rather than
-                // buffer the whole file to hide that, the port refuses it.
-                return Err(Error::Unsupported {
-                    what: "a streamed request body through fetch".to_owned(),
-                    provider: request.profile.provider.clone(),
-                });
-            }
-        }
-        // Authentication that covers the whole request is applied last, once
-        // the method, the URL and the headers are final: a signature computed
-        // before the body or a header was set would cover another request.
-        let body = match &request.body {
-            Body::Bytes { bytes, .. } => bytes.as_ref(),
-            Body::Empty | Body::Multipart(_) | Body::Stream { .. } => &[],
-        };
-        let mut sent: Vec<(String, String)> = vec![
-            ("accept".to_owned(), request.accept.clone()),
-            ("host".to_owned(), host_of(&url)),
-        ];
-        sent.extend(
-            request
-                .profile
-                .headers
-                .iter()
-                .map(|(name, value)| (name.to_lowercase(), value.clone())),
-        );
-        if let Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } = &request.body
-        {
-            sent.push(("content-type".to_owned(), content_type.clone()));
-        }
-        let outgoing = crate::aws::Outgoing {
-            method: method(request.method),
-            url: &url,
-            headers: sent,
-            body,
-        };
-        for (name, value) in
-            crate::aws::apply_auth(&request.profile, &outgoing, chrono::Utc::now())?
-        {
-            headers.set(&name, &value).map_err(js)?;
-        }
-        Request::new_with_str_and_init(url.as_str(), &init).map_err(js)
+        request_with(request, None)
     }
 }
 
@@ -201,7 +100,7 @@ impl FetchTransport {
         request: HttpRequest,
         signal: Option<AbortSignal>,
     ) -> Result<HttpResponse> {
-        let request = self.request_with(&request, signal.as_ref())?;
+        let request = request_with(&request, signal.as_ref())?;
         let response = fetch(&request).await?;
         let status = response.status();
         let request_id = REQUEST_ID_HEADERS

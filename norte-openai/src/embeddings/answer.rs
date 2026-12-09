@@ -12,7 +12,10 @@ use serde_json::Value;
 ///
 /// A `JSON` number is an `f64` and an embedding is an `f32` by contract, so the
 /// narrowing is the point of the conversion, not an accident of it.
-#[allow(clippy::cast_possible_truncation)]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "an embedding value is a finite f64 that fits an f32"
+)]
 pub(super) fn decode_vector(value: &Value) -> Result<Vec<f32>> {
     if let Some(numbers) = value.as_array() {
         return numbers

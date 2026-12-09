@@ -1,12 +1,18 @@
 use norte_core::Digest;
 use serde::{Deserialize, Serialize};
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls a skip predicate with a reference, so the signature is fixed"
+)]
 fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)]
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls a skip predicate with a reference, so the signature is fixed"
+)]
 fn is_zero(value: &usize) -> bool {
     *value == 0
 }

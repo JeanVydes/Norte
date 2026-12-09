@@ -167,7 +167,7 @@ impl ProviderFiles for GeminiFiles {
         // The administrative name addresses the resource; `alt=media` asks for
         // its bytes rather than its metadata.
         let path = format!("{}?alt=media", reference.id);
-        let request = HttpRequest::empty(&self.profile, HttpMethod::Get, path);
+        let request = HttpRequest::on(&self.profile, HttpMethod::Get, &path)?;
         let response = self.transport.send(request).await?;
         let head = response.head;
         Ok(FileDownload {
@@ -185,7 +185,7 @@ impl ProviderFiles for GeminiFiles {
     async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
         self.capabilities
             .check(FileOperation::Retrieve, &self.profile.provider)?;
-        let request = HttpRequest::empty(&self.profile, HttpMethod::Get, reference.id.clone());
+        let request = HttpRequest::on(&self.profile, HttpMethod::Get, reference.id.as_str())?;
         let response = self.transport.send(request).await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
@@ -222,7 +222,7 @@ impl ProviderFiles for GeminiFiles {
         }
         let response = self
             .transport
-            .send(HttpRequest::empty(&self.profile, HttpMethod::Get, path))
+            .send(HttpRequest::on(&self.profile, HttpMethod::Get, &path)?)
             .await?;
         let body = read_json(response).await?;
         let files = body
@@ -245,7 +245,7 @@ impl ProviderFiles for GeminiFiles {
     async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
         self.capabilities
             .check(FileOperation::Delete, &self.profile.provider)?;
-        let request = HttpRequest::empty(&self.profile, HttpMethod::Delete, reference.id.clone());
+        let request = HttpRequest::on(&self.profile, HttpMethod::Delete, reference.id.as_str())?;
         self.transport.send(request).await?;
         // The API answers a deletion with an empty body: the head's success is
         // the confirmation, and nothing more is claimed.

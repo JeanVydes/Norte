@@ -109,7 +109,10 @@ pub(in crate::browser) async fn wait(
     seconds: f64,
     limits: &BrowserLimits,
 ) -> Result<PageOutcome> {
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a wait in whole seconds is exact as an f64 well below 2^53"
+    )]
     let maximum = limits.max_wait_seconds.max(1) as f64;
     let wait_seconds = if seconds.is_finite() {
         seconds.clamp(0.1, maximum)

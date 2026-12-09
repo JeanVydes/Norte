@@ -94,15 +94,24 @@ impl AuthScheme {
     }
 }
 
+/// The signing scope a request implies, when it signs with `SigV4`.
+impl AuthScheme {
+    /// The `SigV4` scheme of this credential, if it authenticates with one.
+    #[must_use]
+    pub fn sigv4(&self) -> Option<&AwsSigV4> {
+        match self {
+            AuthScheme::AwsSigV4(scheme) => Some(scheme),
+            _ => None,
+        }
+    }
+}
+
 /// The signing scope a profile implies, when it signs with `SigV4`.
 impl VendorProfile {
     /// The `SigV4` scheme of this profile, if it authenticates with one.
     #[must_use]
     pub fn sigv4(&self) -> Option<&AwsSigV4> {
-        match &self.auth {
-            AuthScheme::AwsSigV4(scheme) => Some(scheme),
-            _ => None,
-        }
+        self.auth.sigv4()
     }
 }
 
@@ -124,7 +133,7 @@ pub struct Outgoing<'a> {
     pub body: &'a [u8],
 }
 
-/// Applies a profile's authentication to a request that is otherwise final.
+/// Applies a request's authentication to a request that is otherwise final.
 ///
 /// A header scheme is returned as the headers it sets; `SigV4` is computed over
 /// the whole request and returned with the headers it adds. The caller sends
@@ -135,12 +144,13 @@ pub struct Outgoing<'a> {
 ///
 /// Returns an input error when a header is not valid for `HTTP`.
 pub fn apply_auth(
-    profile: &VendorProfile,
+    auth: &AuthScheme,
+    configured_headers: &norte_types::Headers,
     outgoing: &Outgoing<'_>,
     now: DateTime<Utc>,
 ) -> Result<Vec<(String, String)>> {
     let mut headers = Vec::new();
-    for (name, value) in profile.auth.headers()? {
+    for (name, value) in auth.headers()? {
         headers.push((
             name.as_str().to_owned(),
             value.to_str().unwrap_or_default().to_owned(),
@@ -148,6 +158,14 @@ pub fn apply_auth(
     }
     let mut signed = outgoing.headers.clone();
     signed.extend(headers.iter().cloned());
+    // Headers the caller configured are part of the request, so the signature
+    // covers them too: leaving them out would sign something other than what
+    // is sent.
+    for (name, values) in configured_headers.iter() {
+        for value in values {
+            signed.push((name.as_str().to_owned(), value.clone()));
+        }
+    }
     let request = SigningRequest {
         method: outgoing.method,
         path: outgoing.url.path(),
@@ -158,7 +176,7 @@ pub fn apply_auth(
             .collect(),
         body: outgoing.body,
     };
-    if let Some(signature) = profile.auth.sign(&request, now)? {
+    if let Some(signature) = auth.sign(&request, now)? {
         headers.push(("x-amz-date".to_owned(), signature.amz_date));
         if let Some(token) = signature.security_token {
             headers.push(("x-amz-security-token".to_owned(), token));

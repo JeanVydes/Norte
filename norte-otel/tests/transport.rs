@@ -194,9 +194,9 @@ async fn an_existing_traceparent_is_replaced_not_duplicated() {
     let otel = transport(inner, &sdk).with_propagation(norte_otel::Propagation::TraceContext);
     let mut original = request().expect("request");
     original
-        .profile
-        .headers
-        .insert("traceparent".to_owned(), "00-stale".to_owned());
+        .default_headers
+        .append("traceparent", "00-stale")
+        .expect("header");
     let response = otel.send(original).await.expect("response");
     let _: Vec<_> = response.body.collect().await;
     let sent = scripted.requests();
@@ -272,7 +272,10 @@ async fn the_path_is_never_an_attribute() {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
     let inner = ScriptedTransport::streaming(&["one"]);
     let mut original = request().expect("request");
-    original.path = "model/anthropic.claude/converse-stream".to_owned();
+    original.url = original
+        .url
+        .join("model/anthropic.claude/converse-stream")
+        .expect("url");
     let response = transport(inner, &sdk)
         .send(original)
         .await

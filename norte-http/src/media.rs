@@ -8,17 +8,14 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use crate::limit::MAX_RESPONSE_BYTES;
+use crate::port::{BodyStream, HttpMethod, HttpRequest, HttpTransport};
 use chrono::Utc;
 use norte_core::sync::lock_or_recover;
 use norte_core::{
     BlobStore, Error, FileSource, FileUploadRequest, MediaAdapter, MediaFile, MediaPart,
     MediaSource, ProviderFileRef, ProviderFiles, Result,
 };
-use norte_types::Headers;
-
-use crate::limit::MAX_RESPONSE_BYTES;
-use crate::port::{Body, BodyStream, HttpMethod, HttpRequest, HttpTransport};
-use crate::vendor::VendorProfile;
 
 /// How many revived references the cache keeps before the oldest is dropped.
 ///
@@ -61,9 +58,6 @@ pub struct HttpMedia {
     /// purpose: it is held across the upload, which a synchronous one must not
     /// be.
     revival: Arc<tokio::sync::Mutex<()>>,
-    /// The profile a model-supplied `URL` is fetched with: no credential, so a
-    /// host named by an answer never receives the configured provider's key.
-    anonymous: VendorProfile,
 }
 
 impl Clone for HttpMedia {
@@ -73,7 +67,6 @@ impl Clone for HttpMedia {
             files: self.files.clone(),
             restored: Arc::clone(&self.restored),
             revival: Arc::clone(&self.revival),
-            anonymous: self.anonymous.clone(),
         }
     }
 }
@@ -88,24 +81,14 @@ impl std::fmt::Debug for HttpMedia {
 
 impl HttpMedia {
     /// A media port over `transport`, uploading no provider files.
-    ///
-    /// `profile` names the wire a model-supplied `URL` is fetched with. Its
-    /// credential is deliberately not used for those: the `URL` came from an
-    /// answer, not from the host's configuration, so only the wire family
-    /// travels with the request.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the anonymous profile cannot be built.
-    pub fn new(transport: Arc<dyn HttpTransport>, profile: &VendorProfile) -> Result<Self> {
-        let anonymous = VendorProfile::unauthenticated(profile.wire.clone(), &profile.base_url)?;
-        Ok(Self {
+    #[must_use]
+    pub fn new(transport: Arc<dyn HttpTransport>) -> Self {
+        Self {
             transport,
             files: None,
             restored: Arc::new(Mutex::new(BTreeMap::new())),
             revival: Arc::new(tokio::sync::Mutex::new(())),
-            anonymous,
-        })
+        }
     }
 
     /// Attaches the vendor port that downloads and re-uploads provider files
@@ -118,19 +101,21 @@ impl HttpMedia {
 
     /// Fetches `url` through the transport.
     ///
-    /// The URL is the vendor's, so the request goes to it as given, with the
-    /// profile that names who is asking. Only the content is kept: the body is
-    /// read under the shared cap.
-    async fn fetch(&self, url: &str, profile: &VendorProfile) -> Result<Vec<u8>> {
-        let request = HttpRequest {
-            profile: profile.clone(),
-            method: HttpMethod::Get,
-            path: url.to_owned(),
-            body: Body::Empty,
-            accept: "application/octet-stream".to_owned(),
-            headers: Headers::new(),
-            timeout: None,
-        };
+    /// The URL came from a model answer, so the request carries no credential
+    /// and no configured header: the location is not the provider's, and the
+    /// API key must not travel to whatever host it names. Only the content is
+    /// kept, read under the shared cap.
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>> {
+        let parsed = url::Url::parse(url)
+            .map_err(|error| Error::InvalidInput(format!("media url: {error}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(Error::InvalidInput(format!(
+                "media url: only http and https are fetched, not {}",
+                parsed.scheme()
+            )));
+        }
+        let mut request = HttpRequest::to(parsed, HttpMethod::Get);
+        "application/octet-stream".clone_into(&mut request.accept);
         let response = self.transport.send(request).await?;
         let bytes = collect_bounded(response.body).await?;
         Ok(bytes)
@@ -229,7 +214,7 @@ impl HttpMedia {
 impl MediaAdapter for HttpMedia {
     async fn ingest(&self, mut part: MediaPart, blobs: &dyn BlobStore) -> Result<MediaPart> {
         let bytes = match &part.source {
-            MediaSource::Url(url) => self.fetch(url, &self.anonymous.clone()).await?,
+            MediaSource::Url(url) => self.fetch(url).await?,
             MediaSource::ProviderFile(file) => self.download(&file.reference).await?,
             _ => return Ok(part),
         };

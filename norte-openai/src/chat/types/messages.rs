@@ -144,7 +144,10 @@ pub(crate) enum AudioFormat {
 ///
 /// The field names are the wire's (`file_data`, `file_id`), so the struct's own
 /// name repeats in them by design.
-#[allow(clippy::struct_field_names)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the names are the wire's own keys, so they mirror the vendor's JSON"
+)]
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct FileData {
     pub filename: String,

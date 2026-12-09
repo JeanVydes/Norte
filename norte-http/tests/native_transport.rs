@@ -60,11 +60,7 @@ fn profile(base: &str) -> norte_core::Result<VendorProfile> {
 }
 
 fn request(base: &str) -> norte_core::Result<HttpRequest> {
-    Ok(HttpRequest::post_json(
-        &profile(base)?,
-        "events",
-        &serde_json::json!({ "a": 1 }),
-    ))
+    HttpRequest::post_json(&profile(base)?, "events", &serde_json::json!({ "a": 1 }))
 }
 
 #[tokio::test]
@@ -146,7 +142,7 @@ async fn a_sigv4_profile_is_signed_over_what_is_sent() -> norte_core::Result<()>
         norte_http::AwsSigningConfig::new("us-east-1", "bedrock"),
     )));
     let transport = NativeTransport::new()?;
-    let request = HttpRequest::post_json(&profile, "model/x/converse", &serde_json::json!({}));
+    let request = HttpRequest::post_json(&profile, "model/x/converse", &serde_json::json!({}))?;
     transport.send(request).await?;
     let sent = server.await.expect("server");
     assert!(

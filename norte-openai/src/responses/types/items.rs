@@ -113,7 +113,10 @@ pub(crate) enum FunctionCallOutputKind {
 /// `input_image`, `input_file`): the prefix is the vendor's, not a habit.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[allow(clippy::enum_variant_names)]
+#[allow(
+    clippy::enum_variant_names,
+    reason = "each variant is an input block, and the shared suffix says so"
+)]
 pub(crate) enum InputBlock {
     InputText {
         text: String,

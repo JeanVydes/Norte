@@ -15,6 +15,7 @@ categories = ["development-tools::debugging", "development-tools::profiling", "a
 [dependencies]
 norte-core = { workspace = true }
 norte-http = { workspace = true }
+norte-types = { workspace = true }
 async-trait = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }

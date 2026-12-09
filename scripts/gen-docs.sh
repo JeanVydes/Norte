@@ -25,9 +25,20 @@ python3 - "$check" <<'PY'
 import pathlib
 import re
 import sys
+import tomllib
 
 check = sys.argv[1] == "1"
 drift = []
+
+
+def manifest(path):
+    """One parsed manifest, read once per path."""
+    if path not in _manifests:
+        _manifests[path] = tomllib.loads(pathlib.Path(path).read_text())
+    return _manifests[path]
+
+
+_manifests = {}
 
 
 def render(path, name, body, prefix=""):
@@ -55,51 +66,45 @@ def render(path, name, body, prefix=""):
 
 def feature_table():
     """The facade's features, read from its manifest."""
-    manifest = pathlib.Path("norte/Cargo.toml").read_text()
-    section = manifest.split("[features]", 1)[1].split("\n[", 1)[0]
+    features = manifest("norte/Cargo.toml").get("features", {})
     lines = ["| Feature | Adds |", "| --- | --- |"]
-    for line in section.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, value = line.split("=", 1)
-        adds = value.strip().strip("[]").replace('"', "").replace("dep:", "")
-        adds = ", ".join(part.strip() for part in adds.split(",") if part.strip())
-        lines.append(f"| `{name.strip()}` | {adds} |")
+    for name, values in features.items():
+        adds = ", ".join(
+            str(value).replace("dep:", "") for value in values
+        )
+        lines.append(f"| `{name}` | {adds} |")
     return "\n".join(lines)
+
+
+def workspace_crates():
+    """Every workspace member, with its manifest directory, name and summary.
+
+    It is the one place members are read: both crate tables render from it, so
+    a new member appears in each without a second extraction.
+    """
+    members = manifest("Cargo.toml")["workspace"]["members"]
+    crates = []
+    for member in members:
+        package = manifest(f"{member}/Cargo.toml")["package"]
+        crates.append((member, package["name"], package.get("description", "")))
+    return crates
 
 
 def crate_table():
     """The workspace members and their one-line description."""
-    manifest = pathlib.Path("Cargo.toml").read_text()
-    members = re.findall(r'^\s*"([^"]+)",\s*$', manifest.split("members = [", 1)[1].split("]", 1)[0], re.M)
     lines = ["| Crate | Responsibility |", "| --- | --- |"]
-    for member in members:
-        package = pathlib.Path(member, "Cargo.toml").read_text()
-        name = re.search(r'^name = "([^"]+)"', package, re.M).group(1)
-        description = re.search(r'^description = "([^"]+)"', package, re.M)
-        summary = description.group(1) if description else ""
+    for _, name, summary in workspace_crates():
         lines.append(f"| `{name}` | {summary} |")
     return "\n".join(lines)
 
 
 def readme_crate_table():
-    """The same members as the guide's table, linked and shortened.
-
-    It is derived from the members and their manifests too, so a new crate
-    appears here without anyone editing the table.
-    """
-    manifest = pathlib.Path("Cargo.toml").read_text()
-    members = re.findall(r'^\s*"([^"]+)",\s*$', manifest.split("members = [", 1)[1].split("]", 1)[0], re.M)
+    """The same members as the guide's table, linked and shortened."""
     lines = ["| Crate | Purpose |", "| --- | --- |"]
-    for member in members:
-        package = pathlib.Path(member, "Cargo.toml").read_text()
-        name = re.search(r'^name = "([^"]+)"', package, re.M).group(1)
-        description = re.search(r'^description = "([^"]+)"', package, re.M)
-        summary = description.group(1) if description else ""
+    for member, name, summary in workspace_crates():
         # The first sentence is enough for the README; the guide keeps all of it.
-        summary = summary.split(". ", 1)[0].rstrip(".")
-        lines.append(f"| [`{name}`]({member}/) | {summary}. |")
+        short = summary.split(". ", 1)[0].rstrip(".")
+        lines.append(f"| [`{name}`]({member}/) | {short}. |")
     return "\n".join(lines)
 
 

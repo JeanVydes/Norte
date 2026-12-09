@@ -6,8 +6,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::HttpMedia;
 use crate::port::{HttpRequest, HttpTransport, TransportFuture};
-use crate::{HttpMedia, VendorProfile};
 use chrono::{DateTime, Utc};
 use norte_core::{
     BlobId, BlobStore, Error, FileCapabilities, FileDeleteResult, FileDownload, FileListRequest,
@@ -172,13 +172,7 @@ impl HttpTransport for NoTransport {
 }
 
 pub fn media() -> HttpMedia {
-    let profile = VendorProfile::new(
-        provider(),
-        norte_core::WireFamily::new("test.wire").expect("wire"),
-        "https://example.test",
-    )
-    .expect("profile");
-    HttpMedia::new(Arc::new(NoTransport), &profile).expect("media")
+    HttpMedia::new(Arc::new(NoTransport))
 }
 
 pub fn mime() -> MimeType {

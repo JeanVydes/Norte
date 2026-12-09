@@ -90,12 +90,13 @@ fn request(path: &str, content: &str, overwrite: bool) -> WriteRequest {
     }
 }
 
-fn output(out: &norte_core::ToolOutput) -> WriteOutput {
+/// The tool's structured output, decoded.
+///
+/// A helper outside a `#[test]` cannot panic, so the failure is returned and
+/// the test unwraps it at the call site.
+fn output(out: &norte_core::ToolOutput) -> Result<WriteOutput> {
     let structured = out.structured.clone().unwrap_or_default();
-    match serde_json::from_value(structured) {
-        Ok(output) => output,
-        Err(error) => panic!("the write output is not the tool's: {error}"),
-    }
+    serde_json::from_value(structured).map_err(norte_core::Error::from)
 }
 
 #[tokio::test]
@@ -108,7 +109,7 @@ async fn a_host_file_system_receives_the_write() {
         .await
         .expect("write");
 
-    assert_eq!(output(&result).code, WriteCode::Created);
+    assert_eq!(output(&result).expect("decoded").code, WriteCode::Created);
     assert_eq!(
         files.contents(Path::new("notes/today.md")),
         Some(b"hello".to_vec()),
@@ -129,13 +130,16 @@ async fn a_host_file_system_decides_whether_a_name_is_taken() {
         .call(request("a.txt", "second", false))
         .await
         .expect("exists is an answer, not an error");
-    assert_eq!(output(&refused).code, WriteCode::Exists);
+    assert_eq!(output(&refused).expect("decoded").code, WriteCode::Exists);
     assert_eq!(files.contents(Path::new("a.txt")), Some(b"first".to_vec()));
 
     let replaced = tool
         .call(request("a.txt", "second", true))
         .await
         .expect("overwrite");
-    assert_eq!(output(&replaced).code, WriteCode::Overwritten);
+    assert_eq!(
+        output(&replaced).expect("decoded").code,
+        WriteCode::Overwritten
+    );
     assert_eq!(files.contents(Path::new("a.txt")), Some(b"second".to_vec()));
 }

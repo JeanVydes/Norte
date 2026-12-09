@@ -248,7 +248,7 @@ impl EmbeddingModel for OpenAiEmbeddings {
         // through this channel.
         let sent = self
             .transport
-            .send(HttpRequest::post_json(&self.profile, &path, &body));
+            .send(HttpRequest::post_json(&self.profile, &path, &body)?);
         let response = sent.await?;
         let answer = read_json(response).await?;
         self.response_for(&request, &answer)

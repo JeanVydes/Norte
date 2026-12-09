@@ -165,7 +165,7 @@ impl GeminiGenerate {
             .endpoint_for(&self.reference, Endpoint::CountTokens)?;
         let sent = self
             .transport
-            .send(HttpRequest::post_json(&self.profile, &path, &body));
+            .send(HttpRequest::post_json(&self.profile, &path, &body)?);
         let response = norte_http::ported::read_json(sent.await?).await?;
         response
             .get("totalTokens")
@@ -195,7 +195,7 @@ impl GeminiGenerate {
             &self.profile,
             "cachedContents",
             &body,
-        ));
+        )?);
         let response = norte_http::ported::read_json(sent.await?).await?;
         response
             .get("name")

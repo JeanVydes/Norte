@@ -23,10 +23,7 @@ async fn sent(
         .with_propagation(propagation);
     let mut original = request()?;
     for (name, value) in headers {
-        original
-            .profile
-            .headers
-            .insert((*name).to_owned(), (*value).to_owned());
+        original.default_headers.append(*name, *value)?;
     }
     let response = otel.send(original).await?;
     let _: Vec<_> = response.body.collect().await;
@@ -85,16 +82,15 @@ async fn nothing_is_written_when_propagation_is_disabled() -> norte_core::Result
         norte_otel::Propagation::Disabled,
     )
     .await?;
+    // Header names are case-insensitive, so the map stores them lowercase; what
+    // matters is that the host's value is untouched and nothing was added.
     assert_eq!(
-        headers.get("Traceparent").map(String::as_str),
+        headers.get("traceparent").map(String::as_str),
         Some("00-stale"),
         "the host's header is untouched"
     );
     assert_eq!(headers.get("x-other").map(String::as_str), Some("kept"));
-    assert!(
-        !headers.contains_key("traceparent"),
-        "no lowercase header is added"
-    );
+    assert_eq!(headers.len(), 2, "no header is added: {headers:?}");
     Ok(())
 }
 

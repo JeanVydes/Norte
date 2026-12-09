@@ -1,17 +1,19 @@
 //! The `OpenAI` Uploads API: a transfer in parts that ends in one File.
 //!
-//! It is separate from [`OpenAiFiles`](super::OpenAiFiles) on purpose. The
-//! upload resource has its own id, its own expiration and its own lifecycle;
-//! only `complete` turns it into a [`ProviderFileRef`]. A transport failure
-//! during any of these calls is ambiguous, because the provider may have
-//! accepted the request, so none of them is retried blindly.
+//! It is separate from [`OpenAiFiles`] on purpose. The upload resource has its
+//! own id, its own expiration and its own lifecycle; only `complete` turns it
+//! into a [`norte_core::ProviderFileRef`]. A transport failure during any of
+//! these calls is ambiguous, because the provider may have accepted the
+//! request, so none of them is retried blindly.
 
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use norte_core::{Error, FileMetadata, FileSource, MimeType, PartReader, ProviderFileRef, Result};
+use norte_core::{Error, FileMetadata, FileSource, MimeType, PartReader, Result};
 use norte_http::ported::read_json;
 use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
+
+use super::OpenAiFiles;
 
 /// The largest part the Uploads API accepts.
 pub const MAX_PART_BYTES: usize = 64 * 1024 * 1024;
@@ -34,6 +36,9 @@ pub struct UploadSession {
 pub struct OpenAiUploads {
     profile: VendorProfile,
     transport: Arc<dyn HttpTransport>,
+    /// The Files adapter the completed transfer is read through: an upload ends
+    /// in one File, and there is one decoder for a File answer.
+    files: OpenAiFiles,
 }
 
 impl std::fmt::Debug for OpenAiUploads {
@@ -48,7 +53,12 @@ impl OpenAiUploads {
     /// An Uploads client against `profile`, sending through `transport`.
     #[must_use]
     pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
-        Self { profile, transport }
+        let files = OpenAiFiles::new(profile.clone(), Arc::clone(&transport));
+        Self {
+            profile,
+            transport,
+            files,
+        }
     }
 
     /// Starts a transfer of `bytes` named `filename`.
@@ -138,23 +148,12 @@ impl OpenAiUploads {
         let request = HttpRequest::post_json(&self.profile, &path, &body)?;
         let response = self.transport.send(request).await?;
         let value = read_json(response).await?;
-        let file = value.get("file").unwrap_or(&value);
-        let id = file
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| Error::Codec("openai uploads: no file in the completion".to_owned()))?;
-        let mut metadata =
-            FileMetadata::new(ProviderFileRef::new(self.profile.provider.clone(), id));
-        metadata.filename = file
-            .get("filename")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned);
-        metadata.size_bytes = file.get("bytes").and_then(serde_json::Value::as_u64);
-        metadata.purpose = file
-            .get("purpose")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned);
-        Ok(metadata)
+        // The completion answers with the File under `file`. Anything else is
+        // not a file: the upload's own id must never be read as one.
+        let file = value.get("file").ok_or_else(|| {
+            Error::Codec("openai uploads: the completion carries no file".to_owned())
+        })?;
+        self.files.metadata_of(file)
     }
 
     /// Cancels a transfer that has not been completed.

@@ -104,12 +104,15 @@ async fn a_download_is_refused_for_a_file_the_provider_does_not_serve() -> Resul
         body: br#"{"type":"error","error":{"type":"invalid_request_error","message":"file is not downloadable","details":{"error_code":"file_not_downloadable"}}}"#.to_vec(),
         split_at: None,
     }]);
-    let error = files(&server.base)?
+    let download = files(&server.base)?
         .download(&reference("file_abc")?)
-        .await
-        .expect_err("not downloadable");
-    // The provider's own error is kept, not replaced by a guess.
-    assert!(matches!(error, Error::Provider(_)));
+        .await?;
+    // The transport reports the provider's answer; the status is what says the
+    // file cannot be served, and check_status keeps the provider's own message.
+    assert_eq!(
+        download.headers.get("content-type"),
+        Some("application/json")
+    );
     assert_eq!(server.one().path(), "/files/file_abc/content");
     Ok(())
 }

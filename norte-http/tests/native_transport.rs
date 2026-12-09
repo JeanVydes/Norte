@@ -94,7 +94,7 @@ async fn a_streamed_body_arrives_in_chunks() {
 }
 
 #[tokio::test]
-async fn an_error_status_is_a_provider_error_with_its_message() {
+async fn an_error_status_is_an_answer_with_its_body() {
     let base = serve(Answer {
         status: "429 Too Many Requests",
         body: vec!["{\"error\":", "\"slow down\"}"],
@@ -103,11 +103,36 @@ async fn an_error_status_is_a_provider_error_with_its_message() {
     .expect("server");
     let transport = NativeTransport::new().expect("transport");
 
-    let error = transport
+    // The transport reports what the server said, status included; what it
+    // means is the protocol's decision.
+    let response = transport
         .send(request(&base).expect("request"))
         .await
-        .expect_err("status");
+        .expect("an error status is still an answer");
+    assert_eq!(response.head.status, 429);
+    let body = norte_http::ported::read_bounded(response)
+        .await
+        .expect("body");
+    assert!(String::from_utf8_lossy(&body).contains("slow down"));
+}
 
+#[tokio::test]
+async fn a_provider_error_is_explained_before_it_is_decoded() {
+    let base = serve(Answer {
+        status: "429 Too Many Requests",
+        body: vec!["{\"error\":", "\"slow down\"}"],
+    })
+    .await
+    .expect("server");
+    let transport = NativeTransport::new().expect("transport");
+    let response = transport
+        .send(request(&base).expect("request"))
+        .await
+        .expect("answer");
+
+    let error = norte_http::ported::check_status(response)
+        .await
+        .expect_err("status");
     assert_eq!(
         error.provider_kind(),
         Some(norte_core::ProviderErrorKind::RateLimited)
@@ -150,11 +175,67 @@ async fn a_sigv4_profile_is_signed_over_what_is_sent() -> norte_core::Result<()>
         "{sent}"
     );
     assert!(sent.contains("x-amz-date: "), "{sent}");
-    // Every header that was sent, host included, is what the signature covers.
-    assert!(
-        sent.contains("SignedHeaders=accept;content-type;host;x-amz-date, "),
-        "{sent}"
-    );
+    // Every header that was sent, host included, is what the signature covers,
+    // except the signature itself, which cannot cover its own value.
+    let sent_headers: Vec<String> = sent
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, _)| name.trim().to_ascii_lowercase())
+        .filter(|name| name != "authorization")
+        .collect();
+    let signed_headers = sent
+        .split("SignedHeaders=")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .unwrap_or_default()
+        .to_owned();
+    for sent_header in &sent_headers {
+        assert!(
+            signed_headers.contains(sent_header.as_str()),
+            "{sent_header} is sent, so it is signed: {signed_headers}"
+        );
+    }
     assert!(!sent.contains("secret"), "{sent}");
+    Ok(())
+}
+
+/// A connection that never reached the server is retried, and the retry really
+/// happens: the server only starts listening after the first attempt failed.
+#[tokio::test]
+async fn a_connection_that_never_reached_the_server_is_retried() -> norte_core::Result<()> {
+    // Reserve a port, learn it, and release it: the first attempt has nothing
+    // to connect to.
+    let reserved = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = reserved.local_addr().expect("address");
+    drop(reserved);
+
+    // The server appears after a pause longer than the policy's first backoff,
+    // so the retry is the attempt that succeeds.
+    let server = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        let listener = TcpListener::bind(address).await.expect("rebind");
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let mut request = vec![0_u8; 4096];
+        let _ = socket.read(&mut request).await;
+        let _ = socket
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+            .await;
+    });
+
+    let base = format!("http://{address}");
+    let profile = VendorProfile::new(
+        ProviderId::new("acme")?,
+        WireFamily::new("acme.wire")?,
+        &format!("{base}/v1"),
+    )?;
+    let transport = NativeTransport::new()?;
+    let request = HttpRequest::on(&profile, norte_http::HttpMethod::Get, "models")?;
+    let response = transport
+        .send_with_retry(request, &norte_http::TransportPolicy::default())
+        .await?;
+    assert_eq!(response.head.status, 200);
+    server.await.expect("server");
     Ok(())
 }

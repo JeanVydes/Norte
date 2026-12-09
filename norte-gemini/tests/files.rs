@@ -92,6 +92,10 @@ async fn an_upload_uses_the_resumable_protocol() -> Result<()> {
         Some("upload, finalize")
     );
     assert_eq!(upload.body, b"clip!");
+    // Already-bytes are sent as one body with its length, not as a stream: the
+    // `WASI` and browser transports refuse a streamed request body.
+    assert_eq!(upload.header("content-length"), Some("5"));
+    assert_eq!(upload.header("transfer-encoding"), None);
     Ok(())
 }
 

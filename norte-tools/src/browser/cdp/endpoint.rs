@@ -4,11 +4,16 @@
 //! shared port like every other HTTP call in Norte: the tool owns what the
 //! endpoint means, and `norte-http` owns how a request is made. The `WebSocket`
 //! that carries CDP commands is a different mechanism and stays in this crate.
+//!
+//! Sending and decoding are separate on purpose: a call that closes a tab only
+//! needs its status, and would fail on an empty answer if it were forced through
+//! a `JSON` decoder it does not need.
 
 use std::sync::Arc;
 
 use norte_core::Result;
-use norte_http::port::{HttpMethod, HttpRequest, HttpTransport};
+use norte_http::BodyStream;
+use norte_http::port::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
 use serde_json::Value;
 
 use crate::browser::error::tool_fail;
@@ -21,19 +26,19 @@ use crate::browser::limits::BrowserLimits;
 /// without end.
 pub(super) const MAX_BROWSER_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-/// One control call: `method` to `url`, its answer as `JSON`.
+/// One control call: `method` to `url`, checked for a successful status.
 ///
 /// # Errors
 ///
-/// Returns a tool failure when the request fails, when the endpoint answers an
-/// error status, or when the answer is not `JSON` within the bound.
+/// Returns a tool failure when the request fails or the endpoint answers an
+/// error status.
 pub(super) async fn call(
     transport: &Arc<dyn HttpTransport>,
     limits: &BrowserLimits,
     method: HttpMethod,
     url: String,
     what: &str,
-) -> Result<Value> {
+) -> Result<HttpResponse> {
     let parsed = url::Url::parse(&url)
         .map_err(|error| tool_fail(format!("Cannot reach the browser endpoint: {error}")))?;
     // The endpoint is the host's own, configured on the limits: its credential,
@@ -56,11 +61,28 @@ pub(super) async fn call(
             what, response.head.status
         )));
     }
+    Ok(response)
+}
+
+/// One control call whose answer is `JSON`.
+///
+/// # Errors
+///
+/// Returns what [`call`] returns, and a tool failure when the answer is not
+/// `JSON` within the bound.
+pub(super) async fn call_json(
+    transport: &Arc<dyn HttpTransport>,
+    limits: &BrowserLimits,
+    method: HttpMethod,
+    url: String,
+    what: &str,
+) -> Result<Value> {
+    let response = call(transport, limits, method, url, what).await?;
     bounded_json(response.body, what).await
 }
 
 /// Reads a browser endpoint answer as `JSON`, bounded.
-pub(super) async fn bounded_json(mut body: norte_http::BodyStream, what: &str) -> Result<Value> {
+pub(super) async fn bounded_json(mut body: BodyStream, what: &str) -> Result<Value> {
     use futures_util::StreamExt as _;
 
     let mut bytes = Vec::new();

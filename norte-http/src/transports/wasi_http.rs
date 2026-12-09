@@ -23,7 +23,7 @@ use crate::prepared::Prepared;
 
 mod body;
 
-use body::{read_all, read_incoming, transport, write_body};
+use body::{read_incoming, transport, write_body};
 
 /// The headers a provider names its request with, in the order they are tried.
 const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
@@ -115,31 +115,18 @@ impl WasiHttpTransport {
                 .and_then(|value| String::from_utf8(value.clone()).ok())
                 .filter(|value| !value.is_empty())
         });
-        let retry_after = headers
-            .get("retry-after")
-            .first()
-            .and_then(|value| String::from_utf8(value.clone()).ok())
-            .and_then(|value| value.parse::<u64>().ok())
-            .map(std::time::Duration::from_secs);
         let incoming = response
             .consume()
             .map_err(|()| transport("the host refused to consume the response"))?;
-        let head = HttpHead {
-            status,
-            request_id,
-            retry_count: 0,
-            headers: headers_of(&headers),
-        };
-        if !head.is_success() {
-            // An error status is an answer, not a transport failure: its body
-            // carries the vendor's message, and it is read before the error is
-            // built, so the caller sees what the provider said.
-            let bytes = read_all(incoming).await.unwrap_or_default();
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            return Err(crate::status::status_error(status, &text, retry_after));
-        }
+        // Every status is an answer: the head and the body go to the caller,
+        // which decides what the status means.
         Ok(HttpResponse {
-            head,
+            head: HttpHead {
+                status,
+                request_id,
+                retry_count: 0,
+                headers: headers_of(&headers),
+            },
             body: Box::pin(read_incoming(incoming)),
         })
     }

@@ -5,8 +5,6 @@
 //! subscribes to, and a read may come back empty because nothing is ready yet,
 //! which is not the end. Only a closed stream is.
 
-use std::pin::Pin;
-
 use bytes::Bytes;
 use futures_core::stream::Stream;
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
@@ -77,25 +75,6 @@ pub(super) fn read_incoming(incoming: IncomingBody) -> impl Stream<Item = Result
 
 pub(super) fn stream_error(error: StreamError) -> Error {
     transport(&format!("the stream failed: {error:?}"))
-}
-
-/// Reads a response body to its end, under the shared cap.
-pub(super) async fn read_all(incoming: IncomingBody) -> Result<Vec<u8>> {
-    use futures_util::StreamExt as _;
-    let mut body: Pin<Box<dyn futures_core::Stream<Item = Result<Bytes>> + Send>> =
-        Box::pin(read_incoming(incoming));
-    let mut bytes = Vec::new();
-    while let Some(chunk) = body.next().await {
-        let chunk = chunk?;
-        if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
-            return Err(Error::LimitExceeded {
-                what: "response body".to_owned(),
-                limit: crate::ported::MAX_RESPONSE_BYTES,
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 /// A transport failure, named as such.

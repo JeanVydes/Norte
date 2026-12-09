@@ -5,20 +5,19 @@
 //!
 //! The transport does not decide what a status means: a `404` or a `500` is a
 //! response the protocol above interprets, and only a failure to communicate is
-//! an error here. The one exception is kept where it was: the error body of a
-//! non-success status is read and returned as the provider error the adapters
-//! already expect, with its status and retry-after preserved.
+//! an error here.
 
-use bytes::Bytes;
 use futures_util::StreamExt;
-use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
+use norte_core::{Error, Result};
 use reqwest::{Method, RequestBuilder, Response};
 
-use crate::port::{
-    HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
-};
+use crate::port::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, TransportFuture};
 use crate::prepared::{Prepared, PreparedBody};
-use crate::transport::parse_retry_after;
+
+pub(crate) mod wire;
+
+pub(crate) use wire::transport;
+use wire::{form, head_of};
 
 /// The `reqwest` client behind the native transport.
 #[derive(Clone, Debug)]
@@ -53,14 +52,69 @@ impl NativeTransport {
     ///
     /// # Errors
     ///
-    /// Returns a mapped [`Error::Provider`] for a transport failure, and the
-    /// provider's error for a non-success status, whose body is read first so
-    /// the message is the vendor's.
+    /// Returns a mapped [`Error::Provider`] for a transport failure. A
+    /// non-success status is an answer: the head and the body are returned as
+    /// the server sent them.
     pub async fn send_once(&self, request: HttpRequest) -> Result<HttpResponse> {
         let prepared = Prepared::new(request)?;
         let builder = self.builder(prepared)?;
         let response = builder.send().await.map_err(transport)?;
-        self.answer(response).await
+        Ok(Self::answer(response))
+    }
+
+    /// Sends one request, retrying a connection that never reached the server.
+    ///
+    /// The retry is only for a request whose body can be rebuilt: `reqwest`
+    /// clones a builder only when it can, so a streamed body is sent once and a
+    /// failure is reported instead of being replayed. A provider's own error is
+    /// never retried, because the provider may already have done the work.
+    ///
+    /// # Errors
+    ///
+    /// Returns a mapped [`Error::Provider`] for a transport failure, after the
+    /// policy's attempts are exhausted, and the count of retries it performed is
+    /// kept on the error.
+    pub async fn send_with_retry(
+        &self,
+        request: HttpRequest,
+        policy: &crate::TransportPolicy,
+    ) -> Result<HttpResponse> {
+        let prepared = Prepared::new(request)?;
+        let mut attempt = self.builder(prepared)?;
+        let mut retries = 0;
+        loop {
+            // The builder is cloned before it is sent: only a request whose
+            // body is reproducible can be cloned, so a streamed body simply
+            // has no retry.
+            let next = attempt.try_clone();
+            match attempt.send().await {
+                Ok(response) => return Ok(Self::answer(response)),
+                Err(error) => {
+                    let mapped = transport(error);
+                    let delay = if crate::client::never_reached_provider(&mapped) {
+                        policy.delay(retries)
+                    } else {
+                        None
+                    };
+                    match (delay, next) {
+                        (Some(delay), Some(next)) => {
+                            tracing::debug!(retries, ?delay, "retrying HTTP connection");
+                            tokio::time::sleep(delay).await;
+                            retries = retries.saturating_add(1);
+                            attempt = next;
+                        }
+                        _ => {
+                            return Err(match mapped {
+                                Error::Provider(provider) => Error::Provider(Box::new(
+                                    provider.with_transport_retries(retries),
+                                )),
+                                other => other,
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The `reqwest` builder for a prepared request: every header in order, and
@@ -109,51 +163,21 @@ impl NativeTransport {
 
     /// One `reqwest` answer as the port's response.
     ///
-    /// A non-success status is still an `HTTP` answer, but the adapters above
-    /// were written against a transport that turned it into a provider error,
-    /// and the error body is the vendor's own message. The conversion is kept
-    /// here, once, until every consumer reads a status itself.
-    async fn answer(&self, response: Response) -> Result<HttpResponse> {
-        let status = response.status();
-        if !status.is_success() {
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(parse_retry_after);
-            let text =
-                String::from_utf8_lossy(&read_all(response).await.unwrap_or_default()).into_owned();
-            return Err(crate::status::status_error(
-                status.as_u16(),
-                &text,
-                retry_after,
-            ));
-        }
-        let head = HttpHead {
-            status: status.as_u16(),
-            request_id: request_id(response.headers()),
-            retry_count: 0,
-            headers: headers_of(response.headers()),
-        };
-        Ok(HttpResponse {
+    /// Every status is an answer, a `429` or a `404` included: the head and the
+    /// body are handed over as the provider sent them, and what they mean is
+    /// decided by the protocol above
+    /// ([`check_status`](crate::ported::check_status)). Only a failure to
+    /// communicate is an error here.
+    fn answer(response: Response) -> HttpResponse {
+        let head = head_of(&response);
+        HttpResponse {
             head,
             body: Box::pin(response.bytes_stream().map(|chunk| match chunk {
                 Ok(bytes) => Ok(bytes),
                 Err(error) => Err(transport(error)),
             })),
-        })
+        }
     }
-}
-
-/// The provider's request id, whichever of its usual headers carries it.
-pub(crate) fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
-    REQUEST_ID_HEADERS.iter().find_map(|name| {
-        headers
-            .get(*name)
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-    })
 }
 
 impl HttpTransport for NativeTransport {
@@ -161,103 +185,3 @@ impl HttpTransport for NativeTransport {
         Box::pin(self.send_once(request))
     }
 }
-
-/// The headers a provider names its request with, in the order they are tried.
-const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
-
-/// Every response header as the neutral type.
-///
-/// A header whose name or value is not representable is skipped rather than
-/// failing the response: the head is still a usable answer without it.
-pub(crate) fn headers_of(headers: &reqwest::header::HeaderMap) -> norte_types::Headers {
-    let mut out = norte_types::Headers::new();
-    for (name, value) in headers {
-        if let Ok(value) = value.to_str() {
-            let _ = out.append(name.as_str(), value);
-        }
-    }
-    out
-}
-
-/// The body of a multipart request.
-///
-/// # Errors
-///
-/// Returns an input error when a field's media type is not valid.
-fn form(fields: Vec<MultipartField>) -> Result<reqwest::multipart::Form> {
-    let mut form = reqwest::multipart::Form::new();
-    for field in fields {
-        form = match field {
-            MultipartField::Text { name, value } => form.text(name, value),
-            MultipartField::Json { name, value } => {
-                let part = reqwest::multipart::Part::text(value)
-                    .mime_str("application/json")
-                    .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                form.part(name, part)
-            }
-            MultipartField::File {
-                name,
-                filename,
-                mime,
-                bytes,
-            } => {
-                let part = reqwest::multipart::Part::bytes(bytes)
-                    .file_name(filename)
-                    .mime_str(&mime)
-                    .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                form.part(name, part)
-            }
-            MultipartField::StreamedFile {
-                name,
-                filename,
-                mime,
-                bytes,
-            } => {
-                // A multipart part is assembled by `reqwest` from a body it can
-                // stream: the file is never held whole, only the chunk being
-                // written.
-                let stream = bytes.map(|chunk| {
-                    chunk.map_err(|error| -> Box<dyn std::error::Error + Send + Sync> {
-                        Box::new(error)
-                    })
-                });
-                let part = reqwest::multipart::Part::stream(reqwest::Body::wrap_stream(stream))
-                    .file_name(filename)
-                    .mime_str(&mime)
-                    .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                form.part(name, part)
-            }
-        };
-    }
-    Ok(form)
-}
-
-/// Every byte of a response, under the shared cap.
-async fn read_all(mut response: Response) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
-            return Err(Error::LimitExceeded {
-                what: "response body".to_owned(),
-                limit: crate::ported::MAX_RESPONSE_BYTES,
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
-}
-
-/// A transport failure, named as such.
-pub(crate) fn transport(error: reqwest::Error) -> Error {
-    Error::provider(
-        ProviderError::new(
-            ProviderErrorKind::Transport,
-            error.without_url().to_string(),
-        )
-        .with_extension("transport", serde_json::Value::from("reqwest")),
-    )
-}
-
-/// Names the chunk type the response stream yields, so the body's type is
-/// written down once.
-type _Chunk = Bytes;

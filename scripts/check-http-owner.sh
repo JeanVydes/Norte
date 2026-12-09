@@ -5,8 +5,14 @@
 # semantics belong to protocol adapters, not to transport implementations.
 #
 # No crate may introduce its own HTTP client to work around a limitation of the
-# shared contract. This check reads the workspace manifests and fails when a
-# crate outside the allowed set depends on an HTTP client directly.
+# shared contract. This check resolves each declared dependency to the package
+# it really names, so a renamed dependency (`http-client = { package = "reqwest" }`)
+# is not a way around it, and it covers every workspace member, not only the
+# ones listed literally in `members`.
+#
+# What it proves is that no crate outside the allowed set depends on an HTTP
+# client directly. It does not prove that every operation goes through the port:
+# that is what the code review and the runtime tests are for.
 
 set -euo pipefail
 
@@ -15,12 +21,12 @@ cd "$root"
 
 # The crates allowed to depend on an HTTP client, and why:
 # - norte-http: the canonical transport, the only owner of HTTP.
-# - norte-tools: the browser's CDP WebSocket client, not HTTP. Its control calls
-#   go through norte-http; the WebSocket is a different mechanism.
 allowed_http=("norte-http")
-# A crate that may name an HTTP client for a mechanism that is not HTTP.
-allowed_other=("norte-tools:reqwest")
-# The dependencies that are an HTTP client.
+# A crate that may name an HTTP client for a mechanism that is not HTTP, as
+# `crate:package`. Empty: the browser's WebSocket uses its own crate, not an
+# HTTP client.
+allowed_other=()
+# The packages that are an HTTP client.
 clients=("reqwest" "hyper" "ureq" "isahc" "surf")
 
 python3 - "${allowed_http[@]}" -- "${allowed_other[@]}" -- "${clients[@]}" <<'PY'
@@ -37,7 +43,26 @@ clients = set(args[second + 1:])
 
 root = pathlib.Path(".")
 manifest = tomllib.loads((root / "Cargo.toml").read_text())
-members = manifest["workspace"]["members"]
+# `members` may hold globs (`crates/*`), so the patterns are expanded rather
+# than matched literally.
+members = []
+for member in manifest["workspace"]["members"]:
+    if any(character in member for character in "*?["):
+        members.extend(
+            str(path.relative_to(root))
+            for path in sorted(root.glob(member))
+            if (path / "Cargo.toml").exists()
+        )
+    else:
+        members.append(member)
+
+def package_of(declaration):
+    """The package a dependency entry names, whatever its key is."""
+    if isinstance(declaration, str):
+        return declaration
+    # A table names its package explicitly when it is renamed.
+    return declaration.get("package") or None
+
 offenders = []
 for member in members:
     path = root / member / "Cargo.toml"
@@ -47,15 +72,16 @@ for member in members:
     name = package["package"]["name"]
     if name in allowed_http:
         continue
-    declared = []
-    for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-        section_deps = package.get(section, {})
-        declared.extend(dep for dep in section_deps if dep in clients)
-        # A workspace dependency is declared by name under the target tables too.
-    for table, entries in package.get("target", {}).items():
+    declared = set()
+    tables = [package]
+    tables.extend(package.get("target", {}).values())
+    for table in tables:
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
-            declared.extend(dep for dep in entries.get(section, {}) if dep in clients)
-    for dep in sorted(set(declared)):
+            for key, declaration in table.get(section, {}).items():
+                real = package_of(declaration) if isinstance(declaration, dict) else key
+                if real in clients:
+                    declared.add(real)
+    for dep in sorted(declared):
         if f"{name}:{dep}" in allowed_other:
             continue
         offenders.append(f"{member}/Cargo.toml: {name} depends on {dep}")
@@ -66,5 +92,5 @@ if offenders:
         print(f"  {offender}")
     print("Use norte_http::HttpTransport instead of a client of your own.")
     sys.exit(1)
-print("Every HTTP consumer uses the shared transport")
+print("No crate outside norte-http declares an HTTP client")
 PY

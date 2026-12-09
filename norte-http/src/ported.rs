@@ -20,7 +20,7 @@ use crate::sse::{SseDecoder, SseEvent, SseStream};
 mod decode;
 
 pub use crate::limit::{MAX_RESPONSE_BYTES, read_bounded, read_json};
-pub use decode::{decode, decode_for};
+pub use decode::{check_status, decode, decode_for};
 
 use crate::vendor::VendorProfile;
 
@@ -137,6 +137,7 @@ impl PortedClient {
     /// Returns whatever the transport returns.
     pub async fn send_sse(&self, request: HttpRequest) -> Result<SseStream> {
         let response = self.transport.send(request).await?;
+        let response = check_status(response).await?;
         Ok(Self::decode(response))
     }
 }
@@ -157,6 +158,9 @@ pub async fn open_stream(
 ) -> Result<SseStream> {
     let request = HttpRequest::post_json(profile, path, body)?;
     let response = transport.send(request).await?;
+    // An error status is explained before it is decoded: its body is the
+    // vendor's message, not an event stream.
+    let response = check_status(response).await?;
     Ok(decode_for(response, profile))
 }
 
@@ -184,6 +188,7 @@ pub async fn list_models(
     }
     let request = HttpRequest::on(profile, crate::HttpMethod::Get, &path)?;
     let response = transport.send(request).await?;
+    let response = check_status(response).await?;
     let body = read_json(response).await?;
     norte_core::model_catalog::ModelPage::from_value(&body)
 }

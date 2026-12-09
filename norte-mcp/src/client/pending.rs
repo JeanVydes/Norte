@@ -25,6 +25,13 @@ struct Shared {
     pending: HashMap<RequestId, oneshot::Sender<McpResult<Value>>>,
 }
 
+/// How many requests one connection may have in flight.
+///
+/// A peer that never answers would otherwise let a caller that keeps asking
+/// grow the map without end: past this bound a request is refused instead of
+/// waiting behind the ones that are already there.
+const MAX_PENDING: usize = 1024;
+
 /// The connection state, shared by the client and its read loop.
 #[derive(Clone)]
 pub(crate) struct Lifecycle(Arc<Mutex<Shared>>);
@@ -44,7 +51,8 @@ impl Lifecycle {
     /// # Errors
     ///
     /// Returns [`McpError::Closed`] when the connection has already ended, so
-    /// a request is never registered on a connection with no reader.
+    /// a request is never registered on a connection with no reader, and
+    /// [`McpError::Transport`] when too many are already in flight.
     pub(crate) fn register(
         &self,
         id: RequestId,
@@ -53,6 +61,11 @@ impl Lifecycle {
         let mut shared = lock_or_recover(&self.0);
         if !shared.open {
             return Err(McpError::Closed);
+        }
+        if shared.pending.len() >= MAX_PENDING {
+            return Err(McpError::Transport(format!(
+                "{MAX_PENDING} requests are already waiting for an answer"
+            )));
         }
         shared.pending.insert(id.clone(), sender);
         drop(shared);
@@ -148,6 +161,26 @@ mod tests {
             .expect("registered");
         lifecycle.close();
         assert!(matches!(receiver.try_recv(), Ok(Err(McpError::Closed))));
+    }
+
+    #[test]
+    fn the_requests_in_flight_are_bounded() {
+        let lifecycle = Lifecycle::new();
+        let mut guards = Vec::new();
+        for id in 0..MAX_PENDING {
+            let (guard, _receiver) = lifecycle
+                .register(RequestId::Number(i64::try_from(id).expect("small")))
+                .expect("registered");
+            guards.push(guard);
+        }
+        assert!(matches!(
+            lifecycle.register(RequestId::Number(-1)),
+            Err(McpError::Transport(_))
+        ));
+        // One answer frees its place.
+        lifecycle.answer(&RequestId::Number(0), Ok(Value::Null));
+        guards.remove(0);
+        assert!(lifecycle.register(RequestId::Number(-2)).is_ok());
     }
 
     #[test]

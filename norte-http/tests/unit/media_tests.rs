@@ -9,8 +9,8 @@ use norte_core::{BlobId, MediaKind, MediaSource, ProviderFileRef};
 mod support;
 use super::*;
 use support::{
-    FakeFiles, MemoryBlobs, RecordingFiles, expired, media, media_file, mime, provider,
-    provider_file,
+    ExpiringFiles, FakeFiles, MemoryBlobs, RecordingFiles, expired, media, media_file, mime,
+    provider, provider_file,
 };
 
 #[tokio::test]
@@ -75,8 +75,8 @@ async fn a_cached_reference_that_expired_is_revived_again() {
     let blob = blobs.put(b"doc").await.expect("put");
     let files = Arc::new(FakeFiles::new(b"doc"));
     let media = media().with_provider_files(files.clone());
-    let key = ("test".to_owned(), "old".to_owned());
-    media.remember(
+    let key = ("test".to_owned(), "old".to_owned(), None);
+    media.restored.remember(
         key,
         Restored {
             reference: ProviderFileRef::new(provider(), "stale"),
@@ -208,6 +208,53 @@ fn an_old_persisted_reference_still_reads() {
     assert_eq!(file.reference.scope, None);
     assert_eq!(file.expires_at, None);
     assert_eq!(file.blob, None);
+}
+
+/// The provider's expiration of the fresh reference is kept on the resolved
+/// media, instead of being dropped: it is the only thing that says when it
+/// stops working, and a later turn must be able to revive it again.
+#[tokio::test]
+async fn a_revived_reference_keeps_its_provider_expiration() {
+    let blobs = MemoryBlobs::default();
+    let blob = blobs.put(b"doc").await.expect("put");
+    let expires = chrono::Utc::now() + chrono::Duration::hours(1);
+    let files = Arc::new(ExpiringFiles {
+        expires_at: expires,
+    });
+    let media = media().with_provider_files(files);
+
+    let resolved = media
+        .resolve(provider_file("old", Some(expired()), Some(blob)), &blobs)
+        .await
+        .expect("resolve");
+
+    let MediaSource::ProviderFile(file) = &resolved.source else {
+        panic!("expected a provider file");
+    };
+    assert_eq!(file.expires_at, Some(expires));
+}
+
+/// Two references that share a provider and an id but not a scope are two
+/// different files: each is revived on its own.
+#[tokio::test]
+async fn references_in_different_scopes_do_not_share_a_revived_id() {
+    let blobs = MemoryBlobs::default();
+    let blob = blobs.put(b"doc").await.expect("put");
+    let files = Arc::new(FakeFiles::new(b"doc"));
+    let media = media().with_provider_files(files.clone());
+
+    let scoped = |scope: &str| {
+        let mut part = provider_file("old", Some(expired()), Some(blob));
+        if let MediaSource::ProviderFile(file) = &mut part.source {
+            file.reference = file.reference.clone().with_scope(scope);
+        }
+        part
+    };
+    let first = media.resolve(scoped("project-a"), &blobs).await.expect("a");
+    let second = media.resolve(scoped("project-b"), &blobs).await.expect("b");
+
+    assert_eq!(files.uploads(), 2);
+    assert_ne!(first.source, second.source);
 }
 
 #[test]

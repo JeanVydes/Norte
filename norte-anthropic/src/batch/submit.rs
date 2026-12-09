@@ -2,7 +2,7 @@
 use super::{AnthropicBatch, validate_id};
 use norte_core::{
     Error, Model, Result,
-    batch::{BatchItem, BatchJob, PreparedRows},
+    batch::{BatchBody, BatchItem, BatchJob, PreparedRows},
 };
 use norte_http::{HttpMethod, HttpRequest, WireAdapter};
 #[derive(serde::Serialize)]
@@ -31,12 +31,9 @@ impl AnthropicBatch {
                 ));
             }
         }
+        let preflight = BatchBody::new(self.byte_limit);
         let rows = PreparedRows::new(&input, |item: &BatchItem| {
-            norte_core::wire::encode_json_bounded(
-                &item.request,
-                self.byte_limit,
-                "batch host item bytes",
-            )?;
+            preflight.check_item(&item.request)?;
             Ok(Row {
                 custom_id: item.id.as_str().to_owned(),
                 params: self.model.batch_params(&item.request)?,

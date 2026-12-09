@@ -2,7 +2,7 @@
 use super::{GeminiBatch, GeminiBatchInput, GeminiSubmission, resource};
 use norte_core::{
     Error, Model, Result,
-    batch::{BatchItem, BatchJob, PreparedRows},
+    batch::{BatchBody, BatchItem, BatchJob, PreparedRows},
     wire::encode_json_bounded,
 };
 use norte_http::{HttpMethod, HttpRequest, WireAdapter};
@@ -78,8 +78,9 @@ impl GeminiBatch {
                         ));
                     }
                 }
+                let preflight = BatchBody::new(self.byte_limit);
                 let rows = PreparedRows::new(&items, |item: &BatchItem| {
-                    encode_json_bounded(&item.request, self.byte_limit, "batch host item bytes")?;
+                    preflight.check_item(&item.request)?;
                     Ok(Row {
                         request: self.model.request_body(&item.request)?,
                         metadata: Key {

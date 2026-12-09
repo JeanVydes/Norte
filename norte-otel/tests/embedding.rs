@@ -1,7 +1,10 @@
 //! The embedding decorator: the span it exports, the response it hands back
 //! unchanged, and the error it does not hide.
 
-// Only the SDK is read here.
+// The SDK, and the metric reader its instruments are checked with: the
+// decorator records both a span and metrics, so the case reads both.
+#[path = "support/metrics.rs"]
+mod metrics;
 #[path = "support/sdk.rs"]
 mod sdk;
 
@@ -123,6 +126,19 @@ async fn a_call_exports_one_span_with_counts_and_no_content() -> Result<()> {
             .any(|value| value.contains("MARKER") || value.contains("0.5")),
         "{rendered:?}"
     );
+
+    let collected = sdk.metrics();
+    let duration = collected
+        .iter()
+        .find(|metric| metric.name == "norte.embeddings.duration")
+        .expect("the embeddings duration");
+    assert_eq!(duration.unit, "s");
+    assert_eq!(duration.points.len(), 1, "one measurement per call");
+    let tokens = collected
+        .iter()
+        .find(|metric| metric.name == "norte.embeddings.input_tokens")
+        .expect("the embedding token count");
+    assert_eq!(tokens.points[0].value, 7.0);
     Ok(())
 }
 

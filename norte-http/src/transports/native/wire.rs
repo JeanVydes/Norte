@@ -47,8 +47,7 @@ pub(crate) fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String>
     })
 }
 
-/// The headers a provider names its request with, in the order they are tried.
-const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
+use crate::port::REQUEST_ID_HEADERS;
 
 /// Every response header as the neutral type.
 ///

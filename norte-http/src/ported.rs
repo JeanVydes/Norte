@@ -5,21 +5,20 @@
 //! runtime-independent: they work on the response the port hands back. What a
 //! host has to supply is only the one primitive, [`HttpTransport::send`].
 
-use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::StreamExt;
-use norte_core::{Error, Result};
+use norte_core::Result;
 use serde_json::Value;
 
 use crate::port::{HttpRequest, HttpResponse, HttpTransport};
-use crate::sse::{SseDecoder, SseEvent, SseStream};
+use crate::sse::SseStream;
 
 mod decode;
 
 pub use crate::limit::{MAX_RESPONSE_BYTES, read_bounded, read_json};
+pub(crate) use decode::stream_accept;
 pub use decode::{check_status, decode, decode_for};
 
 use crate::vendor::VendorProfile;
@@ -53,60 +52,7 @@ impl PortedClient {
     ///
     /// The stream fails with the transport's error, once, if the body fails.
     pub fn decode(response: HttpResponse) -> SseStream {
-        let status = response.head.status;
-        let retry_count = response.head.retry_count;
-        let provider_request_id = Arc::new(response.head.request_id.clone());
-        Box::pin(futures_util::stream::unfold(
-            Some((
-                response.body,
-                SseDecoder::new(),
-                std::collections::VecDeque::<Result<SseEvent>>::new(),
-                false,
-                provider_request_id,
-            )),
-            move |state| async move {
-                let (mut stream, mut decoder, mut pending, mut attached, request_id) = state?;
-                loop {
-                    if let Some(event) = pending.pop_front() {
-                        let mut event = match event {
-                            Ok(event) => event,
-                            Err(error) => return Some((Err(error), None)),
-                        };
-                        if !attached {
-                            event.response_status = Some(status);
-                            event.transport_retries = Some(retry_count);
-                            event.request_id.clone_from(request_id.as_ref());
-                            attached = true;
-                        }
-                        return Some((
-                            Ok(event),
-                            Some((stream, decoder, pending, attached, request_id)),
-                        ));
-                    }
-                    match stream.next().await {
-                        Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
-                        Some(Err(error)) => return Some((Err(error), None)),
-                        None => {
-                            if let Err(error) = decoder.finish() {
-                                return Some((Err(error), None));
-                            }
-                            if !attached {
-                                return Some((
-                                    Ok(SseEvent {
-                                        response_status: Some(status),
-                                        transport_retries: Some(retry_count),
-                                        request_id: request_id.as_ref().clone(),
-                                        ..SseEvent::default()
-                                    }),
-                                    None,
-                                ));
-                            }
-                            return None;
-                        }
-                    }
-                }
-            },
-        ))
+        decode(response)
     }
 
     /// The port this client sends through.
@@ -123,11 +69,7 @@ impl PortedClient {
     /// is not `JSON`.
     pub async fn send_json(&self, request: HttpRequest) -> Result<Value> {
         let response = self.transport.send(request).await?;
-        let bytes = read_bounded(response).await?;
-        if bytes.is_empty() {
-            return Ok(Value::Null);
-        }
-        serde_json::from_slice(&bytes).map_err(Error::from)
+        read_json(check_status(response).await?).await
     }
 
     /// Sends a request and decodes its body as a stream of `SSE` events.
@@ -156,7 +98,8 @@ pub async fn open_stream(
     path: &str,
     body: &serde_json::Value,
 ) -> Result<SseStream> {
-    let request = HttpRequest::post_json(profile, path, body)?;
+    let mut request = HttpRequest::post_json(profile, path, body)?;
+    stream_accept(profile).clone_into(&mut request.accept);
     let response = transport.send(request).await?;
     // An error status is explained before it is decoded: its body is the
     // vendor's message, not an event stream.
@@ -184,7 +127,7 @@ pub async fn list_models(
     if let Some(cursor) = cursor {
         path.push_str(if path.contains('?') { "&" } else { "?" });
         path.push_str("after_id=");
-        path.push_str(cursor);
+        path.extend(url::form_urlencoded::byte_serialize(cursor.as_bytes()));
     }
     let request = HttpRequest::on(profile, crate::HttpMethod::Get, &path)?;
     let response = transport.send(request).await?;
@@ -208,6 +151,3 @@ pub fn body_of(bytes: Vec<u8>) -> crate::port::BodyStream {
         async move { Ok(Bytes::from(bytes)) },
     ))
 }
-
-/// Keeps the `Pin` import used by the stream types this module returns.
-type _Pinned = Pin<Box<dyn std::future::Future<Output = ()>>>;

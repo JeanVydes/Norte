@@ -12,8 +12,6 @@
     feature = "wasi-http"
 ))]
 
-use wasm_bindgen_test::wasm_bindgen_test;
-
 use norte_core::{ProviderId, WireFamily};
 use norte_http::port::{Body, HttpMethod, HttpRequest};
 use norte_http::{Endpoint, VendorProfile};
@@ -28,7 +26,7 @@ fn profile() -> VendorProfile {
     .with_endpoint(Endpoint::Inference, "events")
 }
 
-#[wasm_bindgen_test]
+#[test]
 fn a_request_keeps_its_port_its_query_and_its_body_type() {
     let profile = profile();
     let mut url = profile.endpoint("events").expect("endpoint");
@@ -39,10 +37,11 @@ fn a_request_keeps_its_port_its_query_and_its_body_type() {
     assert_eq!(url.path(), "/v1/events");
     assert_eq!(url.query(), Some("alt=sse"));
 
-    let request = HttpRequest::post_json(&profile, "events", &serde_json::json!({}));
+    let request =
+        HttpRequest::post_json(&profile, "events", &serde_json::json!({})).expect("request");
     assert_eq!(request.method, HttpMethod::Post);
     match request.body {
         Body::Bytes { content_type, .. } => assert_eq!(content_type, "application/json"),
-        other => panic!("a JSON request carries bytes, got {other:?}"),
+        _ => panic!("a JSON request carries bytes"),
     }
 }

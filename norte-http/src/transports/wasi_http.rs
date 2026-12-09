@@ -25,8 +25,7 @@ mod body;
 
 use body::{read_incoming, transport, write_body};
 
-/// The headers a provider names its request with, in the order they are tried.
-const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
+use crate::port::REQUEST_ID_HEADERS;
 
 /// The `WASI` preview 2 transport: one `wasi:http` request per call.
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,16 +49,31 @@ impl WasiHttpTransport {
         let timeout = request.timeout;
         let method = request.method;
         let prepared = Prepared::new(request)?;
+        if matches!(
+            prepared.body,
+            crate::prepared::PreparedBody::Multipart(_)
+                | crate::prepared::PreparedBody::Stream { .. }
+        ) {
+            return Err(norte_core::Error::InvalidInput(
+                "WASI HTTP supports only empty and buffered request bodies".to_owned(),
+            ));
+        }
         let url = prepared.url.clone();
         let options = types::RequestOptions::new();
         if let Some(timeout) = timeout {
             let nanos = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
-            let _ = options.set_first_byte_timeout(Some(nanos));
+            options
+                .set_first_byte_timeout(Some(nanos))
+                .map_err(|()| transport("the host refused the first-byte timeout"))?;
         }
         let fields = types::Fields::new();
         // Every header the preparation decided, once: authentication is already
         // among them, so it is not added a second time here.
         for (name, value) in prepared.header_pairs() {
+            // wasi:http sets the Host header from the outgoing authority.
+            if name == "host" {
+                continue;
+            }
             fields
                 .append(&name, value.as_bytes())
                 .map_err(|error| transport(&format!("the host refused a header: {error:?}")))?;
@@ -127,7 +141,7 @@ impl WasiHttpTransport {
                 retry_count: 0,
                 headers: headers_of(&headers),
             },
-            body: Box::pin(read_incoming(incoming)),
+            body: Box::pin(read_incoming(incoming)?),
         })
     }
 }

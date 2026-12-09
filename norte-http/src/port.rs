@@ -120,6 +120,15 @@ pub enum Body {
     Multipart(Vec<MultipartField>),
 }
 
+/// Preferred request identifiers exposed by the supported wire families.
+pub(crate) const REQUEST_ID_HEADERS: [&str; 5] = [
+    "x-request-id",
+    "request-id",
+    "x-goog-request-id",
+    "x-amzn-requestid",
+    "x-amz-request-id",
+];
+
 /// The response head, before its body is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HttpHead {
@@ -195,7 +204,7 @@ pub trait HttpTransport: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns a mapped provider error for any non-success status or transport
-    /// failure.
+    /// Returns an error when transport fails. Every valid HTTP status is returned
+    /// as a raw response for the calling protocol to interpret.
     fn send(&self, request: HttpRequest) -> TransportFuture<'_>;
 }

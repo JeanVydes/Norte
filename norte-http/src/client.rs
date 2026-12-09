@@ -13,6 +13,7 @@ mod failure;
 
 use crate::guard::{guard_idle, guard_items};
 use crate::limit::{read_bounded, read_json};
+use crate::ported::check_status;
 use failure::transport;
 
 pub use failure::{is_transient, never_reached_provider};
@@ -44,6 +45,8 @@ impl HttpClient {
     /// built.
     pub fn with_policy(policy: TransportPolicy) -> Result<Self> {
         let inner = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(policy.connect_timeout)
             .build()
             .map_err(transport)?;
@@ -54,13 +57,6 @@ impl HttpClient {
     #[must_use]
     pub fn policy(&self) -> TransportPolicy {
         self.policy
-    }
-
-    /// The underlying `reqwest` client, for a request the ad-hoc API does not
-    /// cover.
-    #[must_use]
-    pub fn raw(&self) -> &reqwest::Client {
-        &self.inner
     }
 
     /// Sends a `JSON` `POST` and decodes the `JSON` response body.
@@ -81,10 +77,7 @@ impl HttpClient {
         body: &Value,
     ) -> Result<Value> {
         let request = HttpRequest::post_json(profile, path, body)?;
-        match self.send_json(request).await {
-            Ok(value) => Ok(value),
-            Err(error) => Err(error),
-        }
+        self.send_json(request).await
     }
 
     /// Sends a `JSON` request and decodes the `JSON` response body.
@@ -94,8 +87,11 @@ impl HttpClient {
     /// Returns a mapped [`Error::Provider`] for any non-success status or
     /// transport failure, and [`Error::Json`] when the body is not valid `JSON`.
     pub async fn send_json(&self, request: HttpRequest) -> Result<Value> {
-        let response = self.send(request).await?;
-        read_json(response).await
+        let timeout = request.timeout.or(self.policy.request_timeout);
+        deadline(timeout, async {
+            read_json(check_status(self.send(request).await?).await?).await
+        })
+        .await
     }
 
     /// Sends a `multipart/form-data` `POST` and decodes the `JSON` response
@@ -117,10 +113,7 @@ impl HttpClient {
     ) -> Result<Value> {
         let mut request = HttpRequest::on(profile, HttpMethod::Post, path)?;
         request.body = Body::Multipart(fields);
-        match self.send_json(request).await {
-            Ok(value) => Ok(value),
-            Err(error) => Err(error),
-        }
+        self.send_json(request).await
     }
 
     /// Sends a `GET` and returns the raw response body, bounded.
@@ -135,8 +128,10 @@ impl HttpClient {
     pub async fn send_get_bytes(&self, profile: &VendorProfile, path: &str) -> Result<Vec<u8>> {
         let mut request = HttpRequest::on(profile, HttpMethod::Get, path)?;
         "application/octet-stream".clone_into(&mut request.accept);
-        let response = self.send(request).await?;
-        read_bounded(response).await
+        deadline(self.policy.request_timeout, async {
+            read_bounded(check_status(self.send(request).await?).await?).await
+        })
+        .await
     }
 
     /// Opens an `SSE` stream over the port, with the policy's idle timeout.
@@ -157,8 +152,11 @@ impl HttpClient {
     ) -> Result<SseStream> {
         let mut request = HttpRequest::post_json(profile, path, body)?;
         // The wire is asked for a stream, so the transport says it accepts one.
-        "text/event-stream".clone_into(&mut request.accept);
-        let response = self.send(request).await?;
+        crate::ported::stream_accept(profile).clone_into(&mut request.accept);
+        let response = deadline(self.policy.request_timeout, async {
+            check_status(self.send(request).await?).await
+        })
+        .await?;
         Ok(guard_idle(
             crate::ported::decode_for(response, profile),
             self.policy.stream_idle_timeout,
@@ -203,7 +201,7 @@ impl HttpTransport for HttpClient {
 ///
 /// It bounds the wait for the response head: a body is bounded by the idle
 /// timeout that guards it once it is open.
-async fn deadline<T>(
+pub(crate) async fn deadline<T>(
     timeout: Option<std::time::Duration>,
     future: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {

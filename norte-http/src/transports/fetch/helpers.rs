@@ -56,8 +56,17 @@ pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Byt
         .get_reader()
         .dyn_into::<ReadableStreamDefaultReader>();
     wasm_bindgen_futures::spawn_local(async move {
-        let Ok(reader) = reader else {
-            return;
+        let reader = match reader {
+            Ok(reader) => reader,
+            Err(_) => {
+                let _ = sender
+                    .send(Err(Error::provider(ProviderError::new(
+                        ProviderErrorKind::Transport,
+                        "the browser refused a response reader",
+                    ))))
+                    .await;
+                return;
+            }
         };
         loop {
             // The read and the closing of the channel are awaited together:

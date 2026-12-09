@@ -73,7 +73,7 @@ async fn listing_models_is_a_get_to_the_profiles_models_path() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(seen[0].method, HttpMethod::Get);
-    assert_eq!(seen[0].url.path(), "/v1/models");
+    assert_eq!(seen[0].url().path(), "/v1/models");
     assert!(matches!(seen[0].body, Body::Empty));
 }
 
@@ -93,8 +93,8 @@ async fn a_cursor_is_appended_as_a_query_parameter() {
         .seen
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert_eq!(seen[0].url.path(), "/v1/models");
-    assert_eq!(seen[0].url.query(), Some("after_id=page-1"));
+    assert_eq!(seen[0].url().path(), "/v1/models");
+    assert_eq!(seen[0].url().query(), Some("after_id=page-1"));
 }
 
 #[tokio::test]

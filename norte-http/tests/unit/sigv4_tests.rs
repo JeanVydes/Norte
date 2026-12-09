@@ -174,3 +174,111 @@ fn the_secrets_never_reach_debug() {
     assert!(!rendered.contains("wJalrXUtnFEMI"), "{rendered}");
     assert!(!rendered.contains("secret-token"), "{rendered}");
 }
+
+#[test]
+fn the_query_is_signed_as_its_values() {
+    let request = SigningRequest {
+        query: "Action=List&Version=1&prefix=a%2Fb&space=a+b",
+        ..vanilla()
+    };
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let signed = sign(&request, &credentials(), &config, time());
+    // The canonical query is a%2Fb, a%20b, Action, Version sorted; the
+    // signature must not depend on how the transport spelled the space.
+    let same = SigningRequest {
+        query: "Version=1&space=a%20b&prefix=a%2Fb&Action=List",
+        ..vanilla()
+    };
+    assert_eq!(
+        signed.authorization,
+        sign(&same, &credentials(), &config, time()).authorization,
+        "order and space spelling of the query do not change what is signed"
+    );
+}
+
+#[test]
+fn a_header_with_inner_whitespace_is_signed_folded() {
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let one = SigningRequest {
+        headers: vec![("host", "example.amazonaws.com"), ("x-note", "a  b")],
+        ..vanilla()
+    };
+    let two = SigningRequest {
+        headers: vec![("host", "example.amazonaws.com"), ("x-note", "a b")],
+        ..vanilla()
+    };
+    assert_eq!(
+        sign(&one, &credentials(), &config, time()).authorization,
+        sign(&two, &credentials(), &config, time()).authorization
+    );
+}
+
+#[test]
+fn a_repeated_header_is_one_name_with_both_values() {
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let repeated = SigningRequest {
+        headers: vec![
+            ("host", "example.amazonaws.com"),
+            ("x-note", "a"),
+            ("x-note", "b"),
+        ],
+        ..vanilla()
+    };
+    let joined = SigningRequest {
+        headers: vec![("host", "example.amazonaws.com"), ("x-note", "a,b")],
+        ..vanilla()
+    };
+    assert_eq!(
+        sign(&repeated, &credentials(), &config, time()).authorization,
+        sign(&joined, &credentials(), &config, time()).authorization
+    );
+}
+
+#[test]
+fn the_header_name_case_does_not_change_the_signature() {
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let lower = SigningRequest {
+        headers: vec![("host", "example.amazonaws.com"), ("x-note", "v")],
+        ..vanilla()
+    };
+    let upper = SigningRequest {
+        headers: vec![("Host", "example.amazonaws.com"), ("X-Note", "v")],
+        ..vanilla()
+    };
+    assert_eq!(
+        sign(&lower, &credentials(), &config, time()).authorization,
+        sign(&upper, &credentials(), &config, time()).authorization
+    );
+}
+
+#[test]
+fn a_host_with_a_port_is_signed_as_it_is() {
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let request = SigningRequest {
+        headers: vec![("host", "127.0.0.1:8080")],
+        ..vanilla()
+    };
+    // The request's Debug reports its shape, never a header value: a header may
+    // be an authorization, so none is printed, host or not.
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("127.0.0.1:8080"), "{debug}");
+    let signed = sign(&request, &credentials(), &config, time());
+    assert!(
+        signed
+            .authorization
+            .contains("SignedHeaders=host;x-amz-date")
+    );
+}
+
+#[test]
+fn a_temporary_credential_signs_its_token_into_the_headers() {
+    let config = AwsSigningConfig::new("us-east-1", "service");
+    let temporary = credentials().with_session_token("token");
+    let signed = sign(&vanilla(), &temporary, &config, time());
+    // The token is part of the canonical headers, so the same request
+    // without it signs differently.
+    assert_ne!(
+        signed.authorization,
+        sign(&vanilla(), &credentials(), &config, time()).authorization
+    );
+}

@@ -47,7 +47,11 @@ impl UploadProtocol {
         let content_type = request.mime.as_str().to_owned();
         let body = serde_json::json!({ "file": { "displayName": request.filename } });
         let source = request.source;
-        let request = HttpRequest::post_json(profile, &upload_root(profile), &body)?;
+        let request = HttpRequest::post_json(profile, "files", &body)?;
+        // The upload collection is a sibling root of the API's (`.../upload/
+        // v1beta/files`), which no relative path can express. It is still the
+        // provider's own origin, so the profile's credential stays on it.
+        let request = request.with_url(upload_root(profile))?;
         let request = request.with_headers([
             ("X-Goog-Upload-Protocol".to_owned(), "resumable".to_owned()),
             ("X-Goog-Upload-Command".to_owned(), "start".to_owned()),
@@ -89,13 +93,9 @@ impl UploadProtocol {
     /// transport's error when the upload request fails.
     pub async fn send(
         self,
-        profile: &VendorProfile,
         transport: &dyn HttpTransport,
         source: FileSource,
     ) -> Result<serde_json::Value> {
-        // The upload URL is a location the API handed out, so the request is
-        // made with a profile that carries no credential and no vendor header.
-        let anonymous = VendorProfile::unauthenticated(profile.wire.clone(), &profile.base_url)?;
         let stream: norte_types::ByteStream<norte_core::Error> = match source {
             FileSource::Bytes(bytes) => {
                 Box::pin(futures_util::stream::once(async move { Ok(bytes) }))
@@ -107,13 +107,17 @@ impl UploadProtocol {
                 )));
             }
         };
+        // The session URL is a location the API handed out, not the configured
+        // origin: it is addressed as given, with no credential of the profile.
+        let session_url = url::Url::parse(&self.url)
+            .map_err(|error| Error::InvalidInput(format!("gemini files: upload url: {error}")))?;
         let request = HttpRequest {
             body: Body::Stream {
                 content_type: self.content_type,
                 bytes: stream,
                 content_length: Some(self.content_length),
             },
-            ..HttpRequest::on(&anonymous, HttpMethod::Post, &self.url)?
+            ..HttpRequest::to(session_url, HttpMethod::Post)
         };
         let request = request.with_headers([
             ("X-Goog-Upload-Offset".to_owned(), "0".to_owned()),

@@ -10,7 +10,7 @@
 use std::fmt::{Debug, Formatter};
 
 use chrono::{DateTime, Utc};
-use norte_core::Result;
+use norte_core::{Error, Result};
 
 use crate::auth::AuthScheme;
 use crate::vendor::VendorProfile;
@@ -121,16 +121,35 @@ impl VendorProfile {
 /// A transport resolves the `URL`, sets the headers and then asks
 /// [`apply_auth`] for whatever authentication needs all of that final. It
 /// borrows the pieces rather than owning them, so signing never copies a body.
+/// `headers` is the complete list the transport will send, once: the signer
+/// covers exactly it and takes no second source of headers.
 pub struct Outgoing<'a> {
     /// The method, uppercase, as the signature spells it.
     pub method: &'a str,
-    /// The final `URL`, joined onto the profile's base.
+    /// The final `URL`.
     pub url: &'a url::Url,
     /// The headers the transport will send, by their lowercase name, in the
     /// spelling the wire uses.
     pub headers: Vec<(String, String)>,
-    /// The body, exactly as it will be sent.
+    /// The body, exactly as it will be sent, when it is available up front.
     pub body: &'a [u8],
+    /// What the body is, so the signer can refuse what it cannot hash instead
+    /// of signing a digest of bytes that are not the ones sent.
+    pub body_kind: SignedBody,
+}
+
+/// What the signer knows about the body of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignedBody {
+    /// No body.
+    Empty,
+    /// Bytes available in [`Outgoing::body`].
+    Bytes,
+    /// A body the signer cannot see, with the reason it is refused.
+    Unavailable {
+        /// Why the body cannot be hashed before it is sent.
+        reason: &'static str,
+    },
 }
 
 /// Applies a request's authentication to a request that is otherwise final.
@@ -142,10 +161,10 @@ pub struct Outgoing<'a> {
 ///
 /// # Errors
 ///
-/// Returns an input error when a header is not valid for `HTTP`.
+/// Returns an input error when a header is not valid for `HTTP`, and when a
+/// signature is asked for a body it cannot hash.
 pub fn apply_auth(
     auth: &AuthScheme,
-    configured_headers: &norte_types::Headers,
     outgoing: &Outgoing<'_>,
     now: DateTime<Utc>,
 ) -> Result<Vec<(String, String)>> {
@@ -156,16 +175,20 @@ pub fn apply_auth(
             value.to_str().unwrap_or_default().to_owned(),
         ));
     }
-    let mut signed = outgoing.headers.clone();
-    signed.extend(headers.iter().cloned());
-    // Headers the caller configured are part of the request, so the signature
-    // covers them too: leaving them out would sign something other than what
-    // is sent.
-    for (name, values) in configured_headers.iter() {
-        for value in values {
-            signed.push((name.as_str().to_owned(), value.clone()));
+    if let Some(reason) = match outgoing.body_kind {
+        SignedBody::Unavailable { reason } => Some(reason),
+        SignedBody::Empty | SignedBody::Bytes => None,
+    } {
+        // Signing the empty hash and then sending other bytes produces a request
+        // the provider rejects, or worse, one it accepts as something else.
+        if matches!(auth, AuthScheme::AwsSigV4(_)) {
+            return Err(Error::InvalidInput(format!(
+                "a SigV4 signature cannot cover this body: {reason}"
+            )));
         }
     }
+    let mut signed = outgoing.headers.clone();
+    signed.extend(headers.iter().cloned());
     let request = SigningRequest {
         method: outgoing.method,
         path: outgoing.url.path(),

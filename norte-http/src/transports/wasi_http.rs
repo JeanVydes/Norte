@@ -17,8 +17,9 @@ use wasip2::http::types::{Method, OutgoingBody, OutgoingRequest, Scheme};
 use wasip2::http::{outgoing_handler, types};
 
 use crate::port::{
-    Body, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, TransportFuture,
+    HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, TransportFuture,
 };
+use crate::prepared::Prepared;
 
 mod body;
 
@@ -46,92 +47,26 @@ impl WasiHttpTransport {
     /// capability error for a multipart body, which this port has no boundary
     /// to assemble.
     pub async fn send_blocking(&self, request: HttpRequest) -> Result<HttpResponse> {
-        let mut url = request.url.clone();
-        if let Some((name, value)) = request.auth.query_param() {
-            url.query_pairs_mut().append_pair(name, value);
-        }
+        let timeout = request.timeout;
+        let method = request.method;
+        let prepared = Prepared::new(request)?;
+        let url = prepared.url.clone();
         let options = types::RequestOptions::new();
-        if let Some(timeout) = request.timeout {
+        if let Some(timeout) = timeout {
             let nanos = u64::try_from(timeout.as_nanos()).unwrap_or(u64::MAX);
             let _ = options.set_first_byte_timeout(Some(nanos));
         }
         let fields = types::Fields::new();
-        let headers = request
-            .auth
-            .headers()?
-            .into_iter()
-            .map(|(name, value)| {
-                let value = value.to_str().unwrap_or_default().as_bytes().to_vec();
-                (name.to_string(), value)
-            })
-            .chain(request.default_headers.iter().flat_map(|(name, values)| {
-                values
-                    .iter()
-                    .map(move |value| (name.as_str().to_owned(), value.as_bytes().to_vec()))
-            }))
-            // The accept and content-type of the request itself are headers
-            // too: a provider that gets a JSON body without its content type
-            // rejects a request that was serialized correctly.
-            .chain(std::iter::once((
-                "accept".to_owned(),
-                request.accept.as_bytes().to_vec(),
-            )))
-            .chain(match &request.body {
-                Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
-                    Some(("content-type".to_owned(), content_type.as_bytes().to_vec()))
-                }
-                Body::Empty | Body::Multipart(_) => None,
-            })
-            // Operation headers last, before authentication: they describe this
-            // request, and the signature covers them.
-            .chain(request.headers.iter().flat_map(|(name, values)| {
-                values
-                    .iter()
-                    .map(move |value| (name.as_str().to_owned(), value.as_bytes().to_vec()))
-            }));
-        let mut headers: Vec<(String, Vec<u8>)> = headers.collect();
-        // Authentication that covers the whole request is applied last, once
-        // the method, the URL and the headers are final.
-        let body_bytes = match &request.body {
-            Body::Bytes { bytes, .. } => bytes.as_ref(),
-            Body::Empty | Body::Multipart(_) | Body::Stream { .. } => &[],
-        };
-        let outgoing = crate::aws::Outgoing {
-            method: match request.method {
-                HttpMethod::Get => "GET",
-                HttpMethod::Post => "POST",
-                HttpMethod::Put => "PUT",
-                HttpMethod::Patch => "PATCH",
-                HttpMethod::Delete => "DELETE",
-            },
-            url: &url,
-            headers: headers
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        name.to_lowercase(),
-                        String::from_utf8_lossy(value).into_owned(),
-                    )
-                })
-                .collect(),
-            body: body_bytes,
-        };
-        for (name, value) in crate::aws::apply_auth(
-            &request.auth,
-            &request.default_headers,
-            &outgoing,
-            chrono::Utc::now(),
-        )? {
-            headers.push((name, value.into_bytes()));
-        }
-        for (name, value) in headers {
+        // Every header the preparation decided, once: authentication is already
+        // among them, so it is not added a second time here.
+        for (name, value) in prepared.header_pairs() {
             fields
-                .append(&name, &value)
+                .append(&name, value.as_bytes())
                 .map_err(|error| transport(&format!("the host refused a header: {error:?}")))?;
         }
         let outgoing = OutgoingRequest::new(fields);
         outgoing
-            .set_method(&method(request.method))
+            .set_method(&method_of(method))
             .map_err(|()| transport("the host refused the method"))?;
         outgoing
             .set_scheme(Some(&scheme(&url)))
@@ -155,7 +90,7 @@ impl WasiHttpTransport {
             .map_err(|()| transport("the host refused a body"))?;
         let pending = outgoing_handler::handle(outgoing, Some(options))
             .map_err(|code| transport(&format!("the request was refused: {code:?}")))?;
-        write_body(&body, &request.body)?;
+        write_body(&body, prepared.body)?;
         OutgoingBody::finish(body, None)
             .map_err(|code| transport(&format!("the body was refused: {code:?}")))?;
 
@@ -220,7 +155,7 @@ impl HttpTransport for WasiHttpTransport {
     }
 }
 
-fn method(method: HttpMethod) -> Method {
+fn method_of(method: HttpMethod) -> Method {
     match method {
         HttpMethod::Get => Method::Get,
         HttpMethod::Post => Method::Post,

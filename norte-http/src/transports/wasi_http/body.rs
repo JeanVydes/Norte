@@ -14,13 +14,13 @@ use wasip2::http::types;
 use wasip2::http::types::{IncomingBody, OutgoingBody};
 use wasip2::io::streams::StreamError;
 
-use crate::port::Body;
+use crate::prepared::PreparedBody;
 
-pub(super) fn write_body(body: &OutgoingBody, request: &Body) -> Result<()> {
-    let bytes: &[u8] = match request {
-        Body::Empty => &[],
-        Body::Bytes { bytes, .. } => bytes.as_ref(),
-        Body::Multipart(_) | Body::Stream { .. } => {
+pub(super) fn write_body(body: &OutgoingBody, request: PreparedBody) -> Result<()> {
+    let bytes: &[u8] = match &request {
+        PreparedBody::Empty => &[],
+        PreparedBody::Bytes(bytes) => bytes,
+        PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => {
             return Err(transport(
                 "a body this port cannot write: it has no boundary to assemble a multipart one, and it writes bytes, not a stream",
             ));

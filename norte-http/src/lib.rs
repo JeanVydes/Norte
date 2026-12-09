@@ -27,6 +27,8 @@ mod model_stream;
 pub mod port;
 /// A transport-agnostic client built on that port.
 pub mod ported;
+/// One request, prepared once, for every transport.
+pub mod prepared;
 /// Vendor deviations from a reference wire format.
 pub mod quirk;
 /// Secrets that never reach logs or debug output.

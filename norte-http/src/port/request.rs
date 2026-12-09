@@ -59,19 +59,33 @@ impl HttpRequest {
     /// request's, its auth scheme the request's credential, and its headers
     /// the request's defaults.
     ///
+    /// A path is a resource on the profile's own origin. An absolute `URL` is
+    /// refused: a credential belongs to the origin it was configured for, and
+    /// resolving one onto another host would hand it over. A location on
+    /// another host is reached with [`HttpRequest::to`], which carries no
+    /// credential.
+    ///
     /// # Errors
     ///
     /// Returns [`norte_core::Error::InvalidInput`] when `path` cannot be joined
-    /// onto the profile's base `URL`.
+    /// onto the profile's base `URL`, or when it is an absolute `URL`.
     pub fn on(profile: &VendorProfile, method: HttpMethod, path: &str) -> Result<Self> {
+        if url::Url::parse(path).is_ok_and(|url| matches!(url.scheme(), "http" | "https")) {
+            return Err(norte_core::Error::InvalidInput(
+                "a request on a profile takes a resource path, not an absolute URL: use \
+                 HttpRequest::to for another origin"
+                    .to_owned(),
+            ));
+        }
         let mut default_headers = Headers::new();
         for (name, value) in &profile.headers {
             default_headers
                 .append(name.clone(), value.clone())
                 .map_err(norte_core::Error::from)?;
         }
+        let url = profile.endpoint(path)?;
         Ok(Self {
-            url: profile.endpoint(path)?,
+            url,
             auth: profile.auth.clone(),
             default_headers,
             method,
@@ -124,6 +138,37 @@ impl HttpRequest {
                 .append(name, value)
                 .map_err(norte_core::Error::from)?;
         }
+        Ok(self)
+    }
+
+    /// The same request, addressed to `url` instead of the one it has.
+    ///
+    /// It is for a location the provider itself named, on its own origin,
+    /// that a relative path cannot express: an upload collection beside the
+    /// API root, say. The credential is kept, so the origin must be the one it
+    /// belongs to. For a location on another host, build the request with
+    /// [`HttpRequest::to`], which carries no credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`norte_core::Error::InvalidInput`] when `url` is not an
+    /// absolute `http` or `https` URL, or when its origin differs from the
+    /// request's.
+    pub fn with_url(mut self, url: impl AsRef<str>) -> Result<Self> {
+        let parsed = url::Url::parse(url.as_ref())
+            .map_err(|error| norte_core::Error::InvalidInput(format!("request url: {error}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(norte_core::Error::InvalidInput(format!(
+                "request url: only http and https, not {}",
+                parsed.scheme()
+            )));
+        }
+        if parsed.origin() != self.url.origin() {
+            return Err(norte_core::Error::InvalidInput(
+                "request url: another origin would receive the credential".to_owned(),
+            ));
+        }
+        self.url = parsed;
         Ok(self)
     }
 

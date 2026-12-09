@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use futures_core::Stream;
 use futures_util::StreamExt;
 use reqwest::Response;
 use serde_json::Value;
@@ -73,9 +74,19 @@ pub(crate) fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String>
 /// Fails the stream with a transport error when the provider stays silent for
 /// longer than `idle`, so a stalled answer cannot hang a turn forever.
 pub(crate) fn guard_idle(stream: SseStream, idle: Option<Duration>) -> SseStream {
+    Box::pin(guard_items(stream, idle))
+}
+
+/// The same guard over any item, which is what the port's body needs.
+pub(crate) fn guard_items<T: Send + 'static>(
+    stream: impl Stream<Item = Result<T>> + Send + 'static,
+    idle: Option<Duration>,
+) -> std::pin::Pin<Box<dyn Stream<Item = Result<T>> + Send>> {
     let Some(idle) = idle else {
-        return stream;
+        return Box::pin(stream);
     };
+    // One concrete stream type for both arms, so the guard is a plain stream.
+    let stream: std::pin::Pin<Box<dyn Stream<Item = Result<T>> + Send>> = Box::pin(stream);
     Box::pin(futures_util::stream::unfold(
         Some(stream),
         move |state| async move {

@@ -37,7 +37,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
 
   msrv:
     name: MSRV (rust-version)
@@ -49,7 +49,7 @@ jobs:
           toolchain: "1.85.0"
       - uses: Swatinem/rust-cache@v2
       - name: Check against the declared MSRV
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-features --all-targets
 
   generated-docs:
     name: Generated Docs Freshness (AGENTS.md 15)
@@ -127,6 +127,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Inspect the dependency graph
         run: bash scripts/check-dependencies.sh
+      - name: Run a host-defined wire with no built-in adapter
+        run: python3 -B scripts/check_layer_ownership.py --minimal-consumer
 
   # The wasm jobs are not here: they are declared below, with the tools they need.
   test:
@@ -151,7 +153,7 @@ jobs:
       - name: Build the workspace
         run: cargo build --workspace --verbose
       - name: Run the workspace tests (unit, integration, doc)
-        run: cargo test --workspace --verbose
+        run: cargo test --workspace --all-features --verbose
 
   live:
     name: Live Provider Smoke (FR-TEST-2)
@@ -183,8 +185,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check every wasm target
         run: |
-          cargo check --workspace --lib --target wasm32-unknown-unknown
-          cargo check -p norte-http --target wasm32-wasip2 --features wasi-http
+          cargo check --workspace --all-features --lib --target wasm32-unknown-unknown
+          cargo check --workspace --lib --all-features --target wasm32-wasip2
 
   browser:
     name: Browser Transport (real browser)
@@ -206,6 +208,7 @@ jobs:
           export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
           export WASM_BINDGEN_TEST_TIMEOUT=120
           cargo test -p norte-http --target wasm32-unknown-unknown
+          cargo test -p norte-voyage --target wasm32-unknown-unknown --test browser
 
   docs:
     name: Documentation
@@ -217,7 +220,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2
       - name: Build docs, denying warnings
-        run: cargo doc --workspace --no-deps --document-private-items
+        run: cargo doc --workspace --all-features --no-deps --document-private-items
         env:
           RUSTDOCFLAGS: -D warnings
 

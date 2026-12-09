@@ -14,6 +14,41 @@ pub enum VideoCondition {
     Extend(MediaPart),
 }
 
+/// Output aspect for a native video model, not a local crop.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VideoAspect {
+    /// 16:9 landscape.
+    Landscape,
+    /// 9:16 portrait.
+    Portrait,
+}
+/// Native output resolution, not an instruction to upscale locally.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VideoHeight {
+    /// HD (720p).
+    Hd720,
+    /// Full HD (1080p).
+    Hd1080,
+    /// Ultra HD (2160p).
+    Uhd2160,
+}
+/// Optional native rendering requests. Unsupported controls must fail explicitly.
+#[derive(Default)]
+pub struct VideoRendering {
+    /// Output sample count; omission asks for one clip.
+    pub count: Option<std::num::NonZeroU8>,
+    /// Exact requested duration (whole seconds).
+    pub duration_seconds: Option<std::num::NonZeroU8>,
+    /// Requested aspect.
+    pub aspect: Option<VideoAspect>,
+    /// Requested resolution.
+    pub height: Option<VideoHeight>,
+    /// Native reproducibility hint; zero is a meaningful seed.
+    pub seed: Option<u32>,
+    /// Ask the model to generate or omit audio, if it supports this control.
+    pub generate_audio: Option<bool>,
+}
+
 /// Generate or transform a clip in a host-selected provider storage location.
 pub struct VideoRequest {
     /// Provider and model.
@@ -22,6 +57,8 @@ pub struct VideoRequest {
     pub prompt: String,
     /// Input media and operation.
     pub condition: VideoCondition,
+    /// Requested native output controls.
+    pub rendering: VideoRendering,
     /// Destination directory in provider-managed storage.
     pub destination: String,
 }

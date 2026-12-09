@@ -159,3 +159,6 @@ pub trait Reranker: Send + Sync {
     /// ambiguous correlation, a non-success response or a transport failure.
     async fn rerank(&self, request: RerankRequest) -> Result<RerankResponse>;
 }
+
+mod correlation;
+pub use correlation::correlate;

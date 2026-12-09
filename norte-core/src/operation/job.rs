@@ -105,51 +105,10 @@ impl JobRef {
     }
 }
 
-/// Normalized remote state. Preserve native details separately; an unknown
-/// provider state does not imply completion or success.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum JobPhase {
-    /// Waiting to start.
-    Queued,
-    /// In progress, including final processing.
-    Running,
-    /// Cancellation requested, but not yet acknowledged as terminal.
-    Cancelling,
-    /// Job completed; individual results may still contain failures.
-    Succeeded,
-    /// Provider reports a terminal partial completion rather than a full success or failure.
-    PartiallySucceeded,
-    /// Job execution failed.
-    Failed,
-    /// Provider confirmed cancellation.
-    Cancelled,
-    /// Job expired at the provider.
-    Expired,
-    /// A provider state without a known normalized meaning.
-    Other(String),
-}
-
-impl JobPhase {
-    /// Whether a known state is terminal; unknown states have no inferred answer.
-    #[must_use]
-    pub const fn is_terminal(&self) -> Option<bool> {
-        match self {
-            Self::Queued | Self::Running | Self::Cancelling => Some(false),
-            Self::Succeeded
-            | Self::PartiallySucceeded
-            | Self::Failed
-            | Self::Cancelled
-            | Self::Expired => Some(true),
-            Self::Other(_) => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operation::{ExecutionMode, OperationSupport, OperationTransport};
+    use crate::operation::{ExecutionMode, JobPhase, OperationSupport, OperationTransport};
     use crate::{Capabilities, ModalityCapabilities, ModelId, ModelRef};
 
     #[test]

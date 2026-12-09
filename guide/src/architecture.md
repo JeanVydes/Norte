@@ -38,3 +38,5 @@ Record lifecycle and numeric counters, not child stderr, credentials, body conte
 ## Verification
 
 `python3 scripts/check.py` runs the configured local gates, not every CI job. See the CI workflow for target/toolchain, browser and security checks. The HTTP ownership gate inspects resolved Cargo workspace members and declared dependencies, including aliases; it does not prove that every call site interprets status or destinations correctly. Use contract fixtures for those claims. Live provider tests are separate and require authorization for credentials and possible billing.
+
+Model-bound inference ports, native jobs and bidirectional session ownership are described in [Inference operations and portability](reference/inference.md).

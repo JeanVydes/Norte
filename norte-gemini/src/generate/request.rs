@@ -62,18 +62,13 @@ pub(crate) fn build_with_quirks(
     build_body(model, continuity, request, Some(reasoning), quirks)
 }
 
-/// Builds the wire body for a `countTokens` call, which accepts the prompt but
-/// no generation configuration.
-///
-/// # Errors
-///
-/// Returns an error when a part cannot be expressed on this wire.
-pub(crate) fn build_count(
-    model: &ModelRef,
-    continuity: &GeminiContinuity,
-    request: &ModelRequest,
-) -> Result<Value> {
-    build_body(model, continuity, request, None, &Quirks::new())
+/// Count the actual native generation body, including the model, rather than a prompt approximation.
+pub(super) fn count_body(model: &ModelRef, mut native: Value) -> Result<Value> {
+    native
+        .as_object_mut()
+        .ok_or_else(|| norte_core::Error::Codec("expected GenerateContent request".into()))?
+        .insert("model".into(), Value::String(qualified_model(model)));
+    Ok(serde_json::json!({"generateContentRequest":native}))
 }
 
 /// Builds the wire body that creates an explicit cached content: the prompt

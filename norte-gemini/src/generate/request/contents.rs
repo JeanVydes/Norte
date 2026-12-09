@@ -7,10 +7,10 @@ use serde_json::Value;
 
 use crate::continuity::GeminiContinuity;
 
+use super::super::content::{Blob, Content, FileReference, FunctionCall};
 use super::types::{
-    Blob, Content, ContentRole, FileData, FileReference, FunctionCall, FunctionCallPart,
-    FunctionResponse, FunctionResponsePart, FunctionResponsePayload, InlineData, TextPart,
-    WirePart,
+    ContentRole, FileData, FunctionCallPart, FunctionResponse, FunctionResponsePart,
+    FunctionResponsePayload, InlineData, TextPart, WirePart,
 };
 
 pub(super) fn instruction_count(messages: &[Message]) -> usize {
@@ -32,8 +32,8 @@ pub(super) fn build_contents(
     continuity: &GeminiContinuity,
     names: &CallNames,
     messages: &[Message],
-) -> Result<Vec<Content>> {
-    let mut out: Vec<Content> = Vec::new();
+) -> Result<Vec<Content<ContentRole, WirePart>>> {
+    let mut out: Vec<Content<ContentRole, WirePart>> = Vec::new();
     for message in messages {
         let role = if matches!(message.role, Role::Assistant) {
             ContentRole::Model
@@ -49,7 +49,11 @@ pub(super) fn build_contents(
     Ok(out)
 }
 
-fn push_content(role: ContentRole, parts: Vec<WirePart>, out: &mut Vec<Content>) {
+fn push_content(
+    role: ContentRole,
+    parts: Vec<WirePart>,
+    out: &mut Vec<Content<ContentRole, WirePart>>,
+) {
     if parts.is_empty() {
         return;
     }
@@ -89,7 +93,9 @@ fn push_part(
                 out.push(WirePart::FunctionCall(FunctionCallPart {
                     function_call: FunctionCall {
                         name: call.name.to_string(),
-                        args: call.arguments.clone(),
+                        args: Some(call.arguments.clone()),
+                        id: None,
+                        extra: Default::default(),
                     },
                 }));
             }

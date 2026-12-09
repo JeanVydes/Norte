@@ -37,24 +37,39 @@ pub(crate) use items::{
 /// The body of one `POST /responses`.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ResponsesBody {
+    #[serde(flatten)]
+    pub prompt: ResponsesPrompt,
+    #[serde(flatten)]
+    pub generation: GenerationOptions,
+}
+
+/// The inputs shared between Responses generation and native token counting.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct ResponsesPrompt {
     pub model: String,
     pub input: Vec<InputItem>,
-    pub stream: bool,
-    pub store: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<Value>,
+    pub tools: Vec<Tool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parallel_tool_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Reasoning>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub include: Vec<Include>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<TextConfig>,
+}
+
+/// Controls not accepted by the input-token counting endpoint.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GenerationOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<bool>,
+    pub store: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub include: Vec<Include>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +80,30 @@ pub(crate) struct ResponsesBody {
     pub top_logprobs: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_key: Option<String>,
+}
+
+/// Function parameters are ours to encode; a native provider-tool declaration
+/// belongs to the host and is forwarded verbatim.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Tool {
+    Function {
+        #[serde(rename = "type")]
+        kind: FunctionKind,
+        #[serde(flatten)]
+        definition: crate::function_definition::FunctionDefinition,
+    },
+    Vendor(serde_json::Map<String, Value>),
+}
+
+/// Even an opaque provider record must be an object inside native item/tool arrays.
+pub(super) fn vendor_record(value: Value) -> norte_core::Result<serde_json::Map<String, Value>> {
+    match value {
+        Value::Object(record) => Ok(record),
+        _ => Err(norte_core::Error::InvalidInput(
+            "Responses vendor record must be an object".into(),
+        )),
+    }
 }
 
 /// The `tool_choice` field: three bare strings or a forced function.

@@ -6,6 +6,7 @@ use norte_core::{Result, StreamEvent};
 use serde_json::Value;
 
 use super::decoder::Decoder;
+use crate::messages::block::ThinkingBlock;
 
 #[derive(Clone, Debug)]
 pub(super) struct ReasoningState {
@@ -49,13 +50,14 @@ impl Decoder {
             return Ok(None);
         };
         let block = if state.redacted {
-            serde_json::json!({ "type": "redacted_thinking", "data": state.signature })
+            ThinkingBlock::RedactedThinking {
+                data: state.signature,
+            }
         } else {
-            serde_json::json!({
-                "type": "thinking",
-                "thinking": state.text,
-                "signature": state.signature,
-            })
+            ThinkingBlock::Thinking {
+                thinking: state.text,
+                signature: state.signature,
+            }
         };
         Ok(Some(StreamEvent::Continuity {
             index,

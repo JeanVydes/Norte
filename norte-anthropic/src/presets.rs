@@ -44,6 +44,7 @@ pub fn anthropic_endpoints() -> Endpoints {
     [
         (Endpoint::Inference, "messages"),
         (Endpoint::CountTokens, "messages/count_tokens"),
+        (Endpoint::BatchJobs, "messages/batches"),
         (Endpoint::Models, "models"),
     ]
     .into_iter()

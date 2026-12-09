@@ -51,6 +51,9 @@ pub fn gemini_endpoints() -> Endpoints {
         ),
         (Endpoint::CountTokens, "models/{model}:countTokens"),
         (Endpoint::Embedding, "models/{model}:embedContent"),
+        (Endpoint::BatchJobs, "batches"),
+        (Endpoint::BatchSubmit, "models/{model}:batchGenerateContent"),
+        (Endpoint::BatchList, "batches"),
         (Endpoint::Models, "models"),
     ]
     .into_iter()

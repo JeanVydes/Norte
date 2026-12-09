@@ -39,7 +39,7 @@ impl AnthropicContinuity {
     /// # Errors
     ///
     /// Returns a codec error when the value cannot be encoded.
-    pub fn fragment(&self, wire: &Value) -> Result<ContinuityFragment> {
+    pub fn fragment(&self, wire: &impl serde::Serialize) -> Result<ContinuityFragment> {
         let bytes = serde_json::to_vec(wire)?;
         Ok(ContinuityFragment::new(
             self.family.clone(),

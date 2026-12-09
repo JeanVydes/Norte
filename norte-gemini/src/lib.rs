@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 #![doc = "The `Google` Gemini wire family.\n\nThe crate ships no model catalog and no vendor table: the host supplies a\n[`Capabilities`], a [`VendorProfile`] naming the endpoint and credentials, and a\n[`ModelRef`]. The adapter maps the neutral core onto the `generateContent` API in\nboth directions.\n\nGemini caches prompt prefixes implicitly, so the deterministic cache boundaries\nreconstruction computes are not sent as breakpoints; the request is still built\nbyte-stably so the implicit cache can hit (FR-CACHE). An explicit cached content\ncan also be created with [`GeminiGenerate::create_cached_content`] and referenced\non a turn through the `google.gemini:cachedContent` vendor extension. [`GeminiFiles`] adds the Files API as an optional [`norte_core::ProviderFiles`] port for hosts that durable-ize media.\n\n[`Capabilities`]: norte_core::Capabilities\n[`VendorProfile`]: norte_http::VendorProfile\n[`ModelRef`]: norte_core::ModelRef"]
 
+pub mod batch;
+mod token_count;
+pub mod video;
+
 /// Continuity interpreted by the Gemini adapter.
 pub mod continuity;
 /// The embeddings surface: `:embedContent` and `:batchEmbedContents`.
@@ -39,3 +43,12 @@ pub fn capabilities_from_json(
     serde_json::from_value(value.clone())
         .map_err(|error| norte_core::Error::Codec(error.to_string()))
 }
+
+/// Native assessment protocol.
+pub mod decision;
+
+/// Native bidirectional inference protocol.
+#[cfg(all(feature = "realtime", not(target_arch = "wasm32")))]
+pub mod realtime;
+
+mod assessment_usage;

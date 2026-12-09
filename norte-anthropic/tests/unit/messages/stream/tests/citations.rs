@@ -50,3 +50,20 @@ async fn unknown_citations_keep_the_vendor_payload() {
     assert_eq!(namespace, "anthropic");
     assert_eq!(data["token"], "abc");
 }
+
+#[tokio::test]
+async fn page_ranges_retain_their_native_units_and_attribution() {
+    let events=drain_partial(&[
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"page_location","document_title":"manual","document_index":2,"start_page_number":3,"end_page_number":5}}}"#,
+    ]).await;
+    let StreamEvent::Citation { citation, .. } = &events[1] else {
+        panic!("expected page citation")
+    };
+    let CitationSource::Extension { data, .. } = &citation.source else {
+        panic!("page numbers are not character offsets")
+    };
+    assert_eq!(data["document_index"], 2);
+    assert_eq!(data["start_page_number"], 3);
+    assert_eq!(citation.title.as_deref(), Some("manual"));
+}

@@ -125,7 +125,7 @@ impl GeminiBatch {
             "BATCH_STATE_EXPIRED" | "JOB_STATE_EXPIRED" => JobPhase::Expired,
             other => JobPhase::Other(other.into()),
         });
-        let stats = v.metadata.as_ref().and_then(|m| m.batch_stats.as_ref());
+        let counts = v.metadata.as_ref().and_then(|m| m.batch_stats.as_ref());
         let output = v
             .response
             .as_ref()
@@ -153,16 +153,16 @@ impl GeminiBatch {
             phase,
             native_status: status.map(str::to_owned),
             counts: BatchCounts {
-                total: stats
-                    .and_then(|s| s.request_count.as_ref())
+                total: counts
+                    .and_then(|s| s.total.as_ref())
                     .map(dto::Count::value)
                     .transpose()?,
-                succeeded: stats
-                    .and_then(|s| s.successful_request_count.as_ref())
+                succeeded: counts
+                    .and_then(|s| s.succeeded.as_ref())
                     .map(dto::Count::value)
                     .transpose()?,
-                failed: stats
-                    .and_then(|s| s.failed_request_count.as_ref())
+                failed: counts
+                    .and_then(|s| s.failed.as_ref())
                     .map(dto::Count::value)
                     .transpose()?,
                 ..Default::default()
@@ -210,9 +210,9 @@ impl NativeBatch for GeminiBatch {
         self.job(&self.operation(job).await?)
     }
     async fn cancel(&self, job: &JobRef) -> Result<BatchJob> {
-        let path = format!("{}:cancel", self.path(job)?);
         #[derive(serde::Serialize)]
         struct Empty {}
+        let path = format!("{}:cancel", self.path(job)?);
         let response = self
             .model
             .transport()

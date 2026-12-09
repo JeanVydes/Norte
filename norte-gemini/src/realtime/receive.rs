@@ -5,9 +5,36 @@ use norte_core::{
     wire::base64_decode,
 };
 use norte_http::duplex::session::framing::reported_tokens;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{IgnoredAny, MapAccess, Visitor},
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
+/// These fields only decide whether to emit the original bounded frame. Consume
+/// unknown members without copying their keys and values into a second tree.
+fn has_extensions<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<bool, D::Error> {
+    struct Seen;
+    impl<'de> Visitor<'de> for Seen {
+        type Value = bool;
+
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("a Live protocol object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<bool, A::Error> {
+            let mut seen = false;
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
+                seen = true;
+            }
+            Ok(seen)
+        }
+    }
+    deserializer.deserialize_map(Seen)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Frame {
@@ -17,13 +44,13 @@ struct Frame {
     session_resumption_update: Option<Resume>,
     go_away: Option<Marker>,
     usage_metadata: Option<Tokens>,
-    #[serde(flatten)]
-    extensions: BTreeMap<String, Value>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
 }
 #[derive(Deserialize)]
 struct Marker {
-    #[serde(flatten)]
-    _native: BTreeMap<String, serde::de::IgnoredAny>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    _has_extensions: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,13 +61,13 @@ struct Content {
     interrupted: bool,
     #[serde(default)]
     turn_complete: bool,
-    #[serde(flatten)]
-    extensions: BTreeMap<String, Value>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
 }
 #[derive(Deserialize)]
 struct Turn {
-    #[serde(flatten)]
-    extensions: BTreeMap<String, serde::de::IgnoredAny>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
     parts: Vec<Part>,
 }
 #[derive(Serialize, Deserialize)]
@@ -65,21 +92,21 @@ struct Blob {
 }
 #[derive(Deserialize)]
 struct Transcript {
-    #[serde(flatten)]
-    extensions: BTreeMap<String, serde::de::IgnoredAny>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
     text: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Calls {
-    #[serde(flatten)]
-    extensions: BTreeMap<String, serde::de::IgnoredAny>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
     function_calls: Vec<Call>,
 }
 #[derive(Deserialize)]
 struct Call {
-    #[serde(flatten)]
-    extensions: BTreeMap<String, serde::de::IgnoredAny>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
     id: String,
     name: norte_core::ToolName,
     #[serde(default)]
@@ -88,8 +115,8 @@ struct Call {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Resume {
-    #[serde(flatten)]
-    extensions: BTreeMap<String, serde::de::IgnoredAny>,
+    #[serde(flatten, deserialize_with = "has_extensions")]
+    has_extensions: bool,
     resumable: bool,
     new_handle: Option<String>,
 }
@@ -107,15 +134,15 @@ pub(super) fn acknowledged(v: &str) -> bool {
 pub(super) fn gemini(v: &str, model: &ModelRef, scope: Option<&str>) -> Result<RealtimeFrame> {
     let frame: Frame = serde_json::from_str(v)?;
     let mut out = Vec::new();
-    let mut native = !frame.extensions.is_empty() || frame.setup_complete.is_some();
+    let mut native = frame.has_extensions || frame.setup_complete.is_some();
     if let Some(content) = frame.server_content {
-        native |= !content.extensions.is_empty();
+        native |= content.has_extensions;
         if let Some(turn) = content.model_turn {
-            native |= !turn.extensions.is_empty();
+            native |= turn.has_extensions;
             parts(turn.parts, &mut out)?;
         }
         if let Some(t) = content.output_transcription {
-            native |= !t.extensions.is_empty();
+            native |= t.has_extensions;
             out.push(Event::Transcript(t.text));
         }
         if content.interrupted {
@@ -126,8 +153,7 @@ pub(super) fn gemini(v: &str, model: &ModelRef, scope: Option<&str>) -> Result<R
         }
     }
     if let Some(c) = frame.tool_call {
-        native |=
-            !c.extensions.is_empty() || c.function_calls.iter().any(|f| !f.extensions.is_empty());
+        native |= c.has_extensions || c.function_calls.iter().any(|f| f.has_extensions);
         if c.function_calls.len() > 128 {
             return Err(Error::LimitExceeded {
                 what: "Live calls per frame".into(),
@@ -141,7 +167,7 @@ pub(super) fn gemini(v: &str, model: &ModelRef, scope: Option<&str>) -> Result<R
         }));
     }
     if let Some(r) = frame.session_resumption_update {
-        native |= !r.extensions.is_empty();
+        native |= r.has_extensions;
         let handle = if r.resumable {
             Some(ResumeHandle::new(
                 model.clone(),

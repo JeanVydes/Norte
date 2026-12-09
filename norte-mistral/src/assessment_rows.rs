@@ -15,12 +15,12 @@ pub(crate) struct Rows<R> {
 }
 impl<R> Rows<R> {
     pub(crate) fn check(&self, n: usize) -> Result<()> {
-        if self.results.len() != n {
+        if self.results.len() == n {
+            Ok(())
+        } else {
             Err(Error::Codec(
                 "response cardinality does not match inputs".into(),
             ))
-        } else {
-            Ok(())
         }
     }
 }

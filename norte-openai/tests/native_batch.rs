@@ -14,6 +14,11 @@ use norte_openai::{
 use norte_testing::files_server::{Answer, Server};
 use std::sync::Arc;
 
+#[derive(serde::Deserialize)]
+struct Response {
+    output: Vec<serde::de::IgnoredAny>,
+}
+
 #[tokio::test]
 async fn file_batch_uses_scoped_files_and_correlated_results() -> Result<()> {
     let raw = r#"{"id":"batch_1","status":"completed","request_counts":{"total":2,"completed":1,"failed":1},"output_file_id":"file-ok","error_file_id":"file-bad"}"#;
@@ -75,10 +80,6 @@ async fn file_batch_uses_scoped_files_and_correlated_results() -> Result<()> {
     assert_eq!(seen[0].path(), "/custom/jobs");
     assert_eq!(seen[1].path(), "/custom/jobs?limit=5");
     assert_eq!(seen[3].path(), "/custom/jobs/batch_1/cancel");
-    #[derive(serde::Deserialize)]
-    struct Response {
-        output: Vec<serde::de::IgnoredAny>,
-    }
     let rows=decode_results::<Response>(br#"{"custom_id":"two","response":null,"error":{"code":"batch_expired","message":"expired"}}
 {"custom_id":"one","response":{"status_code":200,"body":{"output":[]}},"error":null}"#)?;
     assert_eq!(rows[0].id.as_str(), "two");

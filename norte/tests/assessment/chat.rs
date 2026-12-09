@@ -139,7 +139,7 @@ fn reference_encoder_budgets_the_complete_url_not_just_the_raw_bytes() -> Result
         Err(Error::LimitExceeded { .. })
     ));
     assert_eq!(
-        norte_core::assessment::text_sample_bytes(&["".to_owned(), "é".to_owned()])?,
+        norte_core::assessment::text_sample_bytes(&[String::new(), "é".to_owned()])?,
         4
     );
     Ok(())

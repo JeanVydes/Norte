@@ -53,7 +53,7 @@ fn request<'a>(b: &JsonBinding, r: &'a DecisionRequest) -> Result<Snapshot<'a>> 
     } else {
         let mut content = Vec::new();
         if !text.is_empty() {
-            content.push(Content::Text { text })
+            content.push(Content::Text { text });
         }
         for m in &r.media {
             total = total

@@ -269,7 +269,7 @@ async fn duplicate_named_answer_and_untyped_token_counts_are_not_accepted() -> R
         assert!(matches!(
             adapter.decide(request(predicate())).await,
             Err(Error::Codec(_))
-        ))
+        ));
     }
     Ok(())
 }

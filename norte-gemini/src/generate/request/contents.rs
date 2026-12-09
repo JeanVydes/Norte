@@ -95,7 +95,7 @@ fn push_part(
                         name: call.name.to_string(),
                         args: Some(call.arguments.clone()),
                         id: None,
-                        extra: Default::default(),
+                        extra: serde_json::Map::new(),
                     },
                 }));
             }

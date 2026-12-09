@@ -25,12 +25,12 @@ impl From<IndexedUsage> for Usage {
 
 #[derive(Deserialize)]
 pub(super) struct Metered {
-    tokens: Option<Tokens>,
+    tokens: Option<TokenBreakdown>,
     billed_units: Option<BilledUnits>,
 }
 
 #[derive(Deserialize)]
-struct Tokens {
+struct TokenBreakdown {
     input_tokens: Option<Number>,
     output_tokens: Option<Number>,
     #[serde(flatten)]

@@ -15,6 +15,13 @@ struct Mistral {
     error_file: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+struct CreateJob<'a> {
+    model: &'a str,
+    endpoint: &'a str,
+    input_files: Vec<String>,
+}
+
 /// Native file-backed job wire.
 pub struct Jobs;
 fn number(after: Option<&str>, limit: u8) -> Result<u64> {
@@ -46,20 +53,14 @@ impl FileProtocol for Jobs {
             FileOperation::Moderations => "/v1/moderations",
             _ => return Err(owner.unavailable()),
         };
-        #[derive(serde::Serialize)]
-        struct Request<'a> {
-            model: &'a str,
-            endpoint: &'a str,
-            input_files: Vec<String>,
-        }
-        owner.submission(&Request {
+        owner.submission(&CreateJob {
             model: owner.model().model.as_str(),
             endpoint,
             input_files: files,
         })
     }
     fn snapshot(&self, bytes: &[u8]) -> Result<Snapshot> {
-        snapshot(serde_json::from_slice(bytes)?)
+        Ok(snapshot(serde_json::from_slice(bytes)?))
     }
     fn page_query(&self, after: Option<&str>, limit: u8) -> Result<Vec<(&'static str, String)>> {
         Ok(vec![
@@ -79,7 +80,7 @@ impl FileProtocol for Jobs {
             total: u64,
         }
         let Page { data, total } = serde_json::from_slice(bytes)?;
-        let rows = data.into_iter().map(snapshot).collect::<Result<Vec<_>>>()?;
+        let rows = data.into_iter().map(snapshot).collect::<Vec<_>>();
         let next = number(after, limit)?
             .checked_add(1)
             .ok_or_else(|| Error::InvalidInput("page overflow".into()))?;
@@ -93,7 +94,7 @@ impl FileProtocol for Jobs {
 mod records;
 pub use records::decode_record;
 
-fn snapshot(m: Mistral) -> Result<Snapshot> {
+fn snapshot(m: Mistral) -> Snapshot {
     let phase = match m.status.as_str() {
         "QUEUED" => JobPhase::Queued,
         "RUNNING" => JobPhase::Running,
@@ -104,7 +105,7 @@ fn snapshot(m: Mistral) -> Result<Snapshot> {
         "CANCELLED" => JobPhase::Cancelled,
         _ => JobPhase::Other(m.status.clone()),
     };
-    Ok(Snapshot {
+    Snapshot {
         id: m.id,
         status: m.status,
         phase,
@@ -116,5 +117,5 @@ fn snapshot(m: Mistral) -> Result<Snapshot> {
         },
         output: m.output_file,
         errors: m.error_file,
-    })
+    }
 }

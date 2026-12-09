@@ -1,4 +1,4 @@
-//! The same native GenerateContent payload is carried by batch records and SSE.
+//! The same native `GenerateContent` payload is carried by batch records and SSE.
 use futures_util::StreamExt;
 use norte_core::{Capabilities, ModelRef, Result, StreamEvent, batch::ItemOutcome};
 use norte_gemini::{

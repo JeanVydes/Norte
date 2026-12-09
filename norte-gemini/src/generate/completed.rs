@@ -59,10 +59,17 @@ impl GeminiGenerate {
         ))?;
         let model = ModelRef::new(self.reference.provider.clone(), ModelId::new(revision)?);
         let wire = GeminiContinuity::new(self.continuity.family().clone(), model.clone());
-        let mut decoder = Decoder::new(wire, self.profile.quirks());
+        let mut decoder = Decoder::new(wire.clone(), self.profile.quirks());
         let mut fold = StreamAccumulator::new(StreamLimits::default());
         for event in decoder.generated(generated)? {
-            fold.apply(event)?;
+            match event {
+                norte_core::StreamEvent::Continuity { index, fragment } => {
+                    fold.merge_continuity(index, fragment, &wire)?
+                }
+                other => {
+                    fold.apply(other)?;
+                }
+            }
         }
         let output = fold.finish()?;
         let finish = output.finish_reason.ok_or_else(|| {

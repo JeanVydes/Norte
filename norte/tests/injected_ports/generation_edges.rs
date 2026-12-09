@@ -3,7 +3,11 @@ use super::batch_results::{inline, messages_from, reference};
 use norte::{
     Capabilities, FinishReason, MessageStatus, ModelRef, Result,
     batch::{ItemOutcome, ResultLimits},
-    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_profile},
+    gemini::{
+        GeminiGenerate,
+        batch::GeminiBatch,
+        presets::{gemini_batch_preset, gemini_profile},
+    },
     http::WireAdapter,
     testing::files_server::Server,
 };
@@ -30,7 +34,8 @@ async fn neutral_generation_is_truthful_and_native_candidates_remain_available()
     )));
     let server = Server::start(replies);
     let model: ModelRef = "host/submission-alias".parse()?;
-    let mut profile = gemini_profile("fixture")?;
+    let mut profile = gemini_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))?;
     profile.provider = model.provider.clone();
     profile.base_url = server.base.parse().expect("loopback");
     let port = GeminiBatch::new(
@@ -124,5 +129,59 @@ async fn authorized_gemini_file_projection_uses_exactly_the_job_normalizer() -> 
         matches!(items.next().await.expect("third")?.outcome,ItemOutcome::Failed{code,..} if code=="8")
     );
     assert!(items.next().await.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reported_batch_signatures_survive_only_in_the_exact_followup_wire() -> Result<()> {
+    use norte::{Message, ModelRequest};
+    let alias: ModelRef = "host/batch-reader".parse()?;
+    let reported: ModelRef = "host/actual-revision".parse()?;
+    let native = r#"{"modelVersion":"actual-revision","candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"fixture summary","thoughtSignature":"fixture-summary"},{"functionCall":{"id":"fixture-id","name":"weather","args":{"city":"test"}},"thoughtSignature":"fixture-call"}]},"finishReason":"STOP"}]}"#;
+    let server = Server::start(vec![inline(&row(native))]);
+    let mut profile = gemini_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))?;
+    profile.provider = alias.provider.clone();
+    profile.base_url = server.base.parse().expect("loopback");
+    let job = GeminiBatch::new(
+        GeminiGenerate::new(alias.clone(), profile, Capabilities::default())?,
+        Some("space".into()),
+    );
+    let mut rows = messages_from(
+        &job,
+        reference(&alias, "batches/1")?,
+        ResultLimits::default(),
+    )
+    .await?
+    .expect("inline");
+    let ItemOutcome::Succeeded(message) = rows.remove(0).outcome else {
+        panic!("expected message")
+    };
+    assert_eq!(message.origin.as_ref().expect("origin").model, reported);
+    assert_eq!(message.parts.len(), 2);
+    assert!(message.parts.iter().all(|p| p.continuity().is_some()));
+    let next = |target: &ModelRef, answer: Message| -> Result<_> {
+        let mut profile = gemini_profile("fixture")?;
+        profile.provider = target.provider.clone();
+        let adapter = GeminiGenerate::new(target.clone(), profile, Capabilities::default())?;
+        adapter.request_body(&ModelRequest::new(
+            target.clone(),
+            vec![Message::user("before"), answer],
+        ))
+    };
+    let body = next(&reported, message.clone())?;
+    let parts = &body["contents"][1]["parts"];
+    assert_eq!(parts[0]["thoughtSignature"], "fixture-summary");
+    assert_eq!(parts[1]["thoughtSignature"], "fixture-call");
+    assert_eq!(parts[1]["functionCall"]["id"], "fixture-id");
+    for foreign in [alias, "other/actual-revision".parse()?] {
+        assert!(next(&foreign, message.clone()).is_err());
+    }
+    let mut altered = message;
+    let norte::Part::Reasoning(thought) = &mut altered.parts[0] else {
+        panic!("expected thought")
+    };
+    thought.continuity.as_mut().expect("token").family = "other.wire".parse()?;
+    assert!(next(&reported, altered).is_err());
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! The blocking form of a stream: collect it into one assistant message.
 
 use super::{
-    BTreeMap, Error, FinishReason, GenerationId, Message, MessageOrigin, MessageStatus,
-    ModelRequest, Result, StreamEvent, StreamExt, fold::StreamAccumulator,
+    Error, FinishReason, GenerationId, Message, MessageOrigin, MessageStatus, ModelRequest, Result,
+    StreamExt, fold::StreamAccumulator,
 };
 
 /// The blocking form of the only primitive: collect a model stream into one
@@ -11,23 +11,20 @@ use super::{
 /// # Errors
 ///
 /// Propagates model stream errors and any codec error from the accumulator.
-/// Returns a codec error if the stream ends without a [`StreamEvent::Finish`].
+/// Returns a codec error if the stream ends without a [`crate::StreamEvent::Finish`].
 pub async fn collect(model: &dyn crate::model::Model, request: ModelRequest) -> Result<Message> {
     let limits = request.limits;
     let mut stream = model.stream(request).await?;
     let mut accumulator = StreamAccumulator::new(limits);
-    let mut continuity: BTreeMap<u32, crate::domain::continuity::ContinuityToken> = BTreeMap::new();
     while let Some(event) = stream.next().await {
-        let event = event?;
-        if let StreamEvent::Continuity { index, fragment } = &event {
-            let merged = model
-                .continuity()
-                .merge(continuity.get(index).cloned(), fragment.clone())?;
-            continuity.insert(*index, merged.clone());
-            accumulator.attach_continuity(*index, merged)?;
-            continue;
+        match event? {
+            crate::StreamEvent::Continuity { index, fragment } => {
+                accumulator.merge_continuity(index, fragment, model.continuity())?
+            }
+            other => {
+                accumulator.apply(other)?;
+            }
         }
-        accumulator.apply(event)?;
     }
     let accumulated = accumulator.finish()?;
     let finish_reason = accumulated

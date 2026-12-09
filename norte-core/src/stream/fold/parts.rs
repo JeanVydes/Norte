@@ -141,6 +141,26 @@ impl StreamAccumulator {
         Ok(())
     }
 
+    /// Merge a wire fragment into its part's current replay token, before or
+    /// after the part closes, under the accumulator's continuity byte budget.
+    ///
+    /// # Errors
+    /// Propagates wire merge errors and the limits of [`Self::attach_continuity`].
+    pub fn merge_continuity(
+        &mut self,
+        index: u32,
+        fragment: crate::ContinuityFragment,
+        adapter: &dyn crate::ContinuityAdapter,
+    ) -> Result<()> {
+        self.ensure_part_capacity(index)?;
+        let prior = self
+            .continuity
+            .get(&index)
+            .or_else(|| self.complete.get(&index).and_then(Part::continuity));
+        let token = adapter.merge(prior.cloned(), fragment)?;
+        self.attach_continuity(index, token)
+    }
+
     /// The field of a closed part that holds its continuity token, when it has
     /// one.
     fn continuity_slot(

@@ -1,10 +1,10 @@
 //! The host separates independently routed collections even under one provider identity.
 use norte::{
     Capabilities, Error, ModelRef, Result,
-    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_profile},
+    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset},
     batch::BatchControl,
     http::{Endpoint, HttpClient, WireAdapter},
-    openai::{batch::OpenAiBatch, presets::openai_responses_profile},
+    openai::{batch::OpenAiBatch, presets::openai_batch_preset},
     operation::{InferenceOperation, JobPhase, JobRef},
     testing::files_server::{Answer, Server},
 };
@@ -30,8 +30,9 @@ async fn collection_namespace_is_checked_before_lookup_or_cancellation() -> Resu
     let second = Server::start(vec![Answer::json(
         r#"{"id":"shared-id","processing_status":"ended","request_counts":{"processing":0,"succeeded":1,"errored":0,"canceled":0,"expired":0}}"#,
     )]);
-    let mut p =
-        openai_responses_profile("fixture")?.with_endpoint(Endpoint::BatchJobs, "first/assigned");
+    let mut p = openai_batch_preset()?
+        .profile(norte::http::AuthScheme::bearer("fixture"))?
+        .with_endpoint(Endpoint::BatchJobs, "first/assigned");
     p.provider = model.provider.clone();
     p.base_url = first.base.parse().expect("loopback");
     let a = OpenAiBatch::new(
@@ -39,7 +40,9 @@ async fn collection_namespace_is_checked_before_lookup_or_cancellation() -> Resu
         Arc::new(HttpClient::new()?),
         Some("one-account/first-collection".into()),
     );
-    let mut p = anthropic_profile("fixture")?.with_endpoint(Endpoint::BatchJobs, "second/assigned");
+    let mut p = anthropic_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-api-key", "fixture"))?
+        .with_endpoint(Endpoint::BatchJobs, "second/assigned");
     p.provider = model.provider.clone();
     p.base_url = second.base.parse().expect("loopback");
     let b = AnthropicBatch::new(

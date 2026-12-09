@@ -40,11 +40,13 @@ async fn draw(port: &dyn ImageGenerator, model: &ModelRef) -> Result<usize> {
 
 #[tokio::test]
 async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> Result<()> {
-    use norte::anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_profile};
+    use norte::anthropic::{
+        AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset,
+    };
     use norte::gemini::{
         GeminiGenerate,
         batch::{GeminiBatch, GeminiBatchInput, GeminiSubmission},
-        presets::gemini_profile,
+        presets::gemini_batch_preset,
     };
     let model: ModelRef = "arbitrary-deployment/selected".parse()?;
     let messages = Server::start(vec![
@@ -53,7 +55,10 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
             r#"{"id":"m1","processing_status":"in_progress","request_counts":{"processing":1,"succeeded":0,"errored":0,"canceled":0,"expired":0}}"#,
         ),
     ]);
-    let mut profile = anthropic_profile("fixture")?;
+    // This host binds exactly the two operations its application uses.
+    let mut profile = anthropic_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-api-key", "fixture"))?
+        .with_endpoint(norte::http::Endpoint::CountTokens, "messages/count_tokens");
     profile.provider = model.provider.clone();
     profile.base_url = messages.base.parse().expect("local URL");
     let m = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
@@ -64,7 +69,12 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
         Answer::json(r#"{"totalTokens":13}"#),
         Answer::json(r#"{"name":"batches/g1","metadata":{"state":"BATCH_STATE_PENDING"}}"#),
     ]);
-    let mut profile = gemini_profile("fixture")?;
+    let mut profile = gemini_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))?
+        .with_endpoint(
+            norte::http::Endpoint::CountTokens,
+            "models/{model}:countTokens",
+        );
     profile.provider = model.provider.clone();
     profile.base_url = generate.base.parse().expect("local URL");
     let g = GeminiGenerate::new(model.clone(), profile, Capabilities::default())?;
@@ -83,14 +93,14 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
 
 #[tokio::test]
 async fn one_caller_generates_an_image_on_json_and_multipart_wires() -> Result<()> {
-    use norte::openai::{media_inference::OpenAiMediaInference, presets::openai_responses_profile};
+    use norte::openai::{media_inference::OpenAiMediaInference, presets::openai_images_preset};
     use norte::stability::{StabilityImages, profile};
     let model: ModelRef = "my-deployment/image-model".parse()?;
     let a = Server::start(vec![Answer::json(
         r#"{"data":[{"b64_json":"iVBORw0KGgo="}]}"#,
     )]);
     let b = Server::start(vec![Answer::bytes(b"\x89PNG\r\n\x1a\n")]);
-    let mut json = openai_responses_profile("fixture")?;
+    let mut json = openai_images_preset()?.profile(norte::http::AuthScheme::bearer("fixture"))?;
     json.provider = model.provider.clone();
     json.base_url = a.base.parse().expect("fixture");
     let mut multipart = profile("fixture")?;

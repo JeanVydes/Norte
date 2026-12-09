@@ -2,12 +2,12 @@
 use futures_util::TryStreamExt;
 use norte::{
     Capabilities, Error, Message, ModelRef, ProviderFileRef, ProviderFiles, Result,
-    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_profile},
+    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset},
     batch::{
         BatchDelivery, BatchItem, BatchResults, ItemOutcome, ItemResult, JsonlResults,
         ResultLimits, bind_batch_input,
     },
-    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_profile},
+    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_batch_preset},
     http::{HttpClient, WireAdapter},
     openai::{batch::decode_record, files::OpenAiFiles, presets::openai_responses_profile},
     operation::{InferenceOperation, JobPhase, JobRef},
@@ -56,7 +56,8 @@ async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> R
     let messages = Server::start(vec![Answer::bytes(include_bytes!(
         "../../../norte-anthropic/fixtures/message-batch-success.jsonl"
     ))]);
-    let mut profile = anthropic_profile("fixture")?;
+    let mut profile = anthropic_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-api-key", "fixture"))?;
     profile.provider = model.provider.clone();
     profile.base_url = messages.base.parse().expect("loopback");
     let model_port = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
@@ -120,7 +121,8 @@ async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()
         inline(r#"{"metadata":{"key":"r"},"response":42}"#),
     ]);
     let model: ModelRef = "host/my-model".parse()?;
-    let mut profile = gemini_profile("fixture")?;
+    let mut profile = gemini_batch_preset()?
+        .profile(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))?;
     profile.provider = model.provider.clone();
     profile.base_url = server.base.parse().expect("loopback");
     let port = GeminiBatch::new(

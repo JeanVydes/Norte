@@ -74,18 +74,14 @@ fn measure(
     total
 }
 
-/// Runs one future to completion on a minimal no-op waker, which is enough for
-/// a stream of ready items.
+/// Runs one future to completion on the standard no-op waker, which is enough
+/// for a stream of ready items.
 fn futures_executor_run(
     mut future: std::pin::Pin<Box<dyn std::future::Future<Output = usize>>>,
 ) -> usize {
-    use std::task::{Context, Poll, Wake, Waker};
-    struct Noop;
-    impl Wake for Noop {
-        fn wake(self: std::sync::Arc<Self>) {}
-    }
-    let waker = Waker::from(std::sync::Arc::new(Noop));
-    let mut context = Context::from_waker(&waker);
+    use std::task::{Context, Poll, Waker};
+    let waker = Waker::noop();
+    let mut context = Context::from_waker(waker);
     loop {
         match future.as_mut().poll(&mut context) {
             Poll::Ready(value) => return value,

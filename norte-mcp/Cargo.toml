@@ -15,6 +15,10 @@ categories = ["api-bindings", "asynchronous"]
 [dependencies]
 norte-core = { workspace = true }
 norte-http = { workspace = true }
+norte-types = { workspace = true }
+futures-util = { workspace = true }
+bytes = { workspace = true }
+url = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
@@ -29,7 +33,6 @@ sha2 = { workspace = true }
 # On wasm32 only the in-process channel transport and the JSON-RPC/domain
 # mapping are built.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest = { workspace = true }
 tokio = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

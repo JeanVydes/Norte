@@ -134,6 +134,24 @@ impl Headers {
             .iter()
             .map(|(name, values)| (name, values.as_slice()))
     }
+
+    /// Removes `name`, whatever its case, and returns its values.
+    pub fn remove(&mut self, name: &str) -> Option<Vec<String>> {
+        let name = HeaderName::new(name).ok()?;
+        self.0.remove(&name)
+    }
+
+    /// How many distinct header names it holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether it holds no header.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 #[cfg(test)]

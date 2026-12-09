@@ -78,6 +78,14 @@ jobs:
       - name: Check the duplication budget
         run: bash scripts/check-duplication.sh
 
+  http-owner:
+    name: One HTTP Transport (AGENTS.md 5)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that no crate brings its own HTTP client
+        run: bash scripts/check-http-owner.sh
+
   deny:
     name: Licenses, Advisories and Bans (AGENTS.md 16)
     runs-on: ubuntu-latest

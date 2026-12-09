@@ -1,21 +1,25 @@
-use norte_core::Error;
+use std::sync::Arc;
+
+use norte_http::HttpClient;
 
 use super::BrowserTool;
 
 #[test]
-fn the_http_client_is_built_on_first_use() {
+fn the_http_transport_is_built_on_first_use_and_kept() {
     let tool = BrowserTool::new();
-    assert!(tool.client.get().is_none());
+    assert!(tool.http.get().is_none());
 
-    assert!(tool.client().is_ok());
-    assert!(tool.client.get().is_some());
+    let first = tool.http().expect("a transport is built");
+    let second = tool.http().expect("and the same one is reused");
+    assert!(Arc::ptr_eq(first, second));
 }
 
 #[test]
-fn a_client_build_failure_becomes_a_typed_error() {
-    let tool = BrowserTool::new();
-    let _ = tool.client.set(Err("no TLS backend".to_owned()));
+fn a_host_supplied_transport_is_the_one_used() {
+    let transport: Arc<dyn norte_http::port::HttpTransport> =
+        Arc::new(HttpClient::new().expect("client"));
+    let tool = BrowserTool::new().with_http_transport(Arc::clone(&transport));
 
-    let error = tool.client().expect_err("client error");
-    assert!(matches!(error, Error::Other(reason) if reason.contains("no TLS backend")));
+    let used = tool.http().expect("the host's transport");
+    assert!(Arc::ptr_eq(used, &transport));
 }

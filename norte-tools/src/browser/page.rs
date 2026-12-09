@@ -19,7 +19,7 @@ use super::request::{BrowserAction, BrowserRequest};
 pub(super) async fn page_action(
     request: &BrowserRequest,
     limits: &BrowserLimits,
-    client: &reqwest::Client,
+    transport: &Arc<dyn norte_http::HttpTransport>,
     session: &CdpSession,
     snapshot_slot: &Arc<Mutex<Option<String>>>,
 ) -> Result<PageOutcome> {
@@ -36,7 +36,7 @@ pub(super) async fn page_action(
                 false,
             )
             .await?;
-            click(session, client, limits, &selector, request.highlight).await
+            click(session, transport, limits, &selector, request.highlight).await
         }
         BrowserAction::Type {
             selector,

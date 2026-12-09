@@ -49,7 +49,7 @@ pub use aws::{
     AwsCredentials, AwsSigV4, AwsSigningConfig, SignedHeaders, SigningRequest, UriCanonicalization,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use client::{HttpClient, is_transient};
+pub use client::{HttpClient, is_transient, never_reached_provider};
 pub use ending::Ending;
 pub use event::WireEvent;
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,12 +1,9 @@
-use futures_util::StreamExt;
-use reqwest::Method;
-use reqwest::header::ACCEPT;
 use serde_json::Value;
 
-use norte_core::{Error, Result};
+use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 
 use crate::port::{
-    HttpHead, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
+    Body, HttpMethod, HttpRequest, HttpResponse, HttpTransport, MultipartField, TransportFuture,
 };
 use crate::sse::SseStream;
 use crate::transport::TransportPolicy;
@@ -14,13 +11,12 @@ use crate::vendor::VendorProfile;
 
 mod body;
 mod failure;
-mod send;
 
-use body::{guard_idle, guard_items, read_bounded, read_json, request_id};
+use crate::limit::{read_bounded, read_json};
+use body::{guard_idle, guard_items};
 use failure::transport;
-use send::{deadline, request, send};
 
-pub use failure::is_transient;
+pub use failure::{is_transient, never_reached_provider};
 
 /// Names the stage a transport failure happened in, so a retry can tell "never
 /// reached the provider" from "may already be running".
@@ -70,10 +66,10 @@ impl HttpClient {
 
     /// Sends a `JSON` `POST` and decodes the `JSON` response body.
     ///
-    /// The call is bounded by the policy's `request_timeout`, and only a
-    /// connection that never reached the provider is retried. A provider error
-    /// — a rate limit, a quota, a `5xx` — is returned as is, `Retry-After`
-    /// included, for the host to act on.
+    /// It is a convenience over the port, not another transport: the request is
+    /// built by [`HttpRequest::on`] and sent through
+    /// [`HttpTransport::send`], so the same
+    /// preparation, credential and deadline rules apply as anywhere else.
     ///
     /// # Errors
     ///
@@ -85,158 +81,85 @@ impl HttpClient {
         path: &str,
         body: &Value,
     ) -> Result<Value> {
-        self.send_json(profile, Method::POST, path, Some(body))
-            .await
+        let request = HttpRequest::post_json(profile, path, body)?;
+        match self.send_json(request).await {
+            Ok(value) => Ok(value),
+            Err(error) => Err(error),
+        }
     }
 
     /// Sends a `JSON` request and decodes the `JSON` response body.
-    ///
-    /// The call is bounded by the policy's `request_timeout`, and only a
-    /// connection that never reached the provider is retried. A provider error
-    /// — a rate limit, a quota, a `5xx` — is returned as is, `Retry-After`
-    /// included, for the host to act on.
     ///
     /// # Errors
     ///
     /// Returns a mapped [`Error::Provider`] for any non-success status or
     /// transport failure, and [`Error::Json`] when the body is not valid `JSON`.
-    pub async fn send_json(
-        &self,
-        profile: &VendorProfile,
-        method: Method,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<Value> {
-        deadline(self.policy.request_timeout, async {
-            let response = self
-                .send_retry(profile, method, path, body, "application/json")
-                .await?
-                .response;
-            read_json(response).await
-        })
-        .await
+    pub async fn send_json(&self, request: HttpRequest) -> Result<Value> {
+        let response = self.send(request).await?;
+        read_json(response).await
     }
 
     /// Sends a `multipart/form-data` `POST` and decodes the `JSON` response
     /// body.
     ///
-    /// One attempt, not a retry: a body cannot be rebuilt between tries, and an
-    /// upload the provider may already have received is not safe to repeat on a
-    /// guess. The call is bounded by the policy's `request_timeout`.
+    /// It is a convenience over the port, not another transport: the request is
+    /// built by [`HttpRequest::on`] and sent through
+    /// [`HttpTransport::send`].
     ///
     /// # Errors
     ///
     /// Returns a mapped [`Error::Provider`] for any non-success status or
-    /// transport failure, [`Error::InvalidInput`] when a part's media type is
-    /// not valid, and [`Error::Json`] when the body is not valid `JSON`.
+    /// transport failure, and [`Error::Json`] when the body is not valid `JSON`.
     pub async fn send_post_multipart(
         &self,
         profile: &VendorProfile,
         path: &str,
         fields: Vec<MultipartField>,
     ) -> Result<Value> {
-        let mut form = reqwest::multipart::Form::new();
-        for field in fields {
-            form = match field {
-                MultipartField::Text { name, value } => form.text(name, value),
-                MultipartField::Json { name, value } => {
-                    let part = reqwest::multipart::Part::text(value)
-                        .mime_str("application/json")
-                        .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                    form.part(name, part)
-                }
-                MultipartField::File {
-                    name,
-                    filename,
-                    mime,
-                    bytes,
-                } => {
-                    let part = reqwest::multipart::Part::bytes(bytes)
-                        .file_name(filename)
-                        .mime_str(&mime)
-                        .map_err(|error| Error::InvalidInput(format!("multipart part: {error}")))?;
-                    form.part(name, part)
-                }
-                MultipartField::StreamedFile { .. } => {
-                    return Err(Error::Unsupported {
-                        what: "a streamed multipart file".to_owned(),
-                        provider: profile.provider.clone(),
-                    });
-                }
-            };
+        let mut request = HttpRequest::on(profile, HttpMethod::Post, path)?;
+        request.body = Body::Multipart(fields);
+        match self.send_json(request).await {
+            Ok(value) => Ok(value),
+            Err(error) => Err(error),
         }
-        let builder = request(self, profile, Method::POST, path)?.multipart(form);
-        deadline(self.policy.request_timeout, async {
-            read_json(send(builder).await?).await
-        })
-        .await
     }
 
-    /// Sends a `GET` and returns the raw response body.
+    /// Sends a `GET` and returns the raw response body, bounded.
     ///
-    /// One attempt, like [`send_post_multipart`](Self::send_post_multipart): a
-    /// download can be retried by the host, and the transport does not guess.
+    /// It is a convenience over the port, not another transport.
     ///
     /// # Errors
     ///
     /// Returns a mapped [`Error::Provider`] for any non-success status or
-    /// transport failure.
+    /// transport failure, and a limit error when the body is larger than the
+    /// response cap.
     pub async fn send_get_bytes(&self, profile: &VendorProfile, path: &str) -> Result<Vec<u8>> {
-        let builder =
-            request(self, profile, Method::GET, path)?.header(ACCEPT, "application/octet-stream");
-        deadline(self.policy.request_timeout, async {
-            // Read through the shared cap instead of `bytes()`: a download is
-            // the one answer whose size the provider decides, so it must be
-            // bounded like every other body.
-            read_bounded(send(builder).await?).await
-        })
-        .await
+        let mut request = HttpRequest::on(profile, HttpMethod::Get, path)?;
+        "application/octet-stream".clone_into(&mut request.accept);
+        let response = self.send(request).await?;
+        read_bounded(response).await
     }
 
-    /// Opens an `SSE` stream, retrying a connection that never reached the
-    /// provider.
+    /// Opens an `SSE` stream over the port, with the policy's idle timeout.
     ///
-    /// Unlike a `JSON` call the stream is not bounded as a whole — a long answer
-    /// is normal. `request_timeout` bounds opening through successful response
-    /// headers, including connection attempts and retry backoffs (and error-body
-    /// reads for non-success statuses). It never follows a successful body.
-    /// After opening, only `stream_idle_timeout` bounds the wait for each event.
-    /// Neither a timeout nor any failure after headers is retried: the provider
-    /// may already be doing billable work.
+    /// Unlike a `JSON` call the stream is not bounded as a whole: a long answer
+    /// is normal. `request_timeout` bounds opening through the response head,
+    /// and after that only `stream_idle_timeout` bounds the wait for each event.
     ///
     /// # Errors
     ///
     /// Returns a mapped [`Error::Provider`] when the connection cannot be
-    /// established within the retry budget.
+    /// established within the deadline.
     pub async fn send_sse(
         &self,
         profile: &VendorProfile,
         path: &str,
         body: &Value,
     ) -> Result<SseStream> {
-        let opened = deadline(
-            self.policy.request_timeout,
-            self.send_retry(profile, Method::POST, path, Some(body), "text/event-stream"),
-        )
-        .await?;
-        let (response, retry_count) = (opened.response, opened.retry_count);
-        let status = response.status().as_u16();
-        let request_id = request_id(response.headers());
-        let body = HttpResponse {
-            head: HttpHead {
-                status,
-                request_id,
-                retry_count,
-                headers: crate::transports::native::headers_of(response.headers()),
-            },
-            body: Box::pin(
-                response
-                    .bytes_stream()
-                    .map(|chunk| chunk.map_err(transport)),
-            ),
-        };
+        let request = HttpRequest::post_json(profile, path, body)?;
+        let response = self.send(request).await?;
         Ok(guard_idle(
-            crate::ported::decode_for(body, profile),
+            crate::ported::decode_for(response, profile),
             self.policy.stream_idle_timeout,
         ))
     }
@@ -266,6 +189,31 @@ impl HttpTransport for HttpClient {
                 body: guard_items(response.body, self.policy.stream_idle_timeout),
             })
         })
+    }
+}
+
+/// Waits at most `timeout` for `future`, failing with a transport error when it
+/// elapses.
+///
+/// It bounds the wait for the response head: a body is bounded by the idle
+/// timeout that guards it once it is open.
+async fn deadline<T>(
+    timeout: Option<std::time::Duration>,
+    future: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    match timeout {
+        Some(timeout) => tokio::time::timeout(timeout, future)
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error::provider(
+                    ProviderError::new(
+                        ProviderErrorKind::Transport,
+                        "HTTP request deadline elapsed",
+                    )
+                    .with_extension(STAGE, Value::from("timeout")),
+                ))
+            }),
+        None => future.await,
     }
 }
 

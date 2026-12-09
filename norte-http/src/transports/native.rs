@@ -58,14 +58,20 @@ impl NativeTransport {
     /// the message is the vendor's.
     pub async fn send_once(&self, request: HttpRequest) -> Result<HttpResponse> {
         let prepared = Prepared::new(request)?;
-        let builder = self.builder(prepared);
+        let builder = self.builder(prepared)?;
         let response = builder.send().await.map_err(transport)?;
         self.answer(response).await
     }
 
     /// The `reqwest` builder for a prepared request: every header in order, and
     /// the body in whatever shape it has.
-    fn builder(&self, prepared: Prepared) -> RequestBuilder {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidInput`] when a multipart field's media type is
+    /// not valid: a request that cannot be built correctly never reaches the
+    /// network, rather than being sent with an error message as its body.
+    fn builder(&self, prepared: Prepared) -> Result<RequestBuilder> {
         let method = match prepared.method {
             HttpMethod::Get => Method::GET,
             HttpMethod::Post => Method::POST,
@@ -77,15 +83,10 @@ impl NativeTransport {
         for (name, value) in prepared.header_pairs() {
             builder = builder.header(name, value);
         }
-        match prepared.body {
+        Ok(match prepared.body {
             PreparedBody::Empty => builder,
             PreparedBody::Bytes(bytes) => builder.body(bytes),
-            PreparedBody::Multipart(fields) => match form(fields) {
-                Ok(form) => builder.multipart(form),
-                // A form that cannot be built fails the send, not the builder:
-                // the caller sees it as the transport error it is.
-                Err(error) => builder.body(error.to_string()),
-            },
+            PreparedBody::Multipart(fields) => builder.multipart(form(fields)?),
             PreparedBody::Stream {
                 bytes,
                 content_length,
@@ -103,7 +104,7 @@ impl NativeTransport {
                 }
                 builder
             }
-        }
+        })
     }
 
     /// One `reqwest` answer as the port's response.
@@ -145,7 +146,7 @@ impl NativeTransport {
 }
 
 /// The provider's request id, whichever of its usual headers carries it.
-fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+pub(crate) fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
     REQUEST_ID_HEADERS.iter().find_map(|name| {
         headers
             .get(*name)

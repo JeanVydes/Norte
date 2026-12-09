@@ -158,6 +158,9 @@ impl UrlPolicy {
 pub struct BrowserLimits {
     /// The CDP endpoint the tool drives.
     pub endpoint: String,
+    /// The credential the endpoint takes, if it takes one. It is a header value
+    /// the host sets, never something the model can name.
+    pub authorization: Option<String>,
     /// Which URLs the tool may open.
     pub url_policy: UrlPolicy,
     /// Longest sleep a `wait` action may request, in seconds.
@@ -176,6 +179,7 @@ impl Default for BrowserLimits {
     fn default() -> Self {
         Self {
             endpoint: "http://127.0.0.1:9222".to_owned(),
+            authorization: None,
             url_policy: UrlPolicy::new(),
             max_wait_seconds: 30,
             load_timeout_seconds: 10,

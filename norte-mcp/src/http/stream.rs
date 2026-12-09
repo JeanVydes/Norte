@@ -1,13 +1,12 @@
-//! The GET stream the server uses for messages it starts itself, and its resume loop.
+//! The GET stream the server uses for messages it starts itself, and its
+//! resume loop.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use reqwest::StatusCode;
-
-use super::HttpTransport;
-use super::{ACCEPT, ACCEPT_STREAM, LAST_EVENT_HEADER, SESSION_HEADER};
+use super::limits::{ACCEPT_STREAM, LAST_EVENT_HEADER, SESSION_HEADER};
+use super::{HttpMethod, HttpTransport};
 use crate::error::{McpError, McpResult};
 
 impl HttpTransport {
@@ -34,32 +33,33 @@ impl HttpTransport {
 
     /// One GET of the server's stream, until it ends or fails.
     async fn get_stream(&self) -> McpResult<()> {
-        let mut request = self
-            .client
-            .get(&self.endpoint)
-            .headers(self.headers.clone())
-            .header(ACCEPT, ACCEPT_STREAM);
+        let mut request = self.request(&self.endpoint)?;
+        request.method = HttpMethod::Get;
+        request
+            .headers
+            .append("accept", ACCEPT_STREAM)
+            .map_err(|error| McpError::Transport(error.to_string()))?;
         if let Some(session) = self.session.lock().await.clone() {
-            request = request.header(SESSION_HEADER, session);
+            request
+                .headers
+                .append(SESSION_HEADER, session)
+                .map_err(|error| McpError::Transport(error.to_string()))?;
         }
         if let Some(last) = self.get_event.lock().await.clone() {
-            request = request.header(LAST_EVENT_HEADER, last);
+            request
+                .headers
+                .append(LAST_EVENT_HEADER, last)
+                .map_err(|error| McpError::Transport(error.to_string()))?;
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| super::request_error("stream request failed", error))?;
-        if response.status() == StatusCode::METHOD_NOT_ALLOWED {
+        let response = self.transport.send(request).await?;
+        match response.head.status {
             // The server does not offer a stream: nothing to keep open.
-            self.streaming.store(false, Ordering::SeqCst);
-            return Ok(());
+            405 => {
+                self.streaming.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+            200..=299 => self.read_sse(response, &self.get_event).await,
+            status => Err(McpError::Transport(format!("the stream answered {status}"))),
         }
-        if !response.status().is_success() {
-            return Err(McpError::Transport(format!(
-                "the stream answered {}",
-                response.status()
-            )));
-        }
-        self.read_sse(response, &self.get_event).await
     }
 }

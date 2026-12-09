@@ -14,8 +14,11 @@ use norte_mcp::{ClientOptions, HttpTransport, McpClient};
 use serde_json::json;
 
 async fn connect() -> Result<Arc<McpClient>, Box<dyn std::error::Error>> {
-    let transport =
-        HttpTransport::new("http://localhost:3001/mcp")?.with_timeout(Duration::from_secs(30));
+    let transport = HttpTransport::new(
+        "http://localhost:3001/mcp",
+        Arc::new(norte_http::HttpClient::new()?),
+    )?
+    .with_timeout(Duration::from_secs(30));
     Ok(Arc::new(
         McpClient::connect(
             Arc::new(transport),

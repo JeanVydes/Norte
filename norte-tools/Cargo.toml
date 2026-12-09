@@ -32,6 +32,10 @@ futures-util = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
+# The browser's control calls are HTTP like any other; only its WebSocket is
+# this crate's own.
+norte-http = { workspace = true }
+url = { workspace = true }
 reqwest = { workspace = true }
 tokio-tungstenite = { workspace = true }
 nix = { version = "0.29", features = ["signal", "process"] }

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use norte_core::Result;
@@ -60,12 +61,12 @@ pub(in crate::browser) async fn navigate(
 
 pub(in crate::browser) async fn click(
     session: &CdpSession,
-    client: &reqwest::Client,
+    transport: &Arc<dyn norte_http::port::HttpTransport>,
     limits: &BrowserLimits,
     selector: &str,
     highlight: bool,
 ) -> Result<PageOutcome> {
-    let before = cdp::list_targets(client, limits)
+    let before = cdp::list_targets(transport, limits)
         .await
         .map(|tabs| tabs.into_iter().map(|tab| tab.id).collect::<BTreeSet<_>>())
         .unwrap_or_default();
@@ -85,7 +86,7 @@ pub(in crate::browser) async fn click(
         return Err(tool_fail(format!("Element not found: {selector}")));
     }
     sleep(AFTER_CLICK).await;
-    let opened = cdp::list_targets(client, limits)
+    let opened = cdp::list_targets(transport, limits)
         .await
         .unwrap_or_default()
         .into_iter()

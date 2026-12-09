@@ -35,7 +35,11 @@ pub fn is_transient(error: &Error) -> bool {
 
 /// Whether the request failed before reaching the provider, so retrying it
 /// cannot make the provider work twice.
-pub(crate) fn never_reached_provider(error: &Error) -> bool {
+///
+/// It is what a retry policy decides on, so it is part of the crate's surface
+/// even though the client no longer retries by itself: the policy is applied
+/// by whoever drives the transport.
+pub fn never_reached_provider(error: &Error) -> bool {
     matches!(
         error,
         Error::Provider(provider)

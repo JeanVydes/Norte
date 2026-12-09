@@ -14,7 +14,7 @@ use super::request::BrowserRequest;
 pub(super) async fn tab_action(
     request: &BrowserRequest,
     limits: &BrowserLimits,
-    client: &reqwest::Client,
+    transport: &Arc<dyn norte_http::HttpTransport>,
     cdp_slot: &Arc<Mutex<Option<CdpSession>>>,
     current_slot: &Arc<Mutex<Option<String>>>,
     digest: &Digest,
@@ -22,7 +22,7 @@ pub(super) async fn tab_action(
     let current = current_slot.lock().await.clone();
     let output = match &request.action {
         super::request::BrowserAction::ListTabs => {
-            let tabs = list_targets(client, limits).await?;
+            let tabs = list_targets(transport, limits).await?;
             let current = current
                 .filter(|id| tabs.iter().any(|tab| tab.id == *id))
                 .and_then(|id| {
@@ -38,9 +38,9 @@ pub(super) async fn tab_action(
             )
         }
         super::request::BrowserAction::OpenTab { url } => {
-            let tab = open_tab(client, limits, url.as_deref()).await?;
+            let tab = open_tab(transport, limits, url.as_deref()).await?;
             *current_slot.lock().await = Some(tab.id.clone());
-            let tabs = list_targets(client, limits).await?;
+            let tabs = list_targets(transport, limits).await?;
             tab_output(
                 *digest,
                 Some((tab.url.as_str(), tab.title.as_str())),
@@ -52,7 +52,7 @@ pub(super) async fn tab_action(
             )
         }
         super::request::BrowserAction::SwitchTab { id, url } => {
-            let tabs = list_targets(client, limits).await?;
+            let tabs = list_targets(transport, limits).await?;
             let tab = pick_tab(&tabs, id.as_deref(), url.as_deref())?.clone();
             *current_slot.lock().await = Some(tab.id.clone());
             connect_to(cdp_slot, limits, &tab, true).await?;
@@ -65,7 +65,7 @@ pub(super) async fn tab_action(
         }
         super::request::BrowserAction::CloseTab { id, url } => {
             close_one_tab(
-                client,
+                transport,
                 limits,
                 cdp_slot,
                 current_slot,
@@ -82,11 +82,11 @@ pub(super) async fn tab_action(
 
 /// The tab the previous call left, or the first page the browser lists.
 pub(super) async fn resolve_current_tab(
-    client: &reqwest::Client,
+    transport: &Arc<dyn norte_http::HttpTransport>,
     limits: &BrowserLimits,
     current_slot: &Arc<Mutex<Option<String>>>,
 ) -> Result<Tab> {
-    let tabs = list_targets(client, limits).await?;
+    let tabs = list_targets(transport, limits).await?;
     let remembered = current_slot.lock().await.clone();
     let remembered_tab = remembered
         .as_deref()
@@ -101,7 +101,7 @@ pub(super) async fn resolve_current_tab(
 }
 
 async fn close_one_tab(
-    client: &reqwest::Client,
+    transport: &Arc<dyn norte_http::HttpTransport>,
     limits: &BrowserLimits,
     cdp_slot: &Arc<Mutex<Option<CdpSession>>>,
     current_slot: &Arc<Mutex<Option<String>>>,
@@ -109,7 +109,7 @@ async fn close_one_tab(
     needle: Option<&str>,
     digest: &Digest,
 ) -> Result<super::output::BrowserOutput> {
-    let tabs = list_targets(client, limits).await?;
+    let tabs = list_targets(transport, limits).await?;
     if tabs.len() <= 1 {
         return Err(tool_fail(
             "refusing to close the last tab; the browser needs one page to drive".to_owned(),
@@ -124,11 +124,11 @@ async fn close_one_tab(
             .clone(),
         _ => pick_tab(&tabs, id, needle)?.clone(),
     };
-    close_tab(client, limits, &target.id).await?;
+    close_tab(transport, limits, &target.id).await?;
     if current.as_deref() == Some(target.id.as_str()) {
         *cdp_slot.lock().await = None;
     }
-    let remaining = list_targets(client, limits).await?;
+    let remaining = list_targets(transport, limits).await?;
     let next = remaining.first().map(|tab| tab.id.clone());
     *current_slot.lock().await = next.clone();
     let page = next

@@ -1,10 +1,10 @@
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
 
 use norte_core::{
     AnyFunction, Error, FnExecutor, Part, Result, ToolContext, ToolDeclaration, ToolMetadata,
     ToolOutput,
 };
+use norte_http::port::HttpTransport;
 use tokio::sync::Mutex;
 
 use super::cdp::CdpSession;
@@ -18,7 +18,7 @@ use super::request::BrowserRequest;
 #[derive(Clone)]
 pub struct BrowserTool {
     limits: BrowserLimits,
-    client: OnceLock<std::result::Result<reqwest::Client, String>>,
+    http: OnceLock<Arc<dyn HttpTransport>>,
     cdp_client: Arc<Mutex<Option<CdpSession>>>,
     current_tab: Arc<Mutex<Option<String>>>,
     snapshot: Arc<Mutex<Option<String>>>,
@@ -45,23 +45,42 @@ impl BrowserTool {
     pub fn new() -> Self {
         Self {
             limits: BrowserLimits::default(),
-            client: OnceLock::new(),
+            http: OnceLock::new(),
             cdp_client: Arc::new(Mutex::new(None)),
             current_tab: Arc::new(Mutex::new(None)),
             snapshot: Arc::new(Mutex::new(None)),
         }
     }
 
-    fn client(&self) -> Result<&reqwest::Client> {
-        self.client
-            .get_or_init(|| {
-                reqwest::Client::builder()
-                    .timeout(Duration::from_secs(10))
-                    .build()
-                    .map_err(|error| format!("could not build the browser HTTP client: {error}"))
-            })
-            .as_ref()
-            .map_err(|error| Error::Other(error.clone()))
+    /// Uses `transport` for the endpoint's control calls instead of the default
+    /// native one.
+    #[must_use]
+    pub fn with_http_transport(mut self, transport: Arc<dyn HttpTransport>) -> Self {
+        self.http = OnceLock::from(transport);
+        self
+    }
+
+    /// The transport the endpoint's control calls go through.
+    ///
+    /// The default is the shared native transport, built once and kept: a
+    /// browser tool lives for a whole session and would otherwise pay for a
+    /// connection pool on every call.
+    fn http(&self) -> Result<&Arc<dyn HttpTransport>> {
+        if let Some(transport) = self.http.get() {
+            return Ok(transport);
+        }
+        let built: Arc<dyn HttpTransport> =
+            Arc::new(norte_http::HttpClient::new().map_err(|error| {
+                Error::Other(format!(
+                    "could not build the browser HTTP transport: {error}"
+                ))
+            })?);
+        // A concurrent first call may win the race: the loser's transport is
+        // dropped and the winner's is used, which is the same client either way.
+        let _ = self.http.set(built);
+        self.http
+            .get()
+            .ok_or_else(|| Error::Other("the browser HTTP transport is not set".to_owned()))
     }
 
     /// Replaces the tool's limits, including its endpoint and URL policy.
@@ -103,7 +122,7 @@ impl BrowserTool {
     /// Returns an error when the URL is outside the host's policy, when an
     /// action fails, or when the CDP connection cannot be established.
     pub async fn run(&self, request: &BrowserRequest, _ctx: &ToolContext) -> Result<ToolOutput> {
-        let client = self.client()?;
+        let client = self.http()?;
         let outcome = execute_browser_action(
             request,
             &self.limits,

@@ -9,6 +9,7 @@
 
 mod shared;
 
+mod budget;
 mod continuity;
 mod errors;
 mod invariants;

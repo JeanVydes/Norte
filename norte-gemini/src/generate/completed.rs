@@ -64,7 +64,7 @@ impl GeminiGenerate {
         for event in decoder.generated(generated)? {
             match event {
                 norte_core::StreamEvent::Continuity { index, fragment } => {
-                    fold.merge_continuity(index, fragment, &wire)?
+                    fold.merge_continuity(index, fragment, &wire)?;
                 }
                 other => {
                     fold.apply(other)?;

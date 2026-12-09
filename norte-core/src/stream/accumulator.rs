@@ -19,7 +19,7 @@ pub async fn collect(model: &dyn crate::model::Model, request: ModelRequest) -> 
     while let Some(event) = stream.next().await {
         match event? {
             crate::StreamEvent::Continuity { index, fragment } => {
-                accumulator.merge_continuity(index, fragment, model.continuity())?
+                accumulator.merge_continuity(index, fragment, model.continuity())?;
             }
             other => {
                 accumulator.apply(other)?;

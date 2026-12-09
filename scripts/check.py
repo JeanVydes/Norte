@@ -1,12 +1,7 @@
-"""Runs the whole gate set, in the order a failure is cheapest to fix.
+"""Run the local verification set, stopping at the first failure.
 
-It is one command per task, in the language this environment already has, so
-it runs where the Rust toolchain does. Every step is the same command CI runs;
-the script stops at the first one that fails and says which.
-
-Two steps need a tool that is not always installed (`cargo-deny`,
-`cargo-machete`, a browser for the wasm tests). They are part of the run, and a
-missing tool is a failure: a gate that silently skips is not a gate.
+CI separately exercises a toolchain matrix, MSRV, fuzzing, and security
+checks. This command does not run live provider tests.
 """
 
 import os
@@ -21,8 +16,10 @@ STEPS = [
     ("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--offline", "--", "-D", "warnings"]),
     ("tests", ["cargo", "test", "--workspace", "--offline"]),
     ("docs", ["cargo", "doc", "--workspace", "--no-deps", "--document-private-items", "--offline"]),
-    ("wasm", ["cargo", "check", "--workspace", "--lib", "--target", "wasm32-unknown-unknown", "--offline"]),
-    ("wasi", ["cargo", "check", "-p", "norte-http", "--target", "wasm32-wasip2", "--features", "wasi-http", "--offline"]),
+    ("wasm targets and browser", ["bash", "scripts/check-wasm.sh"]),
+    ("HTTP owner fixture", ["python3", "-B", "scripts/test_http_owner.py"]),
+    ("HTTP owner", ["bash", "scripts/check-http-owner.sh"]),
+    ("duplication", ["bash", "scripts/check-duplication.sh"]),
     ("dependencies", ["bash", "scripts/check-dependencies.sh"]),
     ("file length", ["bash", "scripts/check-file-length.sh"]),
     ("generated docs", ["bash", "scripts/gen-docs.sh", "--check"]),
@@ -41,7 +38,7 @@ def main() -> int:
         if result.returncode != 0:
             print(f"\n{name} failed", file=sys.stderr)
             return result.returncode
-    print("\nevery gate passed")
+    print("\nall configured local checks passed")
     return 0
 
 

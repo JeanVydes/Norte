@@ -1,10 +1,11 @@
 //! Submission-independent lifecycle and source adaptation for native batch jobs.
-use super::{BatchJob, BatchPage, NativeBatch};
+use super::{BatchDelivery, BatchJob, BatchPage, BatchResults, NativeBatch, ResultLimits};
 use crate::{Result, operation::JobRef};
 use std::marker::PhantomData;
 
 /// Erased native lifecycle. Retrieving an existing job never requires the
-/// caller to know how its input was submitted or which protocol created it.
+/// caller to know how its input was submitted. The host must route the
+/// reference to its originating control port; this trait does not discover it.
 #[async_trait::async_trait]
 pub trait BatchControl: Send + Sync {
     /// Read one job in the bound account and operation namespace.
@@ -66,5 +67,18 @@ where
     }
     async fn list(&self, after: Option<&str>, limit: u8) -> Result<BatchPage> {
         self.inner.list(after, limit).await
+    }
+}
+
+#[async_trait::async_trait]
+impl<B: BatchResults, F: Send + Sync, I> BatchResults for BoundBatch<B, F, I> {
+    type Source = B::Source;
+    type Output = B::Output;
+    async fn open_results(
+        &self,
+        source: Self::Source,
+        limits: ResultLimits,
+    ) -> Result<BatchDelivery<Self::Output>> {
+        self.inner.open_results(source, limits).await
     }
 }

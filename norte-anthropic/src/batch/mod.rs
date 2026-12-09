@@ -2,6 +2,7 @@
 //! request codec; a given port is bound to one model's declared capabilities.
 //! Set the profile’s `BatchJobs` collection for submit, list, retrieval, cancellation, and results. Job IDs are validated before constructing a child resource.
 
+mod delivery;
 mod submit;
 use crate::messages::{AnthropicMessages, MessageOutput, NativeMessage};
 use futures_util::TryStreamExt;

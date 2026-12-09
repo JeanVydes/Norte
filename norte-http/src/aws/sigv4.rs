@@ -13,8 +13,8 @@
 use std::fmt::Write as _;
 use std::fmt::{Debug, Formatter};
 
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use super::AwsCredentials;
@@ -145,10 +145,10 @@ pub fn sign(
     request: &SigningRequest<'_>,
     credentials: &AwsCredentials,
     config: &AwsSigningConfig,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> SignedHeaders {
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-    let date = now.format("%Y%m%d").to_string();
+    let amz_date = now.strftime("%Y%m%dT%H%M%SZ").to_string();
+    let date = now.strftime("%Y%m%d").to_string();
 
     let mut headers: Vec<(&str, String)> = request
         .headers

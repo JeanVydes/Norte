@@ -11,7 +11,7 @@ description = "What the provider cache was worth across a turn, a tool call, a p
 norte-core = { path = "../../norte-core" }
 norte-bench-support = { path = "../support" }
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "serde", "js"] }
 futures-util = "0.3"
 schemars = "1.1.0"
 serde = { version = "1", features = ["derive"] }

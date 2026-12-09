@@ -1,6 +1,6 @@
 //! Decode provider file metadata without inventing values for absent fields.
 use super::OpenAiFiles;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{Error, FileMetadata, FileState, ProviderFileRef, Result};
 
 impl OpenAiFiles {
@@ -55,9 +55,9 @@ fn string(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn unix_seconds(value: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
+fn unix_seconds(value: &serde_json::Value, key: &str) -> Option<Timestamp> {
     value
         .get(key)
         .and_then(serde_json::Value::as_i64)
-        .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
 }

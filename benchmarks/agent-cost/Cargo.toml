@@ -12,7 +12,7 @@ norte-core = { path = "../../norte-core" }
 norte-tools = { path = "../../norte-tools" }
 norte-bench-support = { path = "../support" }
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "serde", "js"] }
 serde = { version = "1", features = ["derive"] }
 futures-util = "0.3"
 serde_json = "1"

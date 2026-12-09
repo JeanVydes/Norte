@@ -1,7 +1,7 @@
 //! The request, the result and the limits a shell call is expressed with.
 
 use super::{
-    BTreeMap, BlobId, DateTime, Deserialize, Digest, Duration, JsonSchema, PathBuf, Serialize, Utc,
+    BTreeMap, BlobId, Deserialize, Digest, Duration, JsonSchema, PathBuf, Serialize, Timestamp,
 };
 
 /// The shell [`ShellRequest::shell`] runs with unless it names another one.
@@ -266,9 +266,9 @@ pub struct ShellOutput {
     /// Digest of the text this result carries.
     pub output_hash: Digest,
     /// When the process was started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When the invocation stopped.
-    pub ended_at: DateTime<Utc>,
+    pub ended_at: Timestamp,
 }
 
 impl ShellOutput {
@@ -277,7 +277,7 @@ impl ShellOutput {
         reason: impl Into<String>,
         duration: Duration,
         request_digest: Digest,
-        started_at: DateTime<Utc>,
+        started_at: Timestamp,
     ) -> Self {
         Self {
             code,
@@ -294,7 +294,7 @@ impl ShellOutput {
             request_digest,
             output_hash: Digest::of(&[]),
             started_at,
-            ended_at: Utc::now(),
+            ended_at: Timestamp::now(),
         }
     }
 }

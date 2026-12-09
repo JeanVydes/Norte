@@ -13,6 +13,8 @@ Norte is a set of SDK ports and adapters, not the agent that uses them. The host
 
 Address a request through its vendor profile, or use an explicit credential-free transfer URL. Readdress an existing request through its checked API, not by mutating its URL after credential selection. The canonical preparation step combines defaults and operation headers with the operation's Accept, body metadata and authentication before wire I/O. Do not trust a redirect or a separately negotiated transfer URL to inherit credentials from a different origin. Generated multipart metadata belongs to the encoder.
 
+Native HTTPS validates certificates against the operating system trust store using rustls. Configure trusted roots on the host; do not disable certificate verification.
+
 The raw port returns response headers, status and a body stream for every HTTP status; transport errors are separate. A provider checks success before interpreting either bytes or JSON. MCP treats a 202 acknowledgement, an optional GET/DELETE returning 405, or expiration of an established session as distinct protocol outcomes. Dropping a streaming body is a lifecycle event. Native, browser Fetch and the optional WASI port have different runtime and streaming capabilities: a successful cross-check is not a runtime test.
 
 ## MCP ownership and migration
@@ -26,6 +28,8 @@ Each POST matches only its own final response. Norte does not replay a POST on d
 Channel and HTTP incoming queues bound both slots and serialized bytes; this is not a bound on the application-owned input objects or the entire process. POST concurrency, in-flight requests, response workers, individual frames and pagination each have independent bounds. Byte-budget exhaustion or worker saturation fails explicitly instead of scheduling unbounded work. A configured request deadline covers the send and the answer; by default the generic client imposes no time limit, including for long-running tools. The HTTP transport separately bounds each complete POST/DELETE and opening a GET, not the duration of a healthy GET stream.
 
 ## Files and observability
+
+Public UTC instants use `jiff::Timestamp`; persisted timestamps keep their RFC 3339 string representation.
 
 The administrative file identifier, inference reference, provider identity and account scope are not interchangeable. Validate operations at the owning Files adapter; do not recover a write credential from a reference or from media bytes. A host replacing a Files port must not reuse its old revival cache. A revival owner releases its gate on success, error or cancellation; waiters do not own that gate. The cache is bounded and deterministic, not a promise of LRU eviction or indefinite provider availability.
 

@@ -2,7 +2,7 @@
 //! truncation markers and the structured summary.
 
 use super::{
-    DateTime, Decode, Decoded, Digest, Instant, ShellCode, ShellOutput, ShellRequest, Utc,
+    Decode, Decoded, Digest, Instant, ShellCode, ShellOutput, ShellRequest, Timestamp,
     redact::lossy,
 };
 
@@ -10,7 +10,7 @@ use super::{
 /// happens before anything runs still reports an auditable record.
 pub(super) struct Clock {
     pub(super) started: Instant,
-    pub(super) started_at: DateTime<Utc>,
+    pub(super) started_at: Timestamp,
     pub(super) digest: Digest,
 }
 
@@ -18,7 +18,7 @@ impl Clock {
     pub(super) fn start(digest: Digest) -> Self {
         Self {
             started: Instant::now(),
-            started_at: Utc::now(),
+            started_at: Timestamp::now(),
             digest,
         }
     }

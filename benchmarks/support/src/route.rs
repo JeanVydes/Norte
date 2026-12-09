@@ -4,7 +4,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use norte_core::{Capabilities, ModelId, ModelRef, ProviderId, TurnOptions, WireFamily};
-use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{AuthScheme, VendorProfile, WireAdapter as _};
 use norte_openai::{OpenAiChat, WIRE_CHAT};
 use serde::Serialize;
 

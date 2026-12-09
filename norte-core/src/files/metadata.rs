@@ -1,6 +1,6 @@
 //! What a provider reports about one file.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::domain::media::MimeType;
 use crate::files::ProviderFileRef;
@@ -34,11 +34,11 @@ pub struct FileMetadata {
     /// Whether the content can be downloaded through the API.
     pub downloadable: Option<bool>,
     /// When the provider created it.
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
     /// When the provider last changed it.
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
     /// When the provider says it stops being usable.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// A checksum the provider reports for the content.
     pub checksum: Option<FileChecksum>,
     /// Anything else the provider sent, under its own key.
@@ -69,7 +69,7 @@ impl FileMetadata {
 
     /// Whether the file has expired at `now`.
     #[must_use]
-    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_expired(&self, now: Timestamp) -> bool {
         self.expires_at.is_some_and(|expires_at| expires_at <= now)
     }
 }

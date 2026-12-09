@@ -63,8 +63,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
 use futures_util::StreamExt as _;
+use jiff::Timestamp;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{
     Captured, Mode, RecordingOpenAi, RequestRecord, Route, Run, captured as new_capture, duration,
@@ -116,7 +116,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route()
         .ok_or("the cache-hit benchmark is live and needs a route")?
         .clone();
-    let started = Utc::now();
+    let started = Timestamp::now();
     let options = route.turn_options(OUTPUT_BUDGET);
 
     let captured = new_capture();
@@ -690,7 +690,7 @@ const AUDIT_HEADERS: &[&str] = &[
     "phase", "request", "messages", "bytes", "shared", "status", "digest",
 ];
 
-fn render_report(bench: &Bench, closing: &str, route: &Route, started: DateTime<Utc>) -> Report {
+fn render_report(bench: &Bench, closing: &str, route: &Route, started: Timestamp) -> Report {
     let mut report = Report::new("cache-hit");
     report.paragraph(
         "What survives a turn, a tool call, a park and a reload, in the provider's own numbers.",
@@ -700,7 +700,7 @@ fn render_report(bench: &Bench, closing: &str, route: &Route, started: DateTime<
     report.kv(&[
         (
             "started",
-            started.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+            started.strftime("%Y-%m-%d %H:%M:%S UTC").to_string(),
         ),
         ("model", format!("`{}`", route.model)),
         (
@@ -1086,7 +1086,7 @@ mod tests {
             key_env: "TEST_KEY".to_owned(),
             pause_ms: 0,
         };
-        let report = render_report(&bench, "closing", &route, Utc::now()).finish();
+        let report = render_report(&bench, "closing", &route, Timestamp::now()).finish();
         assert!(report.contains("test/model"));
         assert!(report.contains("Prefix audit"));
         assert!(report.contains("**Bill.**"));

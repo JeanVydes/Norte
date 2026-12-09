@@ -1,6 +1,6 @@
 //! Decode distinct administrative and inference locators and provider-reported metadata.
 use super::GeminiFiles;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{
     ChecksumAlgorithm, Error, FileChecksum, FileMetadata, FileOrigin, FileState, MimeType,
     ProviderFileRef, Result,
@@ -90,10 +90,9 @@ fn string(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn rfc3339(value: &serde_json::Value, key: &str) -> Option<DateTime<Utc>> {
+fn rfc3339(value: &serde_json::Value, key: &str) -> Option<Timestamp> {
     value
         .get(key)
         .and_then(serde_json::Value::as_str)
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .map(|value| value.with_timezone(&Utc))
+        .and_then(|value| value.parse::<Timestamp>().ok())
 }

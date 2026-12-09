@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::json;
 
@@ -28,7 +28,7 @@ pub enum Mode {
 /// One benchmark run: its arguments, its route and the records it leaves.
 pub struct Run {
     benchmark: &'static str,
-    started: DateTime<Utc>,
+    started: Timestamp,
     argv: Vec<String>,
     cli: Cli,
     dir: PathBuf,
@@ -65,7 +65,7 @@ impl Run {
         };
         Ok(Some(Self {
             benchmark,
-            started: Utc::now(),
+            started: Timestamp::now(),
             argv,
             cli,
             dir: dir.to_owned(),
@@ -92,7 +92,7 @@ impl Run {
         if let Ok(value) = serde_json::to_value(data) {
             self.records.push(JsonlRecord {
                 kind: kind.to_owned(),
-                at: Utc::now(),
+                at: Timestamp::now(),
                 data: value,
             });
         }
@@ -113,7 +113,7 @@ impl Run {
     ///
     /// Returns the I/O error from the first artifact that cannot be written.
     pub fn finish(self, report: Report) -> Result<Artifacts, Box<dyn Error>> {
-        let finished = Utc::now();
+        let finished = Timestamp::now();
         let stem = self.stem();
         let report_path = self
             .cli
@@ -175,7 +175,7 @@ impl Run {
     }
 
     fn stem(&self) -> String {
-        let at = self.started.format("%Y-%m-%dT%H%M%S");
+        let at = self.started.strftime("%Y-%m-%dT%H%M%S");
         match &self.route {
             Some(route) => format!(
                 "{at}-{}-{}",

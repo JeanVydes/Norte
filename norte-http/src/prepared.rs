@@ -148,7 +148,7 @@ impl Prepared {
             },
         };
         let signed = matches!(request.auth, AuthScheme::AwsSigV4(_));
-        let auth_values = crate::aws::apply_auth(&request.auth, &outgoing, chrono::Utc::now())?;
+        let auth_values = crate::aws::apply_auth(&request.auth, &outgoing, jiff::Timestamp::now())?;
         for (name, value) in auth_values {
             headers
                 .append(name, value)

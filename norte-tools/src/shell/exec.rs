@@ -3,8 +3,8 @@
 use super::waiting::{Detached, Streams, Wait, Waited};
 use super::{
     Arc, AsyncWriteExt, Captured, Clock, Decode, Digest, Mutex, Result, SharedCapture, ShellCode,
-    ShellOutput, ShellRequest, ShellTool, Spawned, StreamReader, StreamRole, Terminator,
-    ToolContext, ToolOutput, Utc, append, decode, describe_command, outcome, redact, stdin_code,
+    ShellOutput, ShellRequest, ShellTool, Spawned, StreamReader, StreamRole, Terminator, Timestamp,
+    ToolContext, ToolOutput, append, decode, describe_command, outcome, redact, stdin_code,
     wait_reason,
 };
 
@@ -177,7 +177,7 @@ impl ShellTool {
             request_digest: clock.digest,
             output_hash: Digest::of(&output_hash),
             started_at: clock.started_at,
-            ended_at: Utc::now(),
+            ended_at: Timestamp::now(),
         };
         self.report(&output, command_line)
     }

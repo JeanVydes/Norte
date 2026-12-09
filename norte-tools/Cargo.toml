@@ -26,7 +26,7 @@ async-trait = { workspace = true }
 serde = { workspace = true }
 schemars = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 regex = { workspace = true }
 futures-util = { workspace = true }
 serde_json = { workspace = true }

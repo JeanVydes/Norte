@@ -99,7 +99,11 @@ impl HttpTransport for OtelTransport {
                 Propagation::Disabled => request,
                 Propagation::TraceContext => {
                     let mut request = request;
-                    propagation::inject(&span_context, &mut request.default_headers)?;
+                    propagation::inject(
+                        &span_context,
+                        &mut request.default_headers,
+                        &mut request.headers,
+                    )?;
                     request
                 }
             };
@@ -119,6 +123,10 @@ impl HttpTransport for OtelTransport {
             let finish = opening.opened(Response {
                 status: response.head.status,
                 retries: response.head.retry_count,
+                retry_after: response
+                    .head
+                    .header("retry-after")
+                    .and_then(norte_http::parse_retry_after),
                 request_id: response.head.request_id.clone(),
             });
             let observed = observe_body(response.body, span_context, finish, origin);

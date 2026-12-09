@@ -271,11 +271,12 @@ async fn the_path_is_never_an_attribute() {
     // or a key, so it is not a dimension.
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
     let inner = ScriptedTransport::streaming(&["one"]);
-    let mut original = request().expect("request");
-    original.url = original
-        .url
+    let original = request().expect("request");
+    let url = original
+        .url()
         .join("model/anthropic.claude/converse-stream")
         .expect("url");
+    let original = original.with_url(url).expect("same origin");
     let response = transport(inner, &sdk)
         .send(original)
         .await

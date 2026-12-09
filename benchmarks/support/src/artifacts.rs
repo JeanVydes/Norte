@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -16,7 +16,7 @@ pub struct JsonlRecord {
     /// What the record is: `request`, `attempt`, `case`, `turn`…
     pub kind: String,
     /// When it happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// The record itself, as the benchmark measured it.
     pub data: Value,
 }
@@ -51,7 +51,7 @@ impl Jsonl {
     pub fn write<T: Serialize>(&mut self, kind: &str, data: &T) -> Result<(), Box<dyn Error>> {
         let record = JsonlRecord {
             kind: kind.to_owned(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             data: serde_json::to_value(data)?,
         };
         writeln!(self.file, "{}", serde_json::to_string(&record)?)?;
@@ -73,9 +73,9 @@ pub struct Manifest {
     /// The benchmark that wrote it.
     pub benchmark: String,
     /// When the run started.
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the run finished.
-    pub finished: DateTime<Utc>,
+    pub finished: Timestamp,
     /// The arguments the run was given.
     pub argv: Vec<String>,
     /// The commit the run started from, when it ran from a checkout.

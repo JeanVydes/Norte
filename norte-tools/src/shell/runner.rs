@@ -1,6 +1,6 @@
 //! Where a command runs, as a trait a host can replace.
 //!
-//! [`ShellTool`](crate::ShellTool) owns the policy of a call: the time bound,
+//! [`crate::ShellTool`] owns the policy of a call: the time bound,
 //! the output caps, the redaction, the audit record and the shape of the result.
 //! What it does not own is *where* the process runs. A [`CommandRunner`] does
 //! that, and a host that needs its commands in a sandbox, over SSH, or inside a

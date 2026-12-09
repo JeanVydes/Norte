@@ -54,7 +54,7 @@ impl<'de> Deserialize<'de> for LogprobValue {
 ///
 /// Log probabilities are informational. They travel in
 /// [`StreamEvent::Logprobs`](crate::StreamEvent::Logprobs), never become a
-/// [`Part`](crate::Part), and never reach the committed message whether or not
+/// [`crate::Part`], and never reach the committed message whether or not
 /// the turn asked for them (FR-LP-2). A host that wants them keeps them from
 /// the observer channel and decides how long to retain them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

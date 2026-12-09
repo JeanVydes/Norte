@@ -3,7 +3,7 @@
 //! A meter creates an instrument, not a request: creating them per call would
 //! make the SDK pay for a lookup on every delta, and duplicate instruments for
 //! one metric lower its performance. So they live here, built once from the
-//! host's [`Meter`], and every span and stream clones the handles.
+//! host's [`opentelemetry::metrics::Meter`], and every span and stream clones the handles.
 //!
 //! Recording does not depend on sampling: a metric is recorded whether or not
 //! its trace span was sampled, because the two pipelines are separate and a

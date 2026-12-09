@@ -22,7 +22,7 @@
 //! `server.port`, `url.scheme`), which the `GenAI` ones reuse.
 //!
 //! What Norte cannot express under a standard name is kept under
-//! [`norte`]: an interval between neutral events is not the convention's chunk
+//! [`crate::semconv::norte`]: an interval between neutral events is not the convention's chunk
 //! interval, and a provider id the host did not map to a standard one is not a
 //! standard provider.
 //!
@@ -30,7 +30,7 @@
 //! which is not emitted: a chunk is a decoded provider event, and Norte's
 //! neutral stream does not say which provider event produced which of its
 //! events. The interval between neutral events is recorded as
-//! [`norte::TIME_PER_OUTPUT_EVENT`] instead, never under the standard name.
+//! [`crate::semconv::norte::TIME_PER_OUTPUT_EVENT`] instead, never under the standard name.
 //!
 //! This follows the revision's names, not every requirement of it: the
 //! documents ask for attributes Norte's contracts do not expose (service

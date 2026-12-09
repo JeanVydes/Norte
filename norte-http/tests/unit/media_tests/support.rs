@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::HttpMedia;
 use crate::port::{HttpRequest, HttpTransport, TransportFuture};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{
     BlobId, BlobStore, Error, FileCapabilities, FileDeleteResult, FileDownload, FileListRequest,
     FileMetadata, FileOperation, FilePage, FileUploadRequest, MediaFile, MediaKind, MediaPart,
@@ -51,6 +51,7 @@ pub fn provider() -> norte_core::ProviderId {
 pub struct FakeFiles {
     bytes: Vec<u8>,
     uploads: Mutex<u32>,
+    pause: Option<Arc<tokio::sync::Notify>>,
     capabilities: FileCapabilities,
 }
 
@@ -59,10 +60,16 @@ impl FakeFiles {
         Self {
             bytes: bytes.to_vec(),
             uploads: Mutex::new(0),
+            pause: None,
             capabilities: FileCapabilities::new()
                 .with_operation(FileOperation::Upload)
                 .with_operation(FileOperation::Download),
         }
+    }
+
+    pub fn paused(mut self, pause: Arc<tokio::sync::Notify>) -> Self {
+        self.pause = Some(pause);
+        self
     }
 
     pub fn uploads(&self) -> u32 {
@@ -88,9 +95,15 @@ impl ProviderFiles for FakeFiles {
     }
 
     async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
-        let mut uploads = self.uploads.lock().expect("lock");
-        *uploads = uploads.saturating_add(1);
-        let reference = ProviderFileRef::new(provider(), format!("uploaded-{}", *uploads));
+        let number = {
+            let mut uploads = self.uploads.lock().expect("lock");
+            *uploads = uploads.saturating_add(1);
+            *uploads
+        };
+        if let Some(pause) = &self.pause {
+            pause.notified().await;
+        }
+        let reference = ProviderFileRef::new(provider(), format!("uploaded-{number}"));
         let mut metadata = FileMetadata::new(reference);
         metadata.size_bytes = request.source.len();
         Ok(metadata)
@@ -157,7 +170,7 @@ impl ProviderFiles for RecordingFiles {
 
 /// A port whose uploads expire, to check that the expiration is kept.
 pub struct ExpiringFiles {
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 #[async_trait::async_trait]
@@ -220,7 +233,7 @@ pub fn mime() -> MimeType {
     MimeType::new("application/pdf").expect("mime")
 }
 
-pub fn media_file(id: &str, expires_at: Option<DateTime<Utc>>, blob: Option<BlobId>) -> MediaFile {
+pub fn media_file(id: &str, expires_at: Option<Timestamp>, blob: Option<BlobId>) -> MediaFile {
     MediaFile {
         reference: ProviderFileRef::new(provider(), id),
         expires_at,
@@ -228,11 +241,7 @@ pub fn media_file(id: &str, expires_at: Option<DateTime<Utc>>, blob: Option<Blob
     }
 }
 
-pub fn provider_file(
-    id: &str,
-    expires_at: Option<DateTime<Utc>>,
-    blob: Option<BlobId>,
-) -> MediaPart {
+pub fn provider_file(id: &str, expires_at: Option<Timestamp>, blob: Option<BlobId>) -> MediaPart {
     MediaPart::new(
         MediaKind::Document,
         MediaSource::ProviderFile(media_file(id, expires_at, blob)),
@@ -240,6 +249,6 @@ pub fn provider_file(
     )
 }
 
-pub fn expired() -> DateTime<Utc> {
-    DateTime::from_timestamp(0, 0).expect("timestamp")
+pub fn expired() -> Timestamp {
+    Timestamp::UNIX_EPOCH
 }

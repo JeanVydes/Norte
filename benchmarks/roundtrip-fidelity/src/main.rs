@@ -39,7 +39,7 @@ use norte_core::{
     CacheClass, CallId, Digest, Message, ModelRef, ModelRequest, Part, ProviderId, Role,
     TextPart, ToolCallPart, ToolName, ToolResultPart, WireFamily,
 };
-use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{AuthScheme, VendorProfile, WireAdapter};
 use norte_anthropic::{AnthropicMessages, WIRE_MESSAGES};
 use norte_gemini::{GeminiGenerate, WIRE_GENERATE};
 use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, WIRE_RESPONSES};

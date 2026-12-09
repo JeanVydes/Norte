@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{
     Capabilities, ContinuityAdapter, Digest, Model, ModelRef, ModelRequest, ModelStream,
 };
@@ -21,7 +21,7 @@ pub struct RequestRecord {
     /// One-based position in the call order.
     pub index: usize,
     /// When the request was about to be sent.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// The messages the request carried.
     pub messages: usize,
     /// The size of the projection, in bytes.
@@ -83,7 +83,7 @@ impl Model for RecordingOpenAi {
         if !self.pause.is_zero() {
             tokio::time::sleep(self.pause).await;
         }
-        let body = self.inner.request_body(&request)?;
+        let body = norte_http::WireAdapter::request_body(&self.inner, &request)?;
         {
             let mut captured = self
                 .captured
@@ -92,7 +92,7 @@ impl Model for RecordingOpenAi {
             let index = captured.len() + 1;
             captured.push(RequestRecord {
                 index,
-                at: Utc::now(),
+                at: Timestamp::now(),
                 messages: body
                     .get("messages")
                     .and_then(Value::as_array)

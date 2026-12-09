@@ -9,7 +9,7 @@
 
 use std::fmt::{Debug, Formatter};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use norte_core::{Error, Result};
 
 use crate::auth::AuthScheme;
@@ -55,7 +55,7 @@ impl AwsSigV4 {
 
     /// The signature of `request` at `now`.
     #[must_use]
-    pub fn sign(&self, request: &SigningRequest<'_>, now: DateTime<Utc>) -> SignedHeaders {
+    pub fn sign(&self, request: &SigningRequest<'_>, now: Timestamp) -> SignedHeaders {
         sign(request, &self.credentials, &self.config, now)
     }
 }
@@ -85,7 +85,7 @@ impl AuthScheme {
     pub fn sign(
         &self,
         request: &SigningRequest<'_>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<SignedHeaders>> {
         match self {
             AuthScheme::AwsSigV4(scheme) => Ok(Some(scheme.sign(request, now))),
@@ -166,45 +166,42 @@ pub enum SignedBody {
 pub fn apply_auth(
     auth: &AuthScheme,
     outgoing: &Outgoing<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Vec<(String, String)>> {
     let mut headers = Vec::new();
     for (name, value) in auth.headers()? {
         headers.push((
             name.as_str().to_owned(),
-            value.to_str().unwrap_or_default().to_owned(),
+            value
+                .to_str()
+                .map_err(|_| Error::InvalidInput("auth header is not ASCII".to_owned()))?
+                .to_owned(),
         ));
     }
-    if let Some(reason) = match outgoing.body_kind {
-        SignedBody::Unavailable { reason } => Some(reason),
-        SignedBody::Empty | SignedBody::Bytes => None,
-    } {
-        // Signing the empty hash and then sending other bytes produces a request
-        // the provider rejects, or worse, one it accepts as something else.
-        if matches!(auth, AuthScheme::AwsSigV4(_)) {
-            return Err(Error::InvalidInput(format!(
-                "a SigV4 signature cannot cover this body: {reason}"
-            )));
-        }
+    let AuthScheme::AwsSigV4(scheme) = auth else {
+        return Ok(headers);
+    };
+    if let SignedBody::Unavailable { reason } = outgoing.body_kind {
+        return Err(Error::InvalidInput(format!(
+            "a SigV4 signature cannot cover this body: {reason}"
+        )));
     }
-    let mut signed = outgoing.headers.clone();
-    signed.extend(headers.iter().cloned());
     let request = SigningRequest {
         method: outgoing.method,
         path: outgoing.url.path(),
         query: outgoing.url.query().unwrap_or_default(),
-        headers: signed
+        headers: outgoing
+            .headers
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect(),
         body: outgoing.body,
     };
-    if let Some(signature) = auth.sign(&request, now)? {
-        headers.push(("x-amz-date".to_owned(), signature.amz_date));
-        if let Some(token) = signature.security_token {
-            headers.push(("x-amz-security-token".to_owned(), token));
-        }
-        headers.push(("authorization".to_owned(), signature.authorization));
+    let signature = scheme.sign(&request, now);
+    headers.push(("x-amz-date".to_owned(), signature.amz_date));
+    if let Some(token) = signature.security_token {
+        headers.push(("x-amz-security-token".to_owned(), token));
     }
+    headers.push(("authorization".to_owned(), signature.authorization));
     Ok(headers)
 }

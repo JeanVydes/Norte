@@ -10,12 +10,11 @@
 //! as a bare `JSON` sequence: the same events, without the `data:` prefix.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use futures_util::StreamExt;
 use norte_core::Result;
 
-use crate::limit::read_bounded;
+use crate::limit::read_with_limit;
 use crate::port::HttpResponse;
 use crate::sse::json::JsonDecoder;
 use crate::sse::{SseDecoder, SseEvent, SseStream};
@@ -63,15 +62,23 @@ impl Head {
 }
 
 /// How a body is framed, read from the profile's quirks.
-fn framing(profile: Option<&VendorProfile>) -> StreamFraming {
+fn framing(profile: &VendorProfile) -> StreamFraming {
     profile
-        .and_then(|profile| {
-            profile.quirks().iter().find_map(|quirk| match quirk {
-                crate::Quirk::StreamFraming(framing) => Some(*framing),
-                _ => None,
-            })
+        .quirks()
+        .iter()
+        .find_map(|quirk| match quirk {
+            crate::Quirk::StreamFraming(framing) => Some(*framing),
+            _ => None,
         })
         .unwrap_or(StreamFraming::Sse)
+}
+
+pub(crate) fn stream_accept(profile: &VendorProfile) -> &'static str {
+    match framing(profile) {
+        StreamFraming::Sse => "text/event-stream",
+        StreamFraming::Ndjson => "application/x-ndjson",
+        StreamFraming::JsonSequence => "application/json",
+    }
 }
 
 /// Decodes `response`'s body as events of the framing `profile` declares.
@@ -80,10 +87,9 @@ fn framing(profile: Option<&VendorProfile>) -> StreamFraming {
 /// event, so a consumer sees them even when the body carries no event of its
 /// own: a fully empty stream still yields one event with the metadata.
 pub fn decode_for(response: HttpResponse, profile: &VendorProfile) -> SseStream {
-    decode_stream(response, framing(Some(profile)))
+    decode_stream(response, framing(profile))
 }
 
-/// Decodes `response`'s body as `SSE` events.
 /// The provider error for a non-success status, as the adapters have always
 /// received it.
 ///
@@ -98,8 +104,8 @@ pub fn decode_for(response: HttpResponse, profile: &VendorProfile) -> SseStream 
 ///
 /// # Errors
 ///
-/// Returns the provider error when the status is not a success, and whatever
-/// reading the body returns when it fails while an error is being explained.
+/// Returns the provider error when the status is not a success, preserving the head
+/// even when the provider's error body is unavailable.
 pub async fn check_status(response: HttpResponse) -> Result<HttpResponse> {
     let status = response.head.status;
     if (200..300).contains(&status) {
@@ -109,9 +115,23 @@ pub async fn check_status(response: HttpResponse) -> Result<HttpResponse> {
         .head
         .header("retry-after")
         .and_then(parse_retry_after);
-    let bytes = read_bounded(response).await.unwrap_or_default();
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Err(status_error(status, &text, retry_after))
+    let retries = response.head.retry_count;
+    let request_id = response.head.request_id.clone();
+    // Error documents are diagnostic, not successful file bodies.
+    let bytes = read_with_limit(response, 16 * 1024)
+        .await
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let mut error = status_error(status, &text, retry_after);
+    if let norte_core::Error::Provider(provider) = &mut error {
+        provider.transport_retries = retries;
+        if let Some(id) = request_id {
+            provider
+                .extensions
+                .insert("request_id".to_owned(), id.into());
+        }
+    }
+    Err(error)
 }
 
 /// Decodes a response body as `SSE` events.
@@ -122,25 +142,44 @@ pub fn decode(response: HttpResponse) -> SseStream {
     decode_stream(response, StreamFraming::Sse)
 }
 
-/// Decodes a response body as events of `framing`.
-fn decode_stream(response: HttpResponse, framing: StreamFraming) -> SseStream {
-    match framing {
-        StreamFraming::Sse => decode_sse(response),
-        other => decode_json(response, other),
+enum Framer {
+    Sse(SseDecoder),
+    Json(JsonDecoder, StreamFraming),
+}
+
+impl Framer {
+    fn push(&mut self, bytes: &[u8]) -> Vec<Result<SseEvent>> {
+        match self {
+            Self::Sse(decoder) => decoder.push(bytes),
+            Self::Json(decoder, framing) => decoder.push(bytes, *framing),
+        }
+    }
+
+    fn finish(&mut self) -> Result<Option<SseEvent>> {
+        match self {
+            Self::Sse(decoder) => decoder.finish().map(|()| None),
+            Self::Json(decoder, _) => decoder.finish(),
+        }
     }
 }
 
-fn decode_sse(response: HttpResponse) -> SseStream {
+/// Delivers frames and head metadata the same way for every wire framing.
+fn decode_stream(response: HttpResponse, framing: StreamFraming) -> SseStream {
     let head = Head::of(&response);
-    let request_id = Arc::new(response.head.request_id.clone());
+    let request_id = response.head.request_id;
+    let decoder = match framing {
+        StreamFraming::Sse => Framer::Sse(SseDecoder::new()),
+        other => Framer::Json(JsonDecoder::new(), other),
+    };
+    let initial = (
+        response.body,
+        decoder,
+        VecDeque::<Result<SseEvent>>::new(),
+        false,
+        request_id,
+    );
     Box::pin(futures_util::stream::unfold(
-        Some((
-            response.body,
-            SseDecoder::new(),
-            VecDeque::<Result<SseEvent>>::new(),
-            false,
-            request_id,
-        )),
+        Some(initial),
         move |state| async move {
             let (mut stream, mut decoder, mut pending, mut attached, request_id) = state?;
             loop {
@@ -159,55 +198,17 @@ fn decode_sse(response: HttpResponse) -> SseStream {
                     Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
                     Some(Err(error)) => return Some((Err(error), None)),
                     None => {
-                        if let Err(error) = decoder.finish() {
-                            return Some((Err(error), None));
-                        }
-                        if !attached {
-                            return Some((Ok(head.empty_event(request_id.as_deref())), None));
-                        }
-                        return None;
-                    }
-                }
-            }
-        },
-    ))
-}
-
-/// Decodes `response`'s body as documents of a framing that is not `SSE`.
-fn decode_json(response: HttpResponse, framing: StreamFraming) -> SseStream {
-    let head = Head::of(&response);
-    let request_id = Arc::new(response.head.request_id.clone());
-    Box::pin(futures_util::stream::unfold(
-        Some((
-            response.body,
-            JsonDecoder::new(),
-            VecDeque::<Result<SseEvent>>::new(),
-            false,
-            request_id,
-            framing,
-        )),
-        move |state| async move {
-            let (mut stream, mut decoder, mut pending, mut attached, request_id, framing) = state?;
-            loop {
-                if let Some(event) = pending.pop_front() {
-                    let mut event = match event {
-                        Ok(event) => event,
-                        Err(error) => return Some((Err(error), None)),
-                    };
-                    head.attach(&mut event, &mut attached, request_id.as_deref());
-                    return Some((
-                        Ok(event),
-                        Some((stream, decoder, pending, attached, request_id, framing)),
-                    ));
-                }
-                match stream.next().await {
-                    Some(Ok(bytes)) => pending.extend(decoder.push(&bytes, framing)),
-                    Some(Err(error)) => return Some((Err(error), None)),
-                    None => {
-                        if !attached {
-                            return Some((Ok(head.empty_event(request_id.as_deref())), None));
-                        }
-                        return None;
+                        return match decoder.finish() {
+                            Ok(Some(mut event)) => {
+                                head.attach(&mut event, &mut attached, request_id.as_deref());
+                                Some((Ok(event), None))
+                            }
+                            Ok(None) if !attached => {
+                                Some((Ok(head.empty_event(request_id.as_deref())), None))
+                            }
+                            Ok(None) => None,
+                            Err(error) => Some((Err(error), None)),
+                        };
                     }
                 }
             }

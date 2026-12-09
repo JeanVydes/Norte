@@ -10,9 +10,9 @@ use crate::error::{McpError, McpResult};
 use crate::jsonrpc::{Message, Notification, Request, RequestId};
 use crate::protocol::{
     CallToolParams, CallToolResult, GetPromptParams, GetPromptResult, Implementation,
-    ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
-    PaginatedParams, Prompt, ReadResourceParams, ReadResourceResult, Resource, ResourceContents,
-    ResourceTemplate, ServerCapabilities, ToolDefinition,
+    ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, Prompt,
+    ReadResourceParams, ReadResourceResult, Resource, ResourceContents, ResourceTemplate,
+    ServerCapabilities, ToolDefinition,
 };
 
 use super::McpClient;
@@ -35,7 +35,9 @@ impl McpClient {
         let id = RequestId::Number(self.next_id.fetch_add(1, Ordering::Relaxed));
         let (guard, receiver) = self.lifecycle.register(id.clone())?;
         let request = Request::new(id, method, params);
-        let sent = self.transport.send(Message::Request(request));
+        let sent = self
+            .lifecycle
+            .while_open(self.transport.send(Message::Request(request)));
         let exchange = async {
             sent.await?;
             self.await_response(receiver).await
@@ -71,9 +73,16 @@ impl McpClient {
     ///
     /// Returns a transport error when the notification cannot be delivered.
     pub async fn notify(&self, method: &str, params: Option<Value>) -> McpResult<()> {
-        self.transport
-            .send(Message::Notification(Notification::new(method, params)))
-            .await
+        let send = self.lifecycle.while_open(
+            self.transport
+                .send(Message::Notification(Notification::new(method, params))),
+        );
+        if let Some(timeout) = self.request_timeout {
+            return tokio::time::timeout(timeout, send)
+                .await
+                .map_err(|_| McpError::Transport("notification timed out".into()))?;
+        }
+        send.await
     }
 
     /// Pings the peer, verifying the link is alive.
@@ -217,43 +226,5 @@ impl McpClient {
         self.init
             .get()
             .and_then(|init| init.instructions.as_deref())
-    }
-
-    async fn paginate<T, F>(&self, method: &str, mut extract: F) -> McpResult<Vec<T>>
-    where
-        F: FnMut(Value) -> McpResult<(Vec<T>, Option<String>)>,
-    {
-        let mut items = Vec::new();
-        let mut cursor: Option<String> = None;
-        // Every cursor seen, so a server that repeats one cannot make this
-        // loop forever, and the page count bounds a server that mints new
-        // ones without end.
-        let mut seen = std::collections::BTreeSet::new();
-        for _ in 0..self.max_pages {
-            let params = match &cursor {
-                Some(cursor) => Some(serde_json::to_value(PaginatedParams {
-                    cursor: Some(cursor.clone()),
-                })?),
-                None => None,
-            };
-            let value = self.request(method, params).await?;
-            let (mut page, next) = extract(value)?;
-            items.append(&mut page);
-            match next {
-                Some(next) => {
-                    if !seen.insert(next.clone()) {
-                        return Err(McpError::Protocol(format!(
-                            "{method} repeated the cursor `{next}`"
-                        )));
-                    }
-                    cursor = Some(next);
-                }
-                None => return Ok(items),
-            }
-        }
-        Err(McpError::Protocol(format!(
-            "{method} did not end after {} pages",
-            self.max_pages
-        )))
     }
 }

@@ -124,3 +124,27 @@ async fn a_large_source_is_uploaded_in_bounded_parts() -> Result<()> {
     assert_eq!(contents, vec!["0123", "4567", "89"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_sized_stream_can_complete_a_scoped_multipart_upload() -> Result<()> {
+    let server = Server::start(vec![
+        Answer::json(r#"{"id":"upload_1"}"#),
+        Answer::json(r#"{"id":"part_1"}"#),
+        Answer::json(r#"{"id":"upload_1","file":{"id":"file_output"}}"#),
+    ]);
+    let uploads = uploads(&server.base)?.with_scope("workspace-a");
+    let source = FileSource::stream_with_length(
+        Box::pin(futures_util::stream::iter([
+            Ok(bytes::Bytes::from_static(b"ab")),
+            Ok(bytes::Bytes::from_static(b"cd")),
+        ])),
+        4,
+    );
+    let file = uploads
+        .upload("a.bin", &mime()?, "user_data", source)
+        .await?;
+    assert_eq!(file.reference.id, "file_output");
+    assert_eq!(file.reference.scope.as_deref(), Some("workspace-a"));
+    assert_eq!(server.recorded().len(), 3);
+    Ok(())
+}

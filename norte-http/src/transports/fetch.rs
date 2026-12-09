@@ -24,8 +24,7 @@ mod request;
 use helpers::{js, stream_of};
 use request::request_with;
 
-/// The headers a provider names its request with, in the order they are tried.
-const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
+use crate::port::REQUEST_ID_HEADERS;
 
 /// The browser transport: one `fetch` per request.
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,51 +63,38 @@ impl HttpTransport for FetchTransport {
         Box::pin(async move {
             // Nothing is sent before this future is polled: a request dropped
             // unwatched never reaches the network.
-            let controller = AbortController::new().ok();
-            let signal = controller.as_ref().map(AbortController::signal);
-            // A request that cannot be sent fails here, and no task is created
-            // for it.
-            let request = request_with(request, signal.as_ref())?;
-            let (sender, receiver) = tokio::sync::oneshot::channel();
+            if request.timeout.is_some() {
+                return Err(Error::InvalidInput("Fetch does not support a response-head timeout; cancel the pending request from the host".to_owned()));
+            }
+            let (mut sender, receiver) = tokio::sync::oneshot::channel();
             wasm_bindgen_futures::spawn_local(async move {
-                let _ = sender.send(transport.send_now(request).await);
-            });
-            // The guard aborts the request while it is still running: a caller
-            // that gives up before the answer gives up on the network.
-            let abort = Abort(controller);
-            match receiver.await {
-                // The answer arrived, so the request is over: the guard is
-                // disarmed before it is dropped. Aborting here would cancel the
-                // body that the caller still has to read.
-                Ok(answer) => {
-                    abort.disarm();
-                    answer
+                if sender.is_closed() {
+                    return;
                 }
-                Err(_) => Err(Error::provider(ProviderError::new(
+                let controller = match AbortController::new().map_err(js) {
+                    Ok(controller) => controller,
+                    Err(error) => {
+                        let _ = sender.send(Err(error));
+                        return;
+                    }
+                };
+                let send = async {
+                    let request = request_with(request, Some(&controller.signal()))?;
+                    transport.send_now(request).await
+                };
+                tokio::select! {
+                    biased;
+                    () = sender.closed() => controller.abort(),
+                    answer = send => { let _ = sender.send(answer); }
+                }
+            });
+            receiver.await.map_err(|_| {
+                Error::provider(ProviderError::new(
                     ProviderErrorKind::Transport,
                     "the fetch task ended without an answer",
-                ))),
-            }
+                ))
+            })?
         })
-    }
-}
-
-/// Aborts its request when it is dropped while still armed.
-struct Abort(Option<AbortController>);
-
-impl Abort {
-    /// Keeps the request alive: the answer already arrived, and its body is
-    /// still being read by the caller.
-    fn disarm(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for Abort {
-    fn drop(&mut self) {
-        if let Some(controller) = &self.0 {
-            controller.abort();
-        }
     }
 }
 

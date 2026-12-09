@@ -9,11 +9,9 @@ description = "What the provider cache was worth across a turn, a tool call, a p
 
 [dependencies]
 norte-core = { path = "../../norte-core" }
-norte-http = { path = "../../norte-http" }
-norte-openai = { path = "../../norte-openai" }
 norte-bench-support = { path = "../support" }
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "serde", "js"] }
 futures-util = "0.3"
 schemars = "1.1.0"
 serde = { version = "1", features = ["derive"] }

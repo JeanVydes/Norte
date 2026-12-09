@@ -25,6 +25,7 @@ pub(super) fn request_with(request: HttpRequest, signal: Option<&AbortSignal>) -
     let prepared = Prepared::new(request)?;
     let init = RequestInit::new();
     init.set_method(method(prepared.method));
+    init.set_redirect(web_sys::RequestRedirect::Error);
     let headers = Headers::new().map_err(js)?;
     // Every header the preparation decided, in its order, each value of a
     // repeated name kept: the browser merges what it must, but it is not this

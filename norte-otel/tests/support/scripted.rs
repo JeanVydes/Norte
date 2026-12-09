@@ -43,13 +43,15 @@ pub struct Recorded {
     pub accept: String,
     /// The profile's headers, as they were when it was sent.
     pub profile_headers: std::collections::BTreeMap<String, String>,
+    pub operation_headers: norte_http::Headers,
 }
 
 impl From<&HttpRequest> for Recorded {
     fn from(request: &HttpRequest) -> Self {
         Self {
-            path: request.url.path().to_owned(),
+            path: request.url().path().to_owned(),
             accept: request.accept.clone(),
+            operation_headers: request.headers.clone(),
             profile_headers: request
                 .default_headers
                 .iter()
@@ -158,11 +160,12 @@ pub fn profile() -> Result<norte_http::VendorProfile> {
 ///
 /// Returns an error when the profile is invalid.
 pub fn request() -> Result<HttpRequest> {
-    Ok(HttpRequest {
-        body: Body::Bytes {
-            content_type: "application/json".to_owned(),
-            bytes: Bytes::from_static(b"{\"a\":1}"),
-        },
-        ..HttpRequest::on(&profile()?, norte_http::HttpMethod::Post, "events")?
-    })
+    Ok(
+        HttpRequest::on(&profile()?, norte_http::HttpMethod::Post, "events")?.with_body(
+            Body::Bytes {
+                content_type: "application/json".to_owned(),
+                bytes: Bytes::from_static(b"{\"a\":1}"),
+            },
+        ),
+    )
 }

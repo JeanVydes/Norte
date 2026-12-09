@@ -114,12 +114,14 @@ async fn a_non_success_status_is_an_error_span_even_when_returned_as_ok() {
     // A transport may hand back the response instead of failing: the span and
     // the metric must still say the HTTP operation was not a success.
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let mut headers = norte_http::Headers::new();
+    headers.append("retry-after", "5").expect("header");
     let inner = ScriptedTransport::new(Answer::Response {
         head: norte_http::HttpHead {
             status: 404,
             request_id: None,
             retry_count: 0,
-            headers: norte_http::Headers::new(),
+            headers,
         },
         chunks: vec![Ok(bytes::Bytes::from_static(b"not found"))],
     });
@@ -141,6 +143,12 @@ async fn a_non_success_status_is_an_error_span_even_when_returned_as_ok() {
         .unwrap_or_default();
     assert_eq!(named(&attributes, "http.response.status_code"), Some("404"));
     assert_eq!(named(&attributes, "error.type"), Some("404"));
+    assert_eq!(
+        points(&sdk, "norte.http.retry_after")
+            .first()
+            .map(|(_, value)| *value),
+        Some(5.0)
+    );
 }
 
 #[tokio::test]
@@ -240,6 +248,7 @@ async fn retry_after_of_a_failure_is_on_the_span_and_the_metric() {
                 Err(Error::provider(
                     ProviderError::new(ProviderErrorKind::RateLimited, "slow down")
                         .with_status(429)
+                        .with_extension("request_id", "req-failed".into())
                         .with_transport_retries(2)
                         .with_retry_after(std::time::Duration::from_secs(7)),
                 ))
@@ -259,6 +268,10 @@ async fn retry_after_of_a_failure_is_on_the_span_and_the_metric() {
     assert_eq!(
         attribute("http.response.status_code").as_deref(),
         Some("429")
+    );
+    assert_eq!(
+        attribute("norte.http.request_id").as_deref(),
+        Some("req-failed")
     );
     assert_eq!(attribute("norte.http.retry_after").as_deref(), Some("7"));
     assert_eq!(

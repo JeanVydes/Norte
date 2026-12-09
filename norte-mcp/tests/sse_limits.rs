@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use norte_mcp::http::HttpTransport as McpHttpTransport;
-use norte_mcp::jsonrpc::{Message, Notification};
+use norte_mcp::jsonrpc::{Message, Request, RequestId};
 use norte_mcp::transport::Transport;
 use norte_testing::files_server::{Answer, Server};
 
 /// One JSON-RPC response event, as the server writes it.
 fn event(id: u64, text: &str) -> String {
-    format!("data: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"text\":\"{text}\"}}}}\n\n")
+    format!(
+        "id: evt-{id}\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"text\":\"{text}\"}}}}\n\n"
+    )
 }
 
 /// A UTF-8 character split across two HTTP chunks is decoded whole.
@@ -29,16 +31,19 @@ async fn a_character_split_between_chunks_is_not_corrupted() {
         body: message.clone().into_bytes(),
         split_at: Some(split),
     }]);
-    let transport = Arc::new(
-        McpHttpTransport::new(
-            server.base,
-            Arc::new(norte_http::HttpClient::new().expect("client")),
-        )
-        .expect("transport"),
-    );
+    let mut transport = McpHttpTransport::new(
+        server.base,
+        Arc::new(norte_http::HttpClient::new().expect("client")),
+    )
+    .expect("transport");
 
     transport
-        .send(Message::Notification(Notification::new("probe", None)))
+        .sender()
+        .send(Message::Request(Request::new(
+            RequestId::Number(1),
+            "probe",
+            None,
+        )))
         .await
         .expect("the stream is read to its end");
     let received = transport.recv().await.expect("recv").expect("one message");
@@ -60,16 +65,19 @@ async fn an_endless_event_is_refused_at_the_bound() {
         body: vec![b'a'; 9 * 1024 * 1024],
         split_at: None,
     }]);
-    let transport = Arc::new(
-        McpHttpTransport::new(
-            server.base,
-            Arc::new(norte_http::HttpClient::new().expect("client")),
-        )
-        .expect("transport"),
-    );
+    let transport = McpHttpTransport::new(
+        server.base,
+        Arc::new(norte_http::HttpClient::new().expect("client")),
+    )
+    .expect("transport");
 
     let error = transport
-        .send(Message::Notification(Notification::new("probe", None)))
+        .sender()
+        .send(Message::Request(Request::new(
+            RequestId::Number(1),
+            "probe",
+            None,
+        )))
         .await
         .expect_err("an event with no end is refused");
     assert!(error.to_string().contains("SSE event"), "{error}");

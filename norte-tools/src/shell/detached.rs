@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
+use jiff::Timestamp;
 use norte_core::sync::lock_or_recover;
 use norte_core::{Digest, Result, ToolOutput};
 
@@ -58,7 +58,7 @@ impl ShellTool {
             request_digest: clock.digest,
             output_hash: Digest::of(&output_hash),
             started_at: clock.started_at,
-            ended_at: Utc::now(),
+            ended_at: Timestamp::now(),
         };
         self.report(&output, command_line)
     }

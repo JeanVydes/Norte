@@ -237,11 +237,48 @@ fn media_part(media: &MediaPart) -> Result<WirePart> {
         MediaSource::ProviderFile(reference) => Ok(WirePart::FileData(FileData {
             file_data: FileReference {
                 mime_type: mime,
-                file_uri: reference.reference.id.clone(),
+                file_uri: reference.reference.inference_uri.clone().ok_or_else(||
+                    Error::InvalidInput("gemini: a provider file needs its inference URI; retrieve its metadata first".to_owned())
+                )?,
             },
         })),
         _ => Err(Error::InvalidInput(
             "gemini: a media part is still stored as a blob; configure a MediaAdapter".to_owned(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod file_reference_tests {
+    use super::*;
+    use norte_core::{MediaFile, MediaKind, MimeType, ProviderFileRef, ProviderId};
+
+    #[test]
+    fn an_inference_request_uses_the_reported_uri_not_the_administrative_name() -> Result<()> {
+        let mut reference = ProviderFileRef::new(ProviderId::new("google")?, "files/abc");
+        let part = |reference| {
+            MediaPart::new(
+                MediaKind::Audio,
+                MediaSource::ProviderFile(MediaFile {
+                    reference,
+                    expires_at: None,
+                    blob: None,
+                }),
+                MimeType::new("audio/mpeg").expect("mime"),
+            )
+        };
+        assert!(matches!(
+            media_part(&part(reference.clone())),
+            Err(Error::InvalidInput(_))
+        ));
+        reference.inference_uri = Some("https://media.example/document/opaque".to_owned());
+        let WirePart::FileData(wire) = media_part(&part(reference))? else {
+            panic!("expected fileData");
+        };
+        assert_eq!(
+            wire.file_data.file_uri,
+            "https://media.example/document/opaque"
+        );
+        Ok(())
     }
 }

@@ -54,8 +54,8 @@ pub(super) async fn tab_action(
         super::request::BrowserAction::SwitchTab { id, url } => {
             let tabs = list_targets(transport, limits).await?;
             let tab = pick_tab(&tabs, id.as_deref(), url.as_deref())?.clone();
-            *current_slot.lock().await = Some(tab.id.clone());
             connect_to(cdp_slot, limits, &tab, true).await?;
+            *current_slot.lock().await = Some(tab.id.clone());
             tab_output(
                 *digest,
                 Some((tab.url.as_str(), tab.title.as_str())),
@@ -129,7 +129,9 @@ async fn close_one_tab(
         *cdp_slot.lock().await = None;
     }
     let remaining = list_targets(transport, limits).await?;
-    let next = remaining.first().map(|tab| tab.id.clone());
+    let next = current
+        .filter(|id| remaining.iter().any(|tab| tab.id == *id))
+        .or_else(|| remaining.first().map(|tab| tab.id.clone()));
     *current_slot.lock().await = next.clone();
     let page = next
         .as_deref()

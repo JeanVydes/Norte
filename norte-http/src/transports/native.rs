@@ -33,19 +33,18 @@ impl NativeTransport {
     /// Returns [`Error::Provider`] when the underlying `HTTP` client cannot be
     /// built.
     pub fn new() -> Result<Self> {
-        Ok(Self::with_client(reqwest::Client::new()))
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()
+            .map_err(transport)?;
+        Ok(Self::with_client(client))
     }
 
     /// A transport over an existing client.
     #[must_use]
-    pub fn with_client(client: reqwest::Client) -> Self {
+    pub(crate) fn with_client(client: reqwest::Client) -> Self {
         Self { client }
-    }
-
-    /// The underlying client.
-    #[must_use]
-    pub fn raw(&self) -> &reqwest::Client {
-        &self.client
     }
 
     /// Sends one request once, with no retry policy of its own.
@@ -56,9 +55,12 @@ impl NativeTransport {
     /// non-success status is an answer: the head and the body are returned as
     /// the server sent them.
     pub async fn send_once(&self, request: HttpRequest) -> Result<HttpResponse> {
+        let timeout = request.timeout;
         let prepared = Prepared::new(request)?;
         let builder = self.builder(prepared)?;
-        let response = builder.send().await.map_err(transport)?;
+        let response =
+            crate::client::deadline(timeout, async { builder.send().await.map_err(transport) })
+                .await?;
         Ok(Self::answer(response))
     }
 
@@ -80,13 +82,15 @@ impl NativeTransport {
         policy: &crate::TransportPolicy,
     ) -> Result<HttpResponse> {
         let prepared = Prepared::new(request)?;
+        // A signature covers its issue time as well as the body. Never replay it.
+        let signed = prepared.is_signed();
         let mut attempt = self.builder(prepared)?;
         let mut retries = 0;
         loop {
             // The builder is cloned before it is sent: only a request whose
             // body is reproducible can be cloned, so a streamed body simply
             // has no retry.
-            let next = attempt.try_clone();
+            let next = if signed { None } else { attempt.try_clone() };
             match attempt.send().await {
                 // The count travels on the answer, so a request that succeeded
                 // on its third attempt is not reported as one that never

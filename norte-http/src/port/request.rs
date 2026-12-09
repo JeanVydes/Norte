@@ -24,7 +24,7 @@ use crate::vendor::VendorProfile;
 /// transport sees.
 pub struct HttpRequest {
     /// The absolute `URL` to reach.
-    pub url: Url,
+    pub(crate) url: Url,
     /// How the request is authenticated, if at all.
     pub auth: AuthScheme,
     /// Headers the caller configured for this destination, applied before the
@@ -46,8 +46,9 @@ pub struct HttpRequest {
     pub headers: Headers,
     /// How long the caller is willing to wait for the response, when it said.
     ///
-    /// A transport that can bound the wait uses it (a `WASI` host's own
-    /// timeout options, say); one that cannot leaves it to its runtime.
+    /// Native bounds the response head, not subsequent body reads. WASI uses
+    /// the host's first-byte timeout. Fetch rejects an explicit timeout: the
+    /// host can cancel the pending future instead.
     pub timeout: Option<std::time::Duration>,
 }
 
@@ -113,6 +114,19 @@ impl HttpRequest {
             headers: Headers::new(),
             timeout: None,
         }
+    }
+
+    /// The resolved destination. Use [`Self::with_url`] for same-origin moves.
+    #[must_use]
+    pub fn url(&self) -> &Url {
+        &self.url
+    }
+
+    /// Sets the request body without changing its destination or credentials.
+    #[must_use]
+    pub fn with_body(mut self, body: Body) -> Self {
+        self.body = body;
+        self
     }
 
     /// The same request, with `auth` instead of the profile's scheme, or with

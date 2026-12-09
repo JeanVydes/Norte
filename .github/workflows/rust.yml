@@ -83,6 +83,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Exercise Cargo declaration fixtures
+        run: python3 -B scripts/test_http_owner.py
       - name: Check that no crate brings its own HTTP client
         run: bash scripts/check-http-owner.sh
 
@@ -278,6 +280,8 @@ jobs:
       - browser
       - generated-docs
       - file-length
+      - duplication
+      - http-owner
       - deny
       - unused-deps
       - deps
@@ -295,6 +299,8 @@ jobs:
              [[ "${{ needs.browser.result }}" != "success" ]] || \
              [[ "${{ needs.deps.result }}" != "success" ]] || \
              [[ "${{ needs.generated-docs.result }}" != "success" ]] || \
+             [[ "${{ needs.duplication.result }}" != "success" ]] || \
+             [[ "${{ needs.http-owner.result }}" != "success" ]] || \
              [[ "${{ needs.file-length.result }}" != "success" ]] || \
              [[ "${{ needs.deny.result }}" != "success" ]] || \
              [[ "${{ needs.unused-deps.result }}" != "success" ]] || \
@@ -305,4 +311,4 @@ jobs:
             echo "One or more CI jobs failed"
             exit 1
           fi
-          echo "All CI jobs passed successfully!"
+          echo "All required CI jobs passed."

@@ -2,14 +2,14 @@
 //!
 //! The read, write and edit executors own the policy of a call: what is
 //! requested, what is bounded, what a failure says. What they do not own is
-//! *where* the bytes live. A [`FileSystem`] does that, and a host that keeps its
+//! *where* the bytes live. A [`crate::files::FileSystem`] does that, and a host that keeps its
 //! files somewhere else — an object store, a container, an in-memory tree for a
 //! simulation or a test — implements the trait and hands it to
 //! [`ReadTool::with_file_system`](crate::ReadTool::with_file_system),
 //! [`WriteTool::with_file_system`](crate::WriteTool::with_file_system) or
 //! [`EditTool::with_file_system`](crate::EditTool::with_file_system).
 //!
-//! [`LocalFileSystem`] is the default: the files of this host.
+//! [`crate::files::LocalFileSystem`] is the default: the files of this host.
 
 use std::path::{Path, PathBuf};
 

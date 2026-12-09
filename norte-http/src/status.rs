@@ -33,7 +33,7 @@ pub(crate) fn status_error(status: u16, body: &str, retry_after: Option<Duration
         (400..=499, _) => ProviderErrorKind::InvalidRequest,
         _ => ProviderErrorKind::Other,
     };
-    let message = error_message(body).unwrap_or_else(|| body.to_owned());
+    let message = error_message(body).unwrap_or_else(|| format!("HTTP {status}"));
     let mut provider = ProviderError::new(kind, message).with_status(status);
     if let Some(code) = code {
         provider = provider.with_code(code);

@@ -6,21 +6,20 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicI64;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-
-use serde_json::Value;
-use tokio::sync::{Mutex, oneshot};
 
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::codes::METHOD_NOT_FOUND;
-use crate::jsonrpc::{Message, RequestId, Response, RpcError};
+use crate::jsonrpc::{Message, Response, RpcError};
 use crate::protocol::{
     ClientCapabilities, Implementation, InitializeParams, InitializeResult, PROTOCOL_VERSION,
 };
 use crate::transport::Transport;
 
-type Pending = Arc<Mutex<HashMap<RequestId, oneshot::Sender<McpResult<Value>>>>>;
+mod pending;
+
+pub(crate) use pending::Pending;
 
 mod rpc;
 mod tools;
@@ -34,13 +33,28 @@ pub struct ClientOptions {
     pub capabilities: ClientCapabilities,
     /// An optional deadline for a single request. `None` waits indefinitely.
     pub request_timeout: Option<Duration>,
+    /// How many pages one listing follows before it gives up.
+    ///
+    /// A server that keeps answering with a fresh cursor would otherwise be
+    /// walked forever, and its items accumulated without end.
+    pub max_pages: usize,
 }
+
+/// The pages one listing follows when the client names no bound.
+pub const DEFAULT_MAX_PAGES: usize = 100;
 
 impl ClientOptions {
     /// Sets the per-request deadline.
     #[must_use]
     pub fn with_request_timeout(mut self, timeout: Duration) -> Self {
         self.request_timeout = Some(timeout);
+        self
+    }
+
+    /// Sets how many pages a listing may follow.
+    #[must_use]
+    pub fn with_max_pages(mut self, pages: usize) -> Self {
+        self.max_pages = pages;
         self
     }
 }
@@ -54,6 +68,7 @@ pub struct McpClient {
     client_info: Implementation,
     capabilities: ClientCapabilities,
     request_timeout: Option<Duration>,
+    max_pages: usize,
     reader: tokio::task::JoinHandle<()>,
 }
 
@@ -75,6 +90,10 @@ impl McpClient {
             client_info: options.client_info,
             capabilities: options.capabilities,
             request_timeout: options.request_timeout,
+            max_pages: match options.max_pages {
+                0 => DEFAULT_MAX_PAGES,
+                pages => pages,
+            },
             reader,
         };
         if let Err(error) = client.handshake().await {
@@ -137,7 +156,9 @@ async fn read_loop(transport: Arc<dyn Transport>, pending: Pending) {
     loop {
         match transport.recv().await {
             Ok(Some(Message::Response(response))) => {
-                if let Some(sender) = pending.lock().await.remove(&response.id) {
+                if let Some(sender) =
+                    norte_core::sync::lock_or_recover(&pending).remove(&response.id)
+                {
                     let _ = sender.send(response.into_result());
                 } else {
                     tracing::debug!(id = %response.id, "mcp response for an unknown request");
@@ -165,5 +186,5 @@ async fn read_loop(transport: Arc<dyn Transport>, pending: Pending) {
             }
         }
     }
-    pending.lock().await.clear();
+    norte_core::sync::lock_or_recover(&pending).clear();
 }

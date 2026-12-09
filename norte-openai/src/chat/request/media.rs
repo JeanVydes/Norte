@@ -5,11 +5,11 @@
 //! bytes or an uploaded file id. What a kind cannot express is a typed error,
 //! never a dropped part.
 
+use norte_core::wire::{base64_encode, data_url};
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, Result};
 use norte_http::{Quirk, Quirks};
 
 use super::super::types::{AudioFormat, ContentBlock, FileData, ImageUrl, InputAudio};
-use crate::json::{base64_encode, data_url};
 
 /// One media part as a content block.
 ///

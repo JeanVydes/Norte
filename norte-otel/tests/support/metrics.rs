@@ -132,7 +132,10 @@ fn attributes<'a>(
 ///
 /// Not every test binary reads every field: each is its own crate, and a
 /// privacy case reads the attributes while a value case reads the value.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "every test binary includes this module; only some read every field"
+)]
 pub struct MetricSnapshot {
     pub name: String,
     pub unit: String,
@@ -154,7 +157,10 @@ impl MetricSnapshot {
 }
 
 /// One data point: its attributes and its value.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "every test binary includes this module; only some read a point"
+)]
 pub struct Point {
     pub attributes: Vec<(String, String)>,
     pub value: f64,

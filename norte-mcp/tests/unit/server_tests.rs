@@ -162,6 +162,73 @@ async fn tools_list_paginates() {
     handle.abort();
 }
 
+/// A server that mints a new cursor every page is stopped at the client's bound.
+#[tokio::test]
+async fn an_endless_listing_stops_at_the_page_bound() {
+    let (client_transport, server_transport) = ChannelTransport::pair();
+    let handle = tokio::spawn(async move {
+        let mut page = 0_u32;
+        loop {
+            // A notification is one-way: the handshake sends one and waits for nothing.
+            let Ok(Some(message)) = server_transport.recv().await else {
+                break;
+            };
+            let Message::Request(request) = message else {
+                continue;
+            };
+            let result = if request.method == "initialize" {
+                json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "serverInfo": {"name": "endless", "version": "1"}})
+            } else {
+                page = page.saturating_add(1);
+                json!({"tools": [], "nextCursor": format!("page-{page}")})
+            };
+            let answer = Message::Response(Response::success(request.id, result));
+            server_transport.send(answer).await.expect("answer");
+        }
+    });
+    let client = McpClient::connect(
+        Arc::new(client_transport),
+        ClientOptions::default().with_max_pages(3),
+    )
+    .await
+    .expect("connect");
+
+    let error = client.list_tools().await.expect_err("bounded");
+    assert!(error.to_string().contains("3 pages"), "{error}");
+    handle.abort();
+}
+
+/// A server that repeats a cursor is reported instead of walked forever.
+#[tokio::test]
+async fn a_repeated_cursor_is_reported() {
+    let (client_transport, server_transport) = ChannelTransport::pair();
+    let handle = tokio::spawn(async move {
+        loop {
+            // A notification is one-way: the handshake sends one and waits for nothing.
+            let Ok(Some(message)) = server_transport.recv().await else {
+                break;
+            };
+            let Message::Request(request) = message else {
+                continue;
+            };
+            let result = if request.method == "initialize" {
+                json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "serverInfo": {"name": "looping", "version": "1"}})
+            } else {
+                json!({"tools": [], "nextCursor": "same"})
+            };
+            let answer = Message::Response(Response::success(request.id, result));
+            server_transport.send(answer).await.expect("answer");
+        }
+    });
+    let client = McpClient::connect(Arc::new(client_transport), ClientOptions::default())
+        .await
+        .expect("connect");
+
+    let error = client.list_tools().await.expect_err("a loop is reported");
+    assert!(error.to_string().contains("repeated the cursor"), "{error}");
+    handle.abort();
+}
+
 #[tokio::test]
 async fn invalid_initialize_params_are_rejected() {
     let server = McpServer::new(registry_with(vec![]));

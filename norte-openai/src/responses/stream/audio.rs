@@ -5,10 +5,9 @@
 //! they arrive; the transcript is settled into the part metadata when the block
 //! closes.
 
+use norte_core::wire::{base64_decode, str_field};
 use norte_core::{MediaKind, MediaMetadata, MimeType, Result, StreamEvent};
 use serde_json::Value;
-
-use crate::json::{base64_decode, str_field};
 
 /// The part index of the single audio stream.
 pub(super) const AUDIO_INDEX: u32 = 10_000;
@@ -30,7 +29,7 @@ impl AudioStream {
     /// Returns a codec error when the payload is not valid base64 or the MIME
     /// type is invalid.
     pub(super) fn delta(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let bytes = base64_decode(str_field(value, "delta")?)?;
+        let bytes = base64_decode("openai", str_field("openai", value, "delta")?)?;
         let mut events = Vec::new();
         if !self.started {
             self.started = true;
@@ -80,7 +79,8 @@ impl AudioStream {
     ///
     /// Returns a codec error when the event carries no delta.
     pub(super) fn transcript(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        self.transcript.push_str(str_field(value, "delta")?);
+        self.transcript
+            .push_str(str_field("openai", value, "delta")?);
         Ok(Vec::new())
     }
 }

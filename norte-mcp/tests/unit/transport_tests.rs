@@ -49,6 +49,17 @@ async fn framing_skips_blank_lines_and_sees_end_of_stream() {
     assert_eq!(read_framed(&mut reader).await.expect("eof"), None);
 }
 
+/// A frame with no newline is refused at the bound instead of growing.
+#[tokio::test]
+async fn an_endless_frame_is_refused_at_the_bound() {
+    let endless = vec![b'a'; MAX_FRAME_BYTES + 1];
+    let mut reader = std::io::Cursor::new(endless);
+    let error = read_framed(&mut reader)
+        .await
+        .expect_err("a frame with no newline is refused");
+    assert!(error.to_string().contains("frame"), "{error}");
+}
+
 #[tokio::test]
 async fn channel_pair_is_bidirectional() {
     let (left, right) = ChannelTransport::pair();

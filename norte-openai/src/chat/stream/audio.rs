@@ -5,11 +5,11 @@
 //! become media chunks as they arrive; the id and the transcript are settled
 //! into the part metadata when the block closes.
 
+use norte_core::wire::{base64_decode, opt_str};
 use norte_core::{MediaKind, MediaMetadata, MimeType, Result, StreamEvent};
 use serde_json::Value;
 
 use super::super::AUDIO_ID_KEY;
-use crate::json::{base64_decode, opt_str};
 
 /// The part index of the single audio stream: the audio events carry no index
 /// of their own, so it is a constant well clear of the text and tool indices.
@@ -40,7 +40,7 @@ impl AudioStream {
             self.transcript.push_str(text);
         }
         if let Some(data) = opt_str(audio, "data").filter(|data| !data.is_empty()) {
-            let bytes = base64_decode(data)?;
+            let bytes = base64_decode("openai", data)?;
             if !self.started {
                 self.started = true;
                 events.push(StreamEvent::MediaStart {

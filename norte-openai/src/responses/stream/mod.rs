@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use norte_core::wire::{opt_str, str_field, u32_field};
 use norte_core::{
     CallId, FinishReason, ModelStream, Part, ReasoningVisibility, RefusalPart, Result, StreamEvent,
 };
@@ -7,7 +8,6 @@ use norte_http::{SseStream, decode_model_stream};
 use serde_json::Value;
 
 use crate::continuity::OpenAiContinuity;
-use crate::json::{opt_str, str_field, u32_field};
 
 mod audio;
 mod envelope;
@@ -57,7 +57,7 @@ impl Decoder {
             return Ok(Vec::new());
         }
         let value: Value = serde_json::from_str(data)?;
-        match str_field(&value, "type")? {
+        match str_field("openai", &value, "type")? {
             "response.created" => Ok(response_model_metadata(&value)),
             "response.output_item.added" => self.output_item_added(&value),
             "response.output_item.done" => self.output_item_done(&value),
@@ -83,14 +83,14 @@ impl Decoder {
     }
 
     fn output_item_added(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "output_index")?;
+        let index = u32_field("openai", value, "output_index")?;
         let item = item_of(value)?;
         match opt_str(item, "type") {
             Some("function_call") => {
                 let call_id = CallId::new();
                 self.calls.insert(index, call_id);
                 self.saw_tool_call = true;
-                let name = str_field(item, "name")?.to_owned();
+                let name = str_field("openai", item, "name")?.to_owned();
                 Ok(vec![StreamEvent::ToolCallStart {
                     index,
                     call_id,
@@ -102,7 +102,7 @@ impl Decoder {
     }
 
     fn output_item_done(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "output_index")?;
+        let index = u32_field("openai", value, "output_index")?;
         let item = item_of(value)?;
         let Some(kind) = opt_str(item, "type") else {
             return Ok(Vec::new());
@@ -154,10 +154,10 @@ impl Decoder {
     }
 
     fn text_delta(value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "output_index")?;
+        let index = u32_field("openai", value, "output_index")?;
         let mut events = vec![StreamEvent::TextDelta {
             index,
-            text: str_field(value, "delta")?.to_owned(),
+            text: str_field("openai", value, "delta")?.to_owned(),
         }];
         if let Some(logprobs) = value.get("logprobs").filter(|value| !value.is_null()) {
             if let Some(event) = logprobs_event(logprobs, index) {
@@ -172,8 +172,8 @@ impl Decoder {
         value: &Value,
         visibility: ReasoningVisibility,
     ) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "output_index")?;
-        let text = str_field(value, "delta")?.to_owned();
+        let index = u32_field("openai", value, "output_index")?;
+        let text = str_field("openai", value, "delta")?.to_owned();
         let mut events = Vec::new();
         if self.started_reasoning.insert(index, visibility).is_none() {
             events.push(StreamEvent::ReasoningStart { index, visibility });
@@ -183,8 +183,8 @@ impl Decoder {
     }
 
     fn arguments_delta(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "output_index")?;
-        let arguments = str_field(value, "delta")?.to_owned();
+        let index = u32_field("openai", value, "output_index")?;
+        let arguments = str_field("openai", value, "delta")?.to_owned();
         let call_id = *self.calls.entry(index).or_default();
         self.saw_tool_call = true;
         Ok(vec![StreamEvent::ToolCallDelta {
@@ -198,7 +198,7 @@ impl Decoder {
     /// Maps a URL/file citation annotation onto the neutral
     /// [`Citation`](norte_core::Citation).
     fn annotation(value: &Value) -> Vec<StreamEvent> {
-        let Ok(index) = u32_field(value, "output_index") else {
+        let Ok(index) = u32_field("openai", value, "output_index") else {
             return Vec::new();
         };
         let Some(annotation) = value.get("annotation").filter(|item| !item.is_null()) else {
@@ -212,17 +212,17 @@ impl Decoder {
 
     fn refusal(value: &Value) -> Result<Vec<StreamEvent>> {
         Ok(vec![StreamEvent::Part {
-            index: u32_field(value, "output_index")?,
+            index: u32_field("openai", value, "output_index")?,
             part: Part::Refusal(RefusalPart {
-                text: str_field(value, "refusal")?.to_owned(),
+                text: str_field("openai", value, "refusal")?.to_owned(),
             }),
         }])
     }
 
     fn refusal_delta(value: &Value) -> Result<Vec<StreamEvent>> {
         Ok(vec![StreamEvent::RefusalDelta {
-            index: u32_field(value, "output_index")?,
-            text: str_field(value, "delta")?.to_owned(),
+            index: u32_field("openai", value, "output_index")?,
+            text: str_field("openai", value, "delta")?.to_owned(),
         }])
     }
 

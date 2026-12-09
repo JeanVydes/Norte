@@ -6,8 +6,6 @@ use norte_core::{
 };
 use serde_json::Value;
 
-use crate::json::opt_str;
-
 /// Extracts the citations a text block already carries at its start.
 pub(super) fn block_citations(index: u32, block: &Value) -> Vec<StreamEvent> {
     block
@@ -29,8 +27,8 @@ pub(super) fn block_citations(index: u32, block: &Value) -> Vec<StreamEvent> {
 pub(super) fn citation_of(citation: &Value) -> Citation {
     Citation {
         source: citation_source(citation),
-        title: opt_str(citation, "document_title")
-            .or_else(|| opt_str(citation, "title"))
+        title: norte_core::wire::opt_str(citation, "document_title")
+            .or_else(|| norte_core::wire::opt_str(citation, "title"))
             .map(ToOwned::to_owned),
     }
 }
@@ -38,11 +36,11 @@ pub(super) fn citation_of(citation: &Value) -> Citation {
 /// Maps a vendor citation location onto the closest neutral source, falling back
 /// to the verbatim payload for a location the neutral model does not structure.
 pub(super) fn citation_source(citation: &Value) -> CitationSource {
-    match opt_str(citation, "type").unwrap_or_default() {
+    match norte_core::wire::opt_str(citation, "type").unwrap_or_default() {
         "char_location" => range_source(citation, "start_char_index", "end_char_index"),
         "page_location" => range_source(citation, "start_page_number", "end_page_number"),
         "content_block_location" => range_source(citation, "start_block_index", "end_block_index"),
-        "search_result_location" => opt_str(citation, "source").map_or_else(
+        "search_result_location" => norte_core::wire::opt_str(citation, "source").map_or_else(
             || extension_source(citation),
             |url| CitationSource::Url(url.to_owned()),
         ),
@@ -166,8 +164,8 @@ pub(super) fn provider_result_tool(kind: &str) -> &str {
 
 pub(super) fn stream_error(value: &Value) -> Error {
     let error = value.get("error").unwrap_or(value);
-    let message = opt_str(error, "message").unwrap_or("anthropic stream error");
-    let kind = match opt_str(error, "type") {
+    let message = norte_core::wire::opt_str(error, "message").unwrap_or("anthropic stream error");
+    let kind = match norte_core::wire::opt_str(error, "type") {
         Some("overloaded_error") => ProviderErrorKind::ModelOverloaded,
         Some("api_error") => ProviderErrorKind::ServerError,
         Some("rate_limit_error") => ProviderErrorKind::RateLimited,
@@ -179,7 +177,7 @@ pub(super) fn stream_error(value: &Value) -> Error {
         _ => ProviderErrorKind::Other,
     };
     let mut provider = ProviderError::new(kind, message.to_owned());
-    if let Some(code) = opt_str(error, "type") {
+    if let Some(code) = norte_core::wire::opt_str(error, "type") {
         provider = provider.with_code(code.to_owned());
     }
     Error::provider(provider)

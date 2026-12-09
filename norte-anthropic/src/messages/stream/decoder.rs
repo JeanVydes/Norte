@@ -7,7 +7,6 @@ use norte_http::{SseStream, decode_model_stream};
 use serde_json::Value;
 
 use crate::continuity::AnthropicContinuity;
-use crate::json::{opt_str, str_field};
 
 use super::reasoning::ReasoningState;
 use super::values::{finish_reason, stream_error, usage_of_with};
@@ -67,7 +66,7 @@ impl Decoder {
 
     pub(super) fn decode(&mut self, data: &str) -> Result<Vec<StreamEvent>> {
         let value: Value = serde_json::from_str(data)?;
-        match str_field(&value, "type")? {
+        match norte_core::wire::str_field("anthropic", &value, "type")? {
             "message_start" => Ok(self.message_start(&value)),
             "content_block_start" => self.block_start(&value),
             "content_block_delta" => self.block_delta(&value),
@@ -84,8 +83,8 @@ impl Decoder {
             self.merge_usage(usage);
         }
         let mut events = Vec::new();
-        let model = opt_str(message, "model").filter(|model| !model.is_empty());
-        let response_id = opt_str(message, "id").filter(|id| !id.is_empty());
+        let model = norte_core::wire::opt_str(message, "model").filter(|model| !model.is_empty());
+        let response_id = norte_core::wire::opt_str(message, "id").filter(|id| !id.is_empty());
         if model.is_some() || response_id.is_some() {
             events.push(StreamEvent::ResponseMetadata {
                 http_status: None,
@@ -107,7 +106,7 @@ impl Decoder {
         }
         if let Some(reason) = value
             .get("delta")
-            .and_then(|delta| opt_str(delta, "stop_reason"))
+            .and_then(|delta| norte_core::wire::opt_str(delta, "stop_reason"))
         {
             events.push(StreamEvent::Finish(finish_reason(reason)));
         }
@@ -123,6 +122,6 @@ impl Decoder {
     /// read here: the payload is only complete at the end of the stream, and
     /// reading it once is what keeps an adapter from claiming a field twice.
     fn merge_usage(&mut self, usage: &Value) {
-        crate::json::merge(&mut self.reported, usage);
+        norte_core::wire::merge(&mut self.reported, usage);
     }
 }

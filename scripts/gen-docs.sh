@@ -83,8 +83,29 @@ def crate_table():
     return "\n".join(lines)
 
 
+def readme_crate_table():
+    """The same members as the guide's table, linked and shortened.
+
+    It is derived from the members and their manifests too, so a new crate
+    appears here without anyone editing the table.
+    """
+    manifest = pathlib.Path("Cargo.toml").read_text()
+    members = re.findall(r'^\s*"([^"]+)",\s*$', manifest.split("members = [", 1)[1].split("]", 1)[0], re.M)
+    lines = ["| Crate | Purpose |", "| --- | --- |"]
+    for member in members:
+        package = pathlib.Path(member, "Cargo.toml").read_text()
+        name = re.search(r'^name = "([^"]+)"', package, re.M).group(1)
+        description = re.search(r'^description = "([^"]+)"', package, re.M)
+        summary = description.group(1) if description else ""
+        # The first sentence is enough for the README; the guide keeps all of it.
+        summary = summary.split(". ", 1)[0].rstrip(".")
+        lines.append(f"| [`{name}`]({member}/) | {summary}. |")
+    return "\n".join(lines)
+
+
 render(pathlib.Path("norte/src/lib.rs"), "features", feature_table(), prefix="//! ")
 render(pathlib.Path("guide/src/reference/crates.md"), "crates", crate_table())
+render(pathlib.Path("README.md"), "crates", readme_crate_table())
 
 if drift:
     for entry in drift:

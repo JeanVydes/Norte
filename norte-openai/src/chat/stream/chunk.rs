@@ -5,7 +5,6 @@ use norte_core::{Citation, CitationSource, Error, FinishReason, StreamEvent, Tok
 use serde_json::Value;
 
 use super::{REFUSAL_INDEX, TEXT_INDEX};
-use crate::json::opt_str;
 use crate::stream_shared::{provider_error, token_logprob};
 
 /// Surfaces the probabilities the vendor reported for the text and refusal
@@ -25,10 +24,10 @@ pub(super) fn push_logprobs(value: &Value, events: &mut Vec<StreamEvent>) {
 
 /// Maps one chat-completions annotation onto the neutral [`Citation`].
 pub(super) fn chat_citation(annotation: &Value) -> Option<Citation> {
-    let source = match opt_str(annotation, "type")? {
+    let source = match norte_core::wire::opt_str(annotation, "type")? {
         "url_citation" => {
             let body = annotation.get("url_citation")?;
-            let url = opt_str(body, "url")?;
+            let url = norte_core::wire::opt_str(body, "url")?;
             CitationSource::Url(url.to_owned())
         }
         _ => CitationSource::Extension {
@@ -39,7 +38,7 @@ pub(super) fn chat_citation(annotation: &Value) -> Option<Citation> {
     let body = annotation.get("url_citation").unwrap_or(annotation);
     Some(Citation {
         source,
-        title: opt_str(body, "title").map(ToOwned::to_owned),
+        title: norte_core::wire::opt_str(body, "title").map(ToOwned::to_owned),
     })
 }
 
@@ -55,7 +54,7 @@ pub(super) fn finish_reason(reason: &str) -> FinishReason {
 
 pub(super) fn stream_error(error: &Value) -> Error {
     provider_error(
-        opt_str(error, "message").unwrap_or("openai stream error"),
-        opt_str(error, "code"),
+        norte_core::wire::opt_str(error, "message").unwrap_or("openai stream error"),
+        norte_core::wire::opt_str(error, "code"),
     )
 }

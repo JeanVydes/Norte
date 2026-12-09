@@ -8,13 +8,19 @@ use norte_types::{Endpoint, Endpoints};
 use crate::auth::AuthScheme;
 use crate::quirk::{Quirk, Quirks};
 
+mod endpoint;
+
 /// Everything that makes a wire-compatible vendor reachable: where to send
 /// requests, how to authenticate, which extra headers to attach and which known
 /// deviations to honour.
 ///
 /// The framework ships no vendor table. Hosts build a profile from their own
 /// configuration and hand it to an adapter.
-#[derive(Clone, Debug)]
+///
+/// `Debug` names the provider, the wire and the base `URL`'s origin, and never
+/// a header value or a query string: a host may put a credential in an extra
+/// header, and a `URL` can carry one in its query.
+#[derive(Clone)]
 pub struct VendorProfile {
     /// The provider this profile reaches.
     pub provider: ProviderId,
@@ -35,6 +41,21 @@ pub struct VendorProfile {
     pub headers: BTreeMap<String, String>,
     /// The deviations this provider has from the expected wire behavior.
     pub quirks: Quirks,
+}
+
+impl std::fmt::Debug for VendorProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VendorProfile")
+            .field("provider", &self.provider)
+            .field("wire", &self.wire)
+            .field("origin", &self.base_url.origin().ascii_serialization())
+            .field("endpoints", &self.endpoints)
+            .field("auth", &self.auth)
+            // The names, never the values.
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("quirks", &self.quirks)
+            .finish()
+    }
 }
 
 impl VendorProfile {
@@ -220,27 +241,6 @@ impl VendorProfile {
     #[must_use]
     pub fn quirks(&self) -> &Quirks {
         &self.quirks
-    }
-
-    /// Joins `path` onto the base URL, keeping the base path intact even when it
-    /// has no trailing slash.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidInput`] when the joined `URL` is invalid.
-    pub fn endpoint(&self, path: &str) -> Result<Url> {
-        let mut base = self.base_url.clone();
-        // The base path is a prefix, not a directory: `v1` and `v1/` have to
-        // join `chat` the same way, or an endpoint loses a segment.
-        let mut segments = base.path_segments_mut().map_err(|()| {
-            Error::InvalidInput("endpoint: the base URL cannot be a base".to_owned())
-        })?;
-        segments.pop_if_empty();
-        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
-            segments.push(segment);
-        }
-        drop(segments);
-        Ok(base)
     }
 }
 

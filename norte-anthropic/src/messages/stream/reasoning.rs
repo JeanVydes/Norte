@@ -1,10 +1,9 @@
 //! The reasoning blocks: state, deltas, and the replayable block they settle
 //! into.
 
+use norte_core::wire::{opt_str, str_field};
 use norte_core::{Result, StreamEvent};
 use serde_json::Value;
-
-use crate::json::{opt_str, str_field};
 
 use super::decoder::Decoder;
 
@@ -24,14 +23,14 @@ impl Decoder {
     ) -> Result<Vec<StreamEvent>> {
         match opt_str(delta, "type") {
             Some("thinking_delta") => {
-                let text = str_field(delta, "thinking")?.to_owned();
+                let text = str_field("anthropic", delta, "thinking")?.to_owned();
                 if let Some(state) = self.reasoning.get_mut(&index) {
                     state.text.push_str(&text);
                 }
                 Ok(vec![StreamEvent::ReasoningDelta { index, text }])
             }
             Some("signature_delta") => {
-                let signature = str_field(delta, "signature")?.to_owned();
+                let signature = str_field("anthropic", delta, "signature")?.to_owned();
                 if let Some(state) = self.reasoning.get_mut(&index) {
                     if !state.redacted {
                         state.signature.push_str(&signature);

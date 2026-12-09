@@ -3,8 +3,6 @@
 use norte_core::{CallId, ProviderTool, Result, StreamEvent};
 use serde_json::Value;
 
-use crate::json::opt_str;
-
 use super::decoder::Decoder;
 use super::values::provider_result_tool;
 
@@ -12,13 +10,15 @@ impl Decoder {
     pub(super) fn tool_use(&mut self, index: u32, block: &Value) -> Result<Vec<StreamEvent>> {
         let call_id = CallId::new();
         self.calls.insert(index, call_id);
-        let name = opt_str(block, "name").unwrap_or_default().to_owned();
+        let name = norte_core::wire::opt_str(block, "name")
+            .unwrap_or_default()
+            .to_owned();
         let mut events = vec![StreamEvent::ToolCallStart {
             index,
             call_id,
             name,
         }];
-        if let Some(vendor) = opt_str(block, "id") {
+        if let Some(vendor) = norte_core::wire::opt_str(block, "id") {
             events.push(StreamEvent::Continuity {
                 index,
                 fragment: self
@@ -33,11 +33,13 @@ impl Decoder {
     /// `*_tool_result` families) onto a typed event. The verbatim block is still
     /// carried as a continuity fragment, so replay stays byte-exact (FR-ADP-3).
     pub(super) fn provider_event(&mut self, index: u32, block: &Value) -> Option<StreamEvent> {
-        let kind = opt_str(block, "type")?;
+        let kind = norte_core::wire::opt_str(block, "type")?;
         if matches!(kind, "server_tool_use" | "mcp_tool_use") {
-            let name = opt_str(block, "name").unwrap_or_default().to_owned();
+            let name = norte_core::wire::opt_str(block, "name")
+                .unwrap_or_default()
+                .to_owned();
             let call_id = CallId::new();
-            if let Some(vendor) = opt_str(block, "id") {
+            if let Some(vendor) = norte_core::wire::opt_str(block, "id") {
                 self.vendor_tools
                     .insert(vendor.to_owned(), (call_id, name.clone()));
             }
@@ -54,7 +56,7 @@ impl Decoder {
         if !kind.ends_with("_tool_result") {
             return None;
         }
-        let (call_id, name) = opt_str(block, "tool_use_id")
+        let (call_id, name) = norte_core::wire::opt_str(block, "tool_use_id")
             .and_then(|vendor| self.vendor_tools.get(vendor).cloned())
             .unwrap_or_else(|| (CallId::new(), provider_result_tool(kind).to_owned()));
         Some(StreamEvent::ProviderToolResult {

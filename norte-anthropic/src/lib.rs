@@ -6,7 +6,6 @@ pub mod continuity;
 /// The Files API, as a [`norte_core::ProviderFiles`] port.
 pub mod files;
 /// Helpers for reading and writing the wire bodies.
-pub mod json;
 /// The Messages API surface.
 pub mod messages;
 pub mod presets;

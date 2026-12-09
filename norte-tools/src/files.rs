@@ -80,36 +80,70 @@ pub trait FileSystem: Send + Sync {
 }
 
 /// The default file system: the files of this host.
+///
+/// Each operation runs the blocking system call on the runtime's blocking pool
+/// instead of on the executor thread. A read is quick until it is not, and
+/// `sync_all` on a write can wait on a device for a long time: running that
+/// inside a future would stall every other task sharing the thread.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LocalFileSystem;
+
+/// Runs `operation` on the blocking pool and awaits its answer.
+///
+/// A join failure means the blocking task panicked or the runtime is shutting
+/// down; either way the operation did not complete, which is reported as an
+/// I/O error rather than hidden.
+#[cfg(not(target_arch = "wasm32"))]
+async fn blocking<T, F>(operation: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(operation).await {
+        Ok(result) => result,
+        Err(error) => Err(norte_core::Error::Io(std::io::Error::other(
+            error.to_string(),
+        ))),
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[async_trait]
 impl FileSystem for LocalFileSystem {
     async fn kind(&self, path: &Path) -> Result<FileKind> {
-        Ok(match std::fs::metadata(path) {
-            Ok(metadata) if metadata.is_file() => FileKind::File,
-            Ok(metadata) if metadata.is_dir() => FileKind::Directory,
-            Ok(_) => FileKind::Other,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => FileKind::Missing,
-            Err(error) => return Err(crate::fs::io_error(path, &error)),
+        let path = path.to_owned();
+        blocking(move || {
+            Ok(match std::fs::metadata(&path) {
+                Ok(metadata) if metadata.is_file() => FileKind::File,
+                Ok(metadata) if metadata.is_dir() => FileKind::Directory,
+                Ok(_) => FileKind::Other,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => FileKind::Missing,
+                Err(error) => return Err(crate::fs::io_error(&path, &error)),
+            })
         })
+        .await
     }
 
     async fn read(&self, path: &Path, max_bytes: usize) -> Result<Vec<u8>> {
-        crate::fs::read_bytes(path, max_bytes)
+        let path = path.to_owned();
+        blocking(move || crate::fs::read_bytes(&path, max_bytes)).await
     }
 
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        crate::fs::write_atomic(path, bytes)
+        let path = path.to_owned();
+        let bytes = bytes.to_vec();
+        blocking(move || crate::fs::write_atomic(&path, &bytes)).await
     }
 
     async fn create(&self, path: &Path, bytes: &[u8]) -> Result<bool> {
-        crate::fs::write_new(path, bytes)
+        let path = path.to_owned();
+        let bytes = bytes.to_vec();
+        blocking(move || crate::fs::write_new(&path, &bytes)).await
     }
 
     async fn missing_parents(&self, path: &Path) -> Result<Vec<PathBuf>> {
-        Ok(crate::fs::missing_parents(path))
+        let path = path.to_owned();
+        blocking(move || Ok(crate::fs::missing_parents(&path))).await
     }
 }

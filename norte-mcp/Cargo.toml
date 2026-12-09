@@ -14,6 +14,7 @@ categories = ["api-bindings", "asynchronous"]
 
 [dependencies]
 norte-core = { workspace = true }
+norte-http = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
@@ -36,6 +37,7 @@ tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+norte-testing = { workspace = true }
 
 [lints.rust]
 unsafe_code = "forbid"

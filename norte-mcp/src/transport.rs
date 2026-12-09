@@ -18,12 +18,20 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::task::JoinHandle;
 
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
+
+/// The largest frame a transport will read before refusing it.
+///
+/// A tool result can be large, but not unbounded: the cap is what keeps a
+/// hostile or broken peer from exhausting the client's memory with one line.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// A bidirectional stream of MCP messages.
 ///
@@ -60,10 +68,15 @@ pub trait Transport: Send + Sync + 'static {
 
 /// Reads one newline-delimited `JSON-RPC` frame, skipping blank keep-alive lines.
 ///
+/// A frame is bounded by [`MAX_FRAME_BYTES`]: a peer that never sends a newline
+/// cannot make this grow without end, the same way the `SSE` and `EventStream`
+/// framings are bounded.
+///
 /// # Errors
 ///
-/// Returns [`McpError::Io`] on a read failure and a `JSON` or protocol error when
-/// the frame is not a valid `JSON-RPC` message.
+/// Returns [`McpError::Io`] on a read failure, [`McpError::Transport`] when a
+/// frame passes the bound, and a `JSON` or protocol error when the frame is not
+/// a valid `JSON-RPC` message.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn read_framed<R>(reader: &mut R) -> McpResult<Option<Message>>
 where
@@ -71,9 +84,15 @@ where
 {
     loop {
         let mut line = String::new();
-        let read = reader.read_line(&mut line).await?;
+        let mut bounded = tokio::io::AsyncReadExt::take(&mut *reader, MAX_FRAME_BYTES as u64);
+        let read = AsyncBufReadExt::read_line(&mut bounded, &mut line).await?;
         if read == 0 {
             return Ok(None);
+        }
+        if !line.ends_with('\n') && read >= MAX_FRAME_BYTES {
+            return Err(McpError::Transport(format!(
+                "a frame exceeds the {MAX_FRAME_BYTES} byte limit"
+            )));
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -108,7 +127,7 @@ where
 /// directly in the same process.
 pub struct ChannelTransport {
     outgoing: tokio::sync::mpsc::UnboundedSender<Message>,
-    incoming: Mutex<tokio::sync::mpsc::UnboundedReceiver<Message>>,
+    incoming: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Message>>,
 }
 
 impl ChannelTransport {
@@ -120,11 +139,11 @@ impl ChannelTransport {
         (
             Self {
                 outgoing: left_tx,
-                incoming: Mutex::new(right_rx),
+                incoming: tokio::sync::Mutex::new(right_rx),
             },
             Self {
                 outgoing: right_tx,
-                incoming: Mutex::new(left_rx),
+                incoming: tokio::sync::Mutex::new(left_rx),
             },
         )
     }
@@ -137,6 +156,11 @@ impl Transport for ChannelTransport {
     }
 
     async fn recv(&self) -> McpResult<Option<Message>> {
+        // The guard is held across the wait on purpose: an in-process channel
+        // has no I/O to serialize, and the `Transport` contract allows one
+        // reader, so this lock is what enforces that rather than a hazard. A
+        // socket transport that must not hold one across I/O owns its reader
+        // instead, as `HttpTransport` does with its queue.
         Ok(self.incoming.lock().await.recv().await)
     }
 }
@@ -148,7 +172,9 @@ impl Transport for ChannelTransport {
 /// server never blocks on a full pipe.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct StdioTransport {
-    child: Mutex<Child>,
+    /// The child, held while it runs: `None` once it was closed, so a second
+    /// close has nothing to kill and says so.
+    child: Mutex<Option<Child>>,
     stdin: Mutex<ChildStdin>,
     stdout: Mutex<BufReader<ChildStdout>>,
     stderr_task: Option<JoinHandle<()>>,
@@ -194,7 +220,7 @@ impl StdioTransport {
             .take()
             .map(|stderr| tokio::spawn(drain_stderr(stderr)));
         Ok(Self {
-            child: Mutex::new(child),
+            child: Mutex::new(Some(child)),
             stdin: Mutex::new(stdin),
             stdout: Mutex::new(BufReader::new(stdout)),
             stderr_task,
@@ -204,7 +230,10 @@ impl StdioTransport {
     /// The operating-system process id of the child, when it is still running.
     #[must_use]
     pub fn id(&self) -> Option<u32> {
-        self.child.try_lock().ok().and_then(|child| child.id())
+        self.child
+            .try_lock()
+            .ok()
+            .and_then(|child| child.as_ref().and_then(Child::id))
     }
 }
 
@@ -212,6 +241,9 @@ impl StdioTransport {
 #[cfg(not(target_arch = "wasm32"))]
 impl Transport for StdioTransport {
     async fn send(&self, message: Message) -> McpResult<()> {
+        // The stdin handle is owned while the write runs: only one writer exists,
+        // so the lock is what keeps the frame whole, and it is held for the
+        // write's own awaits rather than across an unrelated one.
         let mut stdin = self.stdin.lock().await;
         write_framed(&mut *stdin, &message).await
     }
@@ -222,7 +254,15 @@ impl Transport for StdioTransport {
     }
 
     async fn close(&self) -> McpResult<()> {
-        let mut child = self.child.lock().await;
+        // The child handle is taken out of its slot first, so the lock covers
+        // one move and not the wait for the process to exit.
+        let mut child = {
+            let mut slot = self.child.lock().await;
+            slot.take()
+        }
+        .ok_or_else(|| McpError::Transport("the child was already closed".to_owned()))?;
+        // The guard was a temporary of the block, so it is released before the
+        // process is waited for: the lock covers the move, not the wait.
         if let Err(error) = child.start_kill() {
             tracing::debug!(%error, "mcp child was already gone");
         }

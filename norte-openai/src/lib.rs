@@ -10,7 +10,6 @@ pub mod embeddings;
 /// The Files and Uploads APIs, as [`norte_core::ProviderFiles`] infrastructure.
 pub mod files;
 /// Helpers for reading and writing the wire bodies.
-pub mod json;
 pub mod presets;
 /// The Responses API, the primary surface.
 pub mod responses;

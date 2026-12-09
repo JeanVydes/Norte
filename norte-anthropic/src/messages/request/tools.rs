@@ -3,8 +3,8 @@
 use super::{
     Block, CallIndex, DocumentBlock, DocumentKind, Error, FunctionTool, ImageBlock, ImageKind,
     MediaKind, MediaPart, MediaSource, MediaSourceBlock, ModelRef, Part, Result, Tool, ToolKind,
-    ToolResultBlock, ToolResultContent, ToolResultKind, ToolResultPart, ToolSpec, base64_encode,
-    text_block, vendor_call,
+    ToolResultBlock, ToolResultContent, ToolResultKind, ToolResultPart, ToolSpec, text_block,
+    vendor_call,
 };
 
 /// # Errors
@@ -117,7 +117,7 @@ pub(super) fn media_source(media: &MediaPart) -> Result<MediaSourceBlock> {
     match &media.source {
         MediaSource::Inline(bytes) => Ok(MediaSourceBlock::Base64 {
             media_type: media.mime.as_str().to_owned(),
-            data: base64_encode(bytes),
+            data: norte_core::wire::base64_encode(bytes),
         }),
         MediaSource::Url(url) => Ok(MediaSourceBlock::Url { url: url.clone() }),
         MediaSource::ProviderFile(reference) => Ok(MediaSourceBlock::File {

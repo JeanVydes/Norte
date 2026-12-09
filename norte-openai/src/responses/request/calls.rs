@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use norte_core::{CallId, Message, Part};
 
 use crate::continuity::OpenAiContinuity;
-use crate::json::opt_str;
 
 /// What a call's token carried.
 #[derive(Clone, Debug)]
@@ -41,14 +40,14 @@ pub fn call_index(continuity: &OpenAiContinuity, messages: &[Message]) -> CallIn
             let Ok(value) = continuity.decode(token) else {
                 continue;
             };
-            let Some(vendor) = opt_str(&value, "call_id") else {
+            let Some(vendor) = norte_core::wire::opt_str(&value, "call_id") else {
                 continue;
             };
             index.insert(
                 call.call_id,
                 CallMeta {
                     vendor: vendor.to_owned(),
-                    item: opt_str(&value, "id").map(ToOwned::to_owned),
+                    item: norte_core::wire::opt_str(&value, "id").map(ToOwned::to_owned),
                 },
             );
         }

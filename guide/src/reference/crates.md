@@ -15,6 +15,7 @@
 | `norte-otel` | Optional OpenTelemetry instrumentation for Norte: GenAI and HTTP spans and metrics over the existing ports |
 | `norte-tools` | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited |
 | `norte-mcp` | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools |
+| `norte-testing` | Scripted models, fixture replay and conformance suites for testing AI agent code |
 <!-- END GENERATED: crates -->
 
 ## Runtime boundary

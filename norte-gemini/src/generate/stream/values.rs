@@ -9,8 +9,6 @@ use norte_core::{
 };
 use serde_json::Value;
 
-use crate::json::opt_str;
-
 /// The neutral descriptor for Gemini's provider-executed code execution.
 pub(super) fn provider_tool() -> ProviderTool {
     ProviderTool {
@@ -40,7 +38,7 @@ pub(super) fn uri_only(source: &Value) -> Option<&str> {
     if extra {
         return None;
     }
-    opt_str(source, "uri")
+    norte_core::wire::opt_str(source, "uri")
 }
 
 /// Surfaces a candidate's moderation labels verbatim (FR-ADP-3).
@@ -70,9 +68,11 @@ pub(super) fn safety_rating(value: &Value) -> SafetyRating {
         }
     }
     SafetyRating {
-        category: opt_str(value, "category").unwrap_or_default().to_owned(),
-        probability: opt_str(value, "probability").map(ToOwned::to_owned),
-        severity: opt_str(value, "severity").map(ToOwned::to_owned),
+        category: norte_core::wire::opt_str(value, "category")
+            .unwrap_or_default()
+            .to_owned(),
+        probability: norte_core::wire::opt_str(value, "probability").map(ToOwned::to_owned),
+        severity: norte_core::wire::opt_str(value, "severity").map(ToOwned::to_owned),
         blocked: value
             .get("blocked")
             .and_then(Value::as_bool)
@@ -86,7 +86,7 @@ pub(super) fn safety_rating(value: &Value) -> SafetyRating {
 /// token and a probability is dropped rather than guessed at.
 pub(super) fn gemini_logprob(chosen: &Value, top: Option<&Value>) -> Option<TokenLogprob> {
     let logprob = LogprobValue::new(chosen.get("logProbability").and_then(Value::as_f64)?);
-    let token = opt_str(chosen, "token")?.to_owned();
+    let token = norte_core::wire::opt_str(chosen, "token")?.to_owned();
     let alternatives = top
         .and_then(|top| top.get("candidates"))
         .and_then(Value::as_array)
@@ -104,7 +104,7 @@ pub(super) fn gemini_logprob(chosen: &Value, top: Option<&Value>) -> Option<Toke
 /// Reads one runner-up token from a vendor top list.
 pub(super) fn alternative(value: &Value) -> Option<LogprobAlternative> {
     let logprob = LogprobValue::new(value.get("logProbability").and_then(Value::as_f64)?);
-    let token = opt_str(value, "token")?.to_owned();
+    let token = norte_core::wire::opt_str(value, "token")?.to_owned();
     Some(LogprobAlternative {
         token,
         logprob,
@@ -128,7 +128,7 @@ pub(super) fn extension_of(value: &Value, typed: &[&str]) -> BTreeMap<String, Va
 }
 
 pub(super) fn mime_of(data: &Value) -> Result<MimeType> {
-    MimeType::new(opt_str(data, "mimeType").unwrap_or("application/octet-stream"))
+    MimeType::new(norte_core::wire::opt_str(data, "mimeType").unwrap_or("application/octet-stream"))
 }
 
 pub(super) fn media_kind(mime: &str) -> MediaKind {
@@ -193,8 +193,8 @@ fn claim(usage: &mut Usage, field: &str, value: u64) {
 }
 
 pub(super) fn stream_error(error: &Value) -> Error {
-    let message = opt_str(error, "message").unwrap_or("gemini stream error");
-    let status = opt_str(error, "status");
+    let message = norte_core::wire::opt_str(error, "message").unwrap_or("gemini stream error");
+    let status = norte_core::wire::opt_str(error, "status");
     let code = error
         .get("code")
         .and_then(Value::as_u64)

@@ -24,10 +24,9 @@ use tokio::sync::{Mutex, mpsc};
 mod sse;
 mod stream;
 
-use self::sse::SseEvent;
-use super::Transport;
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
+use crate::transport::Transport;
 
 /// The header a server uses to name the session it opened.
 pub(super) const SESSION_HEADER: &str = "mcp-session-id";
@@ -187,30 +186,32 @@ impl HttpTransport {
     }
 
     /// Reads an SSE stream to its end, pushing every message it carries.
+    ///
+    /// The framing is the shared [`SseDecoder`](norte_http::SseDecoder): it
+    /// bounds a frame, keeps a character split between chunks whole, and
+    /// reports an oversized event as an error instead of buffering without end.
     async fn read_sse(&self, response: reqwest::Response) -> McpResult<()> {
-        let mut buffer = String::new();
+        let mut decoder = norte_http::SseDecoder::new();
         let mut stream = response;
         while let Some(chunk) = stream
             .chunk()
             .await
             .map_err(|error| McpError::Transport(format!("stream failed: {error}")))?
         {
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-            // Events are separated by a blank line; a partial one stays in the
-            // buffer for the next chunk.
-            while let Some(index) = buffer.find("\n\n") {
-                let block = buffer.get(..index).unwrap_or_default().to_owned();
-                buffer.drain(..index.saturating_add(2));
-                let mut event = SseEvent::default();
-                if let Some(id) = event.parse(&block) {
-                    *self.last_event.lock().await = Some(id);
+            for event in decoder.push(&chunk) {
+                let event = event
+                    .map_err(|error| McpError::Transport(format!("bad SSE event: {error}")))?;
+                if let Some(id) = &event.id {
+                    *self.last_event.lock().await = Some(id.clone());
                 }
-                if let Some(message) = event.into_message()? {
+                if let Some(message) = sse::message_of(&event)? {
                     self.deliver(message).await;
                 }
             }
         }
-        Ok(())
+        decoder
+            .finish()
+            .map_err(|error| McpError::Transport(format!("truncated SSE stream: {error}")))
     }
 
     /// Pushes one message to the reader, or reports the channel closed.

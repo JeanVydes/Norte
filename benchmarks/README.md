@@ -1,8 +1,6 @@
 # benchmarks
 
-A benchmark runs the real engine against a real model, prints what happened as it
-happens, and writes the result down as markdown under its own `results/` — so a
-number can be audited later without replaying the run that produced it.
+These benchmarks distinguish local SDK microbenchmarks, offline engine scenarios and live-provider case studies. A local parser rate is not a network or inference rate.
 
 ```
 benchmarks/
@@ -13,7 +11,7 @@ benchmarks/
   ...
 ```
 
-Every benchmark is built on `norte-bench-support`: the markdown report, the JSONL
+The case-study binaries use `norte-bench-support`: the markdown report, the JSONL
 trail, the CSV tables, the run manifest, the route and the size accounting all
 come from there, so two benchmarks write their results the same way.
 
@@ -80,6 +78,7 @@ effect of the pace is visible rather than assumed.
 
 | Benchmark | What it measures | State |
 | --- | --- | --- |
+| [`sdk-micro`](sdk-micro) | Local Batch preflight and SSE parser timing with raw samples and build provenance; no socket or provider | offline, opt-in |
 | [`agent-cost`](agent-cost) | What a coding agent costs on an existing crate, per request, per task and in total | runs |
 | [`cache-hit`](cache-hit) | What survives a turn, a tool call, a park and an export: cache reads, the bill and the latency of each request | runs |
 | [`latency`](latency) | Time to first token and time per turn, streaming against `finish()` | runs |

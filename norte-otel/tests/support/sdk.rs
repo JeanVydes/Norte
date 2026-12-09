@@ -25,8 +25,18 @@ fn scope() -> InstrumentationScope {
 /// One host's telemetry, with the readers that hold what was recorded.
 pub struct TestTelemetry {
     pub telemetry: Telemetry,
+    // Every test binary includes this module and uses a different part of it,
+    // so an item this binary does not read is dead here only.
+    #[allow(
+        dead_code,
+        reason = "used by the binaries that read spans or mint a tracer"
+    )]
+    traces: SdkTracerProvider,
+    #[allow(dead_code, reason = "used by the binaries that read spans")]
     spans: InMemorySpanExporter,
+    #[allow(dead_code, reason = "used by the binaries that read metrics")]
     pub(crate) metrics: InMemoryMetricExporter,
+    #[allow(dead_code, reason = "used by the binaries that read metrics")]
     pub(crate) meters: SdkMeterProvider,
 }
 
@@ -49,13 +59,22 @@ impl TestTelemetry {
             opentelemetry::metrics::MeterProvider::meter_with_scope(&meters, scope());
         Self {
             telemetry: Telemetry::new(BoxedTracer::new(Box::new(span_tracer)), &meter, config),
+            traces,
             spans,
             metrics,
             meters,
         }
     }
 
+    /// A new tracer over the same provider, for a test that needs to own one
+    /// (a [`BoxedTracer`] is not `Clone`).
+    #[allow(dead_code, reason = "used by the context test, which owns a tracer")]
+    pub fn child_tracer(&self) -> BoxedTracer {
+        BoxedTracer::new(Box::new(self.traces.tracer_with_scope(scope())))
+    }
+
     /// The spans exported so far.
+    #[allow(dead_code, reason = "used by the binaries that read spans")]
     pub fn spans(&self) -> Vec<SpanData> {
         self.spans.get_finished_spans().unwrap_or_default()
     }

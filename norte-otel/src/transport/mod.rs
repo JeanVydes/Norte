@@ -10,30 +10,32 @@
 //! It never changes the request or the response: the same `HttpRequest` goes to
 //! the inner transport (with propagation headers only when the host enabled
 //! them), and the body is handed on item by item. The one thing it adds is the
-//! span context around the polls, so a GenAI span that called the transport is
-//! the parent of the HTTP one.
+//! span context around the polls, so a `GenAI` span that called the transport
+//! is the parent of the HTTP one.
+//!
+//! A response with a non-success status is not an error of Rust, but it is a
+//! failure of the HTTP operation: the span and the metrics say so from the
+//! status, independently of whether the transport returned `Ok` or `Err`.
 
 use std::sync::Arc;
 
-use bytes::Bytes;
-use norte_core::{Error, Result};
+use norte_core::Error;
 use norte_http::port::TransportFuture;
-use norte_http::{BodyStream, HttpMethod, HttpRequest, HttpResponse, HttpTransport};
-use opentelemetry::trace::{SpanKind, Status, TraceContextExt, Tracer};
-use opentelemetry::{Context, KeyValue};
+use norte_http::{HttpMethod, HttpRequest, HttpResponse, HttpTransport};
+use opentelemetry::Context;
+use opentelemetry::trace::{SpanKind, TraceContextExt, Tracer};
 
-use crate::semconv::{ERROR_TYPE, http};
-use crate::state::{Observation, Outcome};
-use crate::stream::InstrumentedStream;
 use crate::telemetry::Telemetry;
 
+mod body;
 mod measurement;
 mod propagation;
 
 pub use measurement::HttpMeasurement;
 pub use propagation::Propagation;
 
-use measurement::Started;
+use body::{Opening, observe_body};
+use measurement::{Response, Started};
 
 /// A transport that records one span and the HTTP metrics of each call.
 ///
@@ -88,6 +90,7 @@ impl HttpTransport for OtelTransport {
                 .with_attributes(started.span_attributes())
                 .start_with_context(tracer, &parent);
             let span_context = parent.with_span(span);
+            let mut opening = Opening::new(started, span_context.clone(), self.telemetry.clone());
 
             // The request as the inner transport receives it: the host's, plus
             // the propagation headers only when enabled. The profile is a
@@ -108,27 +111,17 @@ impl HttpTransport for OtelTransport {
             let response = match opened {
                 Ok(response) => response,
                 Err(error) => {
-                    let kind = error_kind(&error);
-                    let span = span_context.span();
-                    span.set_status(Status::error(kind.clone()));
-                    span.set_attribute(KeyValue::new(ERROR_TYPE, kind.clone()));
-                    span.end();
-                    let measurement = started.failed(&error, &kind);
-                    self.telemetry.instruments().record_http(&measurement);
+                    opening.failed(&error);
                     return Err(error);
                 }
             };
-            let measurement = started.opened(
-                response.head.status,
-                response.head.retry_count,
-                response.head.request_id.clone(),
-            );
-            let observed = observe_body(
-                response.body,
-                span_context,
-                self.telemetry.clone(),
-                measurement,
-            );
+            let origin = opening.origin();
+            let finish = opening.opened(Response {
+                status: response.head.status,
+                retries: response.head.retry_count,
+                request_id: response.head.request_id.clone(),
+            });
+            let observed = observe_body(response.body, span_context, finish, origin);
             Ok(HttpResponse {
                 head: response.head,
                 body: Box::pin(observed),
@@ -137,41 +130,17 @@ impl HttpTransport for OtelTransport {
     }
 }
 
-/// Wraps the body so the span ends when it does, with the bytes it delivered.
-fn observe_body(
-    body: BodyStream,
-    span_context: Context,
-    telemetry: Telemetry,
-    started: Started,
-) -> impl futures_core::Stream<Item = Result<Bytes>> + Send {
-    InstrumentedStream::new(
-        body,
-        |observation: &mut Observation, item: &Result<Bytes>| match item {
-            Ok(bytes) => observation.bytes(bytes.len()),
-            Err(error) => observation.finish(Outcome::Failed(error_kind(error))),
-        },
-        move |observation: &Observation| {
-            let span = span_context.span();
-            span.set_attribute(KeyValue::new(
-                http::RESPONSE_STATUS_CODE,
-                i64::from(started.status.unwrap_or(0)),
-            ));
-            if let Some(id) = &started.request_id {
-                span.set_attribute(KeyValue::new(http::REQUEST_ID, id.clone()));
-            }
-            span.set_attribute(KeyValue::new(
-                http::TRANSPORT_RETRIES,
-                i64::from(started.retries),
-            ));
-            if let Some(error) = observation.outcome().error_type() {
-                span.set_status(Status::error(error.to_owned()));
-                span.set_attribute(KeyValue::new(ERROR_TYPE, error.to_owned()));
-            }
-            span.end();
-            let measurement = started.measured(observation);
-            telemetry.instruments().record_http(&measurement);
-        },
-    )
+/// The status classification of an HTTP response, as the HTTP convention
+/// defines it for a client span: an error for a 4xx or a 5xx.
+///
+/// It is a classification, not a Norte error: a transport may hand back a
+/// non-success response instead of failing, and the telemetry still has to say
+/// the call was not a success.
+pub(super) fn status_error(status: u16) -> Option<String> {
+    match status {
+        400..=599 => Some(status.to_string()),
+        _ => None,
+    }
 }
 
 /// The method as the convention spells it.
@@ -189,7 +158,7 @@ pub(super) fn method_name(method: HttpMethod) -> &'static str {
 #[must_use]
 pub fn error_kind(error: &Error) -> String {
     match error.provider_kind() {
-        Some(kind) => format!("{kind:?}").to_lowercase(),
+        Some(kind) => measurement::provider_kind_name(kind),
         None => "other".to_owned(),
     }
 }

@@ -1,15 +1,20 @@
-//! What one operation observes, in constant size.
+//! What one operation observes: bounded, and never its content.
 //!
 //! The state is what a span and its metrics are built from at the end: the
-//! first timings, the last usage snapshot, the finish reasons and the outcome.
-//! It holds no text, no tool arguments and no continuity payload, so its size
-//! does not depend on the stream it observes: a long answer and a short one
-//! cost the same, and there is nothing to bound because nothing grows.
+//! firsts, the last usage snapshot, the finish reasons and the outcome. It holds
+//! no text, no tool arguments and no continuity payload, so nothing here grows
+//! with the content a stream carries.
 //!
-//! Usage is the one value that repeats. The neutral contract says a `Usage`
-//! event is the provider's whole count so far (a snapshot), not an increment,
-//! so the last one wins: summing them would report a stream that said
-//! `1000/50`, `1000/100`, `1000/150` as `3000/300`.
+//! Its memory is bounded, not strictly constant: the metadata it keeps (the
+//! resolved model, the provider ids, the finish reasons) is capped, but each
+//! kept value is a string whose length the provider decides. `Usage` is a
+//! snapshot: the neutral contract says a usage event is the provider's whole
+//! count so far, not an increment, so the last one wins and a stream that said
+//! `1000/50`, `1000/100`, `1000/150` reports `1000/150`, never `3000/300`.
+//!
+//! The clock starts where the operation starts, not where the stream is handed
+//! back, so the time a provider spends before its first byte is measured. Once
+//! the operation is finalized, its duration stops changing.
 
 use std::time::Duration;
 
@@ -17,8 +22,16 @@ use norte_core::{StreamEvent, Usage};
 use web_time::Instant;
 
 mod chunk;
+mod debug;
 
 use chunk::{is_chunk, reason_name};
+
+/// The most finish reasons kept: one per generation a response may carry.
+///
+/// The convention expects one entry per returned choice, and a provider that
+/// streams more than this is repeating terminal values, which are deduplicated
+/// before they could reach it.
+const MAX_FINISH_REASONS: usize = 8;
 
 /// How an operation ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +44,8 @@ pub enum Outcome {
     Abandoned,
     /// The opening call failed, before a stream existed.
     OpenFailed(String),
+    /// The opening call was dropped before it answered.
+    OpenCancelled,
 }
 
 impl Outcome {
@@ -40,7 +55,7 @@ impl Outcome {
     pub fn error_type(&self) -> Option<&str> {
         match self {
             Self::Failed(kind) | Self::OpenFailed(kind) => Some(kind),
-            Self::Completed | Self::Abandoned => None,
+            Self::Completed | Self::Abandoned | Self::OpenCancelled => None,
         }
     }
 
@@ -52,23 +67,29 @@ impl Outcome {
             Self::Failed(_) => "failed",
             Self::Abandoned => "abandoned",
             Self::OpenFailed(_) => "open_failed",
+            Self::OpenCancelled => "open_cancelled",
         }
     }
 }
 
 /// What one operation has observed so far.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Observation {
     start: Instant,
+    ended_at: Option<Duration>,
     first_event: Option<Duration>,
     first_content: Option<Duration>,
     first_text: Option<Duration>,
+    first_refusal: Option<Duration>,
     first_reasoning: Option<Duration>,
+    last_content: Option<Duration>,
     last_chunk: Option<Instant>,
     last_gap: Option<Duration>,
+    max_gap: Option<Duration>,
     event_count: u64,
     chunk_count: u64,
-    max_gap: Duration,
+    text_chunks: u64,
+    reasoning_chunks: u64,
     usage: Option<Usage>,
     finish_reasons: Vec<String>,
     resolved_model: Option<String>,
@@ -90,20 +111,35 @@ impl Default for Observation {
 }
 
 impl Observation {
-    /// An observation that started now.
+    /// An observation whose clock starts now.
     #[must_use]
     pub fn start() -> Self {
+        Self::since(Instant::now())
+    }
+
+    /// An observation sharing an operation's origin.
+    ///
+    /// A second observer of one operation (the HTTP body after its headers,
+    /// for instance) passes the instant the operation started, so every
+    /// duration it reports is measured from the same origin.
+    #[must_use]
+    pub fn since(start: Instant) -> Self {
         Self {
-            start: Instant::now(),
+            start,
+            ended_at: None,
             first_event: None,
             first_content: None,
             first_text: None,
+            first_refusal: None,
             first_reasoning: None,
+            last_content: None,
             last_chunk: None,
             last_gap: None,
+            max_gap: None,
             event_count: 0,
             chunk_count: 0,
-            max_gap: Duration::ZERO,
+            text_chunks: 0,
+            reasoning_chunks: 0,
             usage: None,
             finish_reasons: Vec::new(),
             resolved_model: None,
@@ -119,10 +155,11 @@ impl Observation {
         }
     }
 
-    /// How long the operation has run.
+    /// How long the operation ran: up to its finalization once it ended, and up
+    /// to now while it is still running.
     #[must_use]
     pub fn elapsed(&self) -> Duration {
-        self.start.elapsed()
+        self.ended_at.unwrap_or_else(|| self.start.elapsed())
     }
 
     /// Observes one event, keeping the firsts and the last of each kind.
@@ -133,30 +170,39 @@ impl Observation {
         self.first_event.get_or_insert(at);
         self.last_gap = None;
         if is_chunk(event) {
-            if let Some(last) = self.last_chunk {
-                let gap = now.duration_since(last);
-                self.last_gap = Some(gap);
-                self.max_gap = self.max_gap.max(gap);
-                self.chunk_count = self.chunk_count.saturating_add(1);
-            } else {
-                self.chunk_count = 1;
-            }
+            self.chunk_count = match self.last_chunk {
+                Some(last) => {
+                    let gap = now.duration_since(last);
+                    self.last_gap = Some(gap);
+                    self.max_gap = Some(self.max_gap.map_or(gap, |max| max.max(gap)));
+                    self.chunk_count.saturating_add(1)
+                }
+                None => 1,
+            };
             self.last_chunk = Some(now);
             self.first_content.get_or_insert(at);
+            self.last_content = Some(at);
         }
         match event {
-            StreamEvent::TextDelta { .. } => {
+            // A delta with no text is not visible content: the event arrived,
+            // but nothing a reader would see did.
+            StreamEvent::TextDelta { text, .. } if !text.is_empty() => {
                 self.first_text.get_or_insert(at);
+                self.text_chunks = self.text_chunks.saturating_add(1);
             }
-            StreamEvent::ReasoningDelta { .. } => {
+            StreamEvent::RefusalDelta { text, .. } if !text.is_empty() => {
+                self.first_refusal.get_or_insert(at);
+            }
+            StreamEvent::ReasoningDelta { text, .. } if !text.is_empty() => {
                 self.first_reasoning.get_or_insert(at);
+                self.reasoning_chunks = self.reasoning_chunks.saturating_add(1);
             }
             StreamEvent::ToolCallStart { .. } => {
                 self.tool_calls = self.tool_calls.saturating_add(1);
             }
             // A snapshot, not an increment: the last one is the whole count.
             StreamEvent::Usage(usage) => self.usage = Some(usage.clone()),
-            StreamEvent::Finish(reason) => self.finish_reasons.push(reason_name(reason)),
+            StreamEvent::Finish(reason) => self.keep_finish_reason(reason_name(reason)),
             StreamEvent::ResponseMetadata {
                 http_status,
                 retry_count,
@@ -180,71 +226,25 @@ impl Observation {
         }
     }
 
-    /// Observes one chunk of an HTTP body: its length, and when the first
-    /// non-empty one arrived.
-    pub fn bytes(&mut self, length: usize) {
-        self.body_chunks = self.body_chunks.saturating_add(1);
-        self.body_bytes = self
-            .body_bytes
-            .saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
-        if length > 0 {
-            self.first_body_chunk.get_or_insert(self.start.elapsed());
+    /// Keeps one finish reason, without a repeat of a terminal value already
+    /// kept and without growing past [`MAX_FINISH_REASONS`].
+    fn keep_finish_reason(&mut self, reason: String) {
+        if self.finish_reasons.len() < MAX_FINISH_REASONS && !self.finish_reasons.contains(&reason)
+        {
+            self.finish_reasons.push(reason);
         }
-    }
-
-    /// The bytes of body observed so far.
-    #[must_use]
-    pub fn body_bytes(&self) -> u64 {
-        self.body_bytes
-    }
-
-    /// How many body chunks arrived, empty ones included.
-    #[must_use]
-    pub fn body_chunks(&self) -> u64 {
-        self.body_chunks
-    }
-
-    /// Time to the first non-empty body chunk, when one arrived.
-    #[must_use]
-    pub fn first_body_chunk(&self) -> Option<Duration> {
-        self.first_body_chunk
     }
 
     /// Records how the operation ended, if it has not been recorded yet.
+    ///
+    /// The first outcome wins and the duration is frozen with it: an error the
+    /// stream later recovers from is still the first thing known, and a
+    /// finalized observation read much later reports the same duration.
     pub fn finish(&mut self, outcome: Outcome) {
         if self.outcome.is_none() {
+            self.ended_at = Some(self.start.elapsed());
             self.outcome = Some(outcome);
         }
-    }
-
-    /// The outcome, or `Abandoned` when the stream was dropped unfinished.
-    #[must_use]
-    pub fn outcome(&self) -> Outcome {
-        self.outcome.clone().unwrap_or(Outcome::Abandoned)
-    }
-
-    /// Time to the first chunk, when a chunk arrived.
-    #[must_use]
-    pub fn first_content(&self) -> Option<Duration> {
-        self.first_content
-    }
-
-    /// Time to the first event of any kind.
-    #[must_use]
-    pub fn first_event(&self) -> Option<Duration> {
-        self.first_event
-    }
-
-    /// Time to the first visible text.
-    #[must_use]
-    pub fn first_text(&self) -> Option<Duration> {
-        self.first_text
-    }
-
-    /// Time to the first reasoning.
-    #[must_use]
-    pub fn first_reasoning(&self) -> Option<Duration> {
-        self.first_reasoning
     }
 }
 

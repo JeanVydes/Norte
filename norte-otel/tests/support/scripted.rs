@@ -17,6 +17,10 @@ use norte_http::{Body, HttpHead, HttpRequest, HttpResponse, HttpTransport};
 /// itself, which is not `Clone`: the transport builds a fresh one per call, as
 /// a real one would.
 #[derive(Clone)]
+#[allow(
+    dead_code,
+    reason = "every test binary includes this module; only some script a failure"
+)]
 pub enum Answer {
     /// A response with this head and these body items.
     Response {
@@ -59,6 +63,10 @@ impl ScriptedTransport {
     }
 
     /// The requests it was sent, in order.
+    #[allow(
+        dead_code,
+        reason = "every test binary includes this module; only some read the requests"
+    )]
     pub fn requests(&self) -> Vec<HttpRequest> {
         self.sent
             .lock()

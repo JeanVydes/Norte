@@ -157,3 +157,74 @@ async fn a_transport_failure_inside_the_turn_is_an_error() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn finish_followed_by_an_error_is_a_failure() -> Result<()> {
+    // A provider that closes with a transport error after its finish event:
+    // the operation did not complete, whatever it had already streamed.
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let _ = run(&sdk, || {
+        vec![
+            Ok(finish()),
+            Err(norte_core::Error::provider(norte_core::ProviderError::new(
+                norte_core::ProviderErrorKind::Transport,
+                "dropped",
+            ))),
+        ]
+    })
+    .await?;
+    let spans = sdk.spans();
+    assert!(matches!(
+        spans[0].status,
+        opentelemetry::trace::Status::Error { .. }
+    ));
+    let duration = metric_points(&sdk, "gen_ai.client.inference.duration");
+    let outcome = duration.first().and_then(|(attributes, _, _)| {
+        attributes
+            .iter()
+            .find(|(name, _)| name == "norte.outcome")
+            .map(|(_, value)| value.as_str())
+    });
+    assert_eq!(outcome, Some("failed"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_partial_stream_dropped_without_error_is_abandoned() -> Result<()> {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let layer = norte_otel::OtelLayer::new(sdk.telemetry.clone());
+    let continuation = Fixed {
+        events: || {
+            vec![
+                Ok(norte_core::StreamEvent::TextDelta {
+                    index: 0,
+                    text: "half".to_owned(),
+                }),
+                Ok(norte_core::StreamEvent::TextDelta {
+                    index: 0,
+                    text: "more".to_owned(),
+                }),
+            ]
+        },
+    };
+    let stack = norte_core::LayerStack::new(vec![Arc::new(layer) as Arc<dyn Layer>]);
+    let mut stream = stack
+        .run(&context(), request()?, &continuation)
+        .await
+        .expect("forwarded");
+    assert!(stream.next().await.is_some());
+    drop(stream);
+    let points = metric_points(&sdk, "gen_ai.client.inference.duration");
+    assert_eq!(points.len(), 1);
+    let outcome = points.first().and_then(|(attributes, _, _)| {
+        attributes
+            .iter()
+            .find(|(name, _)| name == "norte.outcome")
+            .map(|(_, value)| value.as_str())
+    });
+    assert_eq!(outcome, Some("abandoned"));
+    // The content seen before the drop is still measured.
+    let first_chunk = metric_points(&sdk, "gen_ai.client.inference.time_to_first_chunk");
+    assert_eq!(first_chunk.len(), 1);
+    Ok(())
+}

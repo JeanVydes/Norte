@@ -1,9 +1,8 @@
-//! The harness the layer cases share: a real layer, a fixed continuation and the
-//! helpers that read the exported telemetry back.
+//! The harness the layer cases share: a real layer, scripted continuations and
+//! the helpers that read the exported telemetry back.
 
 use std::sync::Arc;
 
-use futures_util::StreamExt;
 use norte_core::{
     Continuation, Layer, LayerContext, Message, ModelRequest, ModelStream, Result, SessionId,
     StreamEvent, Usage,
@@ -27,6 +26,54 @@ pub(super) struct Fixed {
 impl Continuation for Fixed {
     async fn call(&self, _context: &LayerContext, _request: ModelRequest) -> Result<ModelStream> {
         Ok(Box::pin(futures_util::stream::iter((self.events)())))
+    }
+}
+
+/// A continuation that fails after waiting, as a provider that rejects a
+/// request once it has taken the time to look at it.
+pub(super) struct Failing {
+    pub(super) delay: std::time::Duration,
+}
+
+#[async_trait::async_trait]
+impl Continuation for Failing {
+    async fn call(&self, _context: &LayerContext, _request: ModelRequest) -> Result<ModelStream> {
+        tokio::time::sleep(self.delay).await;
+        Err(norte_core::Error::provider(norte_core::ProviderError::new(
+            norte_core::ProviderErrorKind::RateLimited,
+            "slow",
+        )))
+    }
+}
+
+/// A continuation that waits before answering, as a provider that spends time
+/// opening the stream does.
+pub(super) struct Slow {
+    pub(super) delay: std::time::Duration,
+}
+
+#[async_trait::async_trait]
+impl Continuation for Slow {
+    async fn call(&self, _context: &LayerContext, _request: ModelRequest) -> Result<ModelStream> {
+        tokio::time::sleep(self.delay).await;
+        // One chunk after the delay: the first content, not just the finish.
+        Ok(Box::pin(futures_util::stream::iter(vec![
+            Ok(StreamEvent::TextDelta {
+                index: 0,
+                text: "late".to_owned(),
+            }),
+            Ok(finish()),
+        ])))
+    }
+}
+
+/// A continuation that never answers, so a test can drop the opening future.
+pub(super) struct Never;
+
+#[async_trait::async_trait]
+impl Continuation for Never {
+    async fn call(&self, _context: &LayerContext, _request: ModelRequest) -> Result<ModelStream> {
+        std::future::pending().await
     }
 }
 
@@ -68,4 +115,26 @@ pub(super) fn usage(input: u64, output: u64) -> Usage {
     usage.input_tokens = Some(input);
     usage.output_tokens = Some(output);
     usage
+}
+
+/// The value of one span attribute, rendered, or `None`.
+pub(super) fn attribute(span: &opentelemetry_sdk::trace::SpanData, key: &str) -> Option<String> {
+    span.attributes
+        .iter()
+        .find(|kv| kv.key.as_str() == key)
+        .map(|kv| kv.value.to_string())
+}
+
+/// One exported metric point: its attributes, its value and how many
+/// measurements it aggregated.
+pub(super) type Point = (Vec<(String, String)>, f64, u64);
+
+/// Every exported value of one metric, by attribute set.
+pub(super) fn metric_points(sdk: &TestTelemetry, name: &str) -> Vec<Point> {
+    sdk.metrics()
+        .iter()
+        .filter(|metric| metric.name == name)
+        .flat_map(|metric| metric.points.iter())
+        .map(|point| (point.attributes.clone(), point.value, point.count))
+        .collect()
 }

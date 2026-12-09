@@ -26,17 +26,17 @@ fn two_surfaces_offer_generation_without_confusing_routes_with_model_capabilitie
         .iter()
         .find(|s| s.wire().as_str() == WIRE_RESPONSES)
         .expect("Responses");
-    let profile = responses.profile(AuthScheme::None);
+    assert!(responses.profile(AuthScheme::None).is_err());
+    let profile = responses.profile(AuthScheme::bearer("test"))?;
     let model: ModelRef = "openai/host-supplied".parse()?;
     assert_eq!(
         profile.endpoint_for(&model, Endpoint::CountTokens)?,
         "responses/input_tokens"
     );
     assert!(profile.endpoint_for(&model, Endpoint::BatchJobs).is_err());
-    // Legacy named constructors intentionally expose addressable sibling resources.
     assert_eq!(
-        openai_responses_profile("fixture")?.collection_route(Endpoint::BatchJobs)?,
-        "batches"
+        profile.endpoints,
+        openai_responses_profile("fixture")?.endpoints
     );
     let router = openrouter_preset()?;
     assert_eq!(router.wire().as_str(), WIRE_CHAT);
@@ -64,7 +64,7 @@ fn a_custom_deployment_reuses_chat_with_its_own_route_and_quirk() -> Result<()> 
     )?
     .with_quirk(Quirk::NoStreamUsage);
     let model: ModelRef = "fixture-host/user-choice".parse()?;
-    let profile = custom.profile(AuthScheme::None);
+    let profile = custom.profile(AuthScheme::None)?;
     assert!(custom.quirks().contains(&Quirk::NoStreamUsage));
     assert_eq!(
         profile.endpoint_for(&model, Endpoint::Inference)?,

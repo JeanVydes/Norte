@@ -23,10 +23,32 @@ fn regions_have_separate_service_planes_and_credentials_are_bound_per_use() -> R
             .all(|r| r.operation == Some(Op::Batch))
     );
     let model: ModelRef = "bedrock/user-model".parse()?;
-    let user = runtime.profile(AuthScheme::None);
-    let job = control.profile(AuthScheme::header("x-test", "control-only"));
-    assert!(matches!(user.auth, AuthScheme::None));
-    assert_eq!(job.auth.headers()?.len(), 1);
+    assert!(runtime.profile(AuthScheme::None).is_err());
+    let user = runtime.profile(AuthScheme::bearer("runtime-fixture"))?;
+    let job = control.profile(AuthScheme::bearer("control-fixture"))?;
+    let ranking = norte_bedrock::presets::bedrock_rerank_preset("eu-west-1")?;
+    assert!(
+        ranking
+            .profile(AuthScheme::bearer("not-an-agent-runtime-credential"))
+            .is_err()
+    );
+    let sign = |region: &str, service: &str| {
+        AuthScheme::AwsSigV4(norte_http::AwsSigV4::new(
+            norte_http::AwsCredentials::new("fixture-id", "fixture-secret"),
+            norte_http::AwsSigningConfig::new(region, service),
+        ))
+    };
+    assert!(ranking.profile(sign("eu-west-1", "bedrock")).is_ok());
+    assert!(ranking.profile(sign("us-east-1", "bedrock")).is_err());
+    assert!(
+        ranking
+            .profile(sign("eu-west-1", "bedrock-agent-runtime"))
+            .is_err()
+    );
+    assert_eq!(
+        ranking.base_url().host_str(),
+        Some("bedrock-agent-runtime.eu-west-1.amazonaws.com")
+    );
     assert!(user.endpoint_for(&model, Endpoint::BatchJobs).is_err());
     assert!(job.endpoint_for(&model, Endpoint::Inference).is_err());
     assert_eq!(

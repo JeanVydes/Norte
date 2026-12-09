@@ -26,7 +26,7 @@ async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Re
         Answer::json(r#"{"invocationJobSummaries":[],"nextToken":"more"}"#),
     ]);
     let runtime = Server::start(vec![Answer::json(r#"{"inputTokens":4}"#)]);
-    let mut profile = bedrock_batch_profile_with("us-east-1", AuthScheme::None)?
+    let mut profile = bedrock_batch_profile_with("us-east-1", AuthScheme::bearer("fixture"))?
         .with_endpoint(norte_http::Endpoint::BatchSubmit, "custom/submit")
         .with_endpoint(norte_http::Endpoint::BatchJobs, "custom/jobs")
         .with_endpoint(norte_http::Endpoint::BatchList, "custom/list");
@@ -55,7 +55,7 @@ async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Re
         ctrl.recorded.lock().expect("recorded")[3].path(),
         "/custom/list?maxResults=5"
     );
-    let mut profile = bedrock_converse_profile_with("us-east-1", AuthScheme::None)?;
+    let mut profile = bedrock_converse_profile_with("us-east-1", AuthScheme::bearer("fixture"))?;
     assert!(
         profile
             .collection_route(norte_http::Endpoint::BatchJobs)

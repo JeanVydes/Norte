@@ -6,7 +6,9 @@
 //! [`GeminiGenerate`] stays available for proxies and
 //! self-hosted endpoints.
 
+use norte_core::operation::InferenceOperation as Op;
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
+use norte_http::vendor::{PresetAuth, PresetRoute as R, WirePreset};
 use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
 
 use crate::WIRE_GENERATE;
@@ -18,49 +20,89 @@ const GOOGLE_PROVIDER: &str = "google";
 /// Base `URL` of the `Google` `Generative Language` API.
 const GOOGLE_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-/// The `Google` `Gemini` vendor profile.
-///
-/// # Errors
-///
-/// Returns an error when the provider id, wire family or base `URL` is invalid.
-pub fn gemini_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    let profile = VendorProfile::new(
+const GENERATION: &[R<'static>] = &[
+    R::new(
+        Endpoint::Inference,
+        "models/{model}:streamGenerateContent?alt=sse",
+        Some(Op::Generation),
+    ),
+    R::new(
+        Endpoint::InferenceBlocking,
+        "models/{model}:generateContent",
+        Some(Op::Generation),
+    ),
+    R::new(
+        Endpoint::CountTokens,
+        "models/{model}:countTokens",
+        Some(Op::CountTokens),
+    ),
+    R::new(Endpoint::Models, "models", None),
+];
+const EMBEDDINGS: &[R<'static>] = &[R::new(
+    Endpoint::Embedding,
+    "models/{model}:embedContent",
+    Some(Op::Embeddings),
+)];
+const BATCH: &[R<'static>] = &[
+    R::new(Endpoint::BatchJobs, "batches", Some(Op::Batch)),
+    R::new(
+        Endpoint::BatchSubmit,
+        "models/{model}:batchGenerateContent",
+        Some(Op::Batch),
+    ),
+    R::new(Endpoint::BatchList, "batches", Some(Op::Batch)),
+];
+const DECISIONS: &[R<'static>] = &[R::new(Endpoint::Decision, "decisions", Some(Op::Decision))];
+fn surface(wire: &str, routes: &'static [R<'static>]) -> Result<WirePreset<'static>> {
+    WirePreset::new(
         ProviderId::new(GOOGLE_PROVIDER)?,
-        WireFamily::new(WIRE_GENERATE)?,
+        WireFamily::new(wire)?,
         GOOGLE_BASE,
+        routes,
     )?
-    .with_endpoints(gemini_endpoints());
-    Ok(profile.with_auth(AuthScheme::header("x-goog-api-key", api_key)))
+    .with_authentication([PresetAuth::Header("x-goog-api-key")])
 }
-
-/// The paths of the `Gemini` API, which a host can put on a profile of its own.
-///
-/// Gemini names the model in the path, so each path is a template: `{model}` is
-/// replaced with the model id. Every resource the adapter can reach is here,
-/// whatever wire the profile speaks.
+/// Credential-free generation surface.
+/// # Errors
+/// Rejects an invalid built-in transport configuration.
+pub fn gemini_preset() -> Result<WirePreset<'static>> {
+    surface(WIRE_GENERATE, GENERATION)
+}
+/// Credential-free embeddings surface.
+/// # Errors
+/// Rejects an invalid built-in transport configuration.
+pub fn gemini_embeddings_preset() -> Result<WirePreset<'static>> {
+    surface(WIRE_GENERATE, EMBEDDINGS)
+}
+/// Credential-free batch surface.
+/// # Errors
+/// Rejects an invalid built-in transport configuration.
+pub fn gemini_batch_preset() -> Result<WirePreset<'static>> {
+    surface("gemini.batch", BATCH)
+}
+/// Credential-free decisions surface.
+/// # Errors
+/// Rejects an invalid built-in transport configuration.
+pub fn gemini_decisions_preset() -> Result<WirePreset<'static>> {
+    surface("gemini.decisions", DECISIONS)
+}
+/// Bind the generation surface using a host-provided key.
+/// # Errors
+/// Rejects invalid profile data or a malformed credential header.
+pub fn gemini_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
+    gemini_preset()?.profile(AuthScheme::header("x-goog-api-key", api_key))
+}
+/// Combined route dictionary for hosts composing custom profiles, not model capabilities.
 #[must_use]
 pub fn gemini_endpoints() -> Endpoints {
-    [
-        (
-            Endpoint::Inference,
-            "models/{model}:streamGenerateContent?alt=sse",
-        ),
-        (
-            Endpoint::InferenceBlocking,
-            "models/{model}:generateContent",
-        ),
-        (Endpoint::CountTokens, "models/{model}:countTokens"),
-        (Endpoint::Embedding, "models/{model}:embedContent"),
-        (Endpoint::BatchJobs, "batches"),
-        (Endpoint::BatchSubmit, "models/{model}:batchGenerateContent"),
-        (Endpoint::BatchList, "batches"),
-        (Endpoint::Models, "models"),
-    ]
-    .into_iter()
-    .map(|(endpoint, path)| (endpoint, path.to_owned()))
-    .collect()
+    [GENERATION, EMBEDDINGS, BATCH]
+        .into_iter()
+        .flatten()
+        .map(|r| (r.endpoint, r.path.to_owned()))
+        .collect()
 }
-
+mod planes;
+pub use planes::{gemini_live_preset, vertex_veo_preset};
 /// A `Gemini` model over the `generateContent` wire.
 ///
 /// # Errors
@@ -88,7 +130,8 @@ pub fn gemini_embeddings(
     api_key: impl Into<String>,
     capabilities: norte_core::EmbeddingCapabilities,
 ) -> Result<GeminiEmbeddings> {
-    let profile = gemini_profile(api_key)?;
+    let profile =
+        gemini_embeddings_preset()?.profile(AuthScheme::header("x-goog-api-key", api_key))?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
     <GeminiEmbeddings as WireAdapter>::new(reference, profile, capabilities)
 }

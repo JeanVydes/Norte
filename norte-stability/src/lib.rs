@@ -15,19 +15,14 @@ use norte_http::{
 };
 use std::sync::Arc;
 
+/// Optional built-in transport configuration.
+pub mod presets;
 /// The official origin and routes, not a discovered model catalog.
 ///
 /// # Errors
 /// Returns a profile construction error.
 pub fn profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
-        "stability".parse()?,
-        "stability.image".parse()?,
-        "https://api.stability.ai/v2beta",
-    )?
-    .with_auth(AuthScheme::bearer(api_key))
-    .with_endpoint(Endpoint::ImageGeneration, "stable-image/generate/core")
-    .with_endpoint(Endpoint::ImageEditing, "stable-image/edit/inpaint"))
+    presets::preset()?.profile(AuthScheme::bearer(api_key))
 }
 
 /// A native Core generation and mask inpainting adapter, tied to a host model reference.

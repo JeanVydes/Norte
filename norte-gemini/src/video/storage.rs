@@ -1,6 +1,6 @@
 //! Cloud resource and storage namespaces accepted by the video operation.
 use norte_core::{Error, Result};
-pub(super) fn valid_segment(s: &str) -> bool {
+pub(crate) fn valid_segment(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256
         && s.bytes()

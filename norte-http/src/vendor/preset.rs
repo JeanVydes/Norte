@@ -1,7 +1,10 @@
 //! Optional configuration for one wire surface. The host still chooses the adapter and model.
+mod auth;
 use super::VendorProfile;
 use crate::{AuthScheme, Endpoint, Quirk, Quirks};
+pub use auth::PresetAuth;
 use norte_core::{Error, ProviderId, Result, WireFamily, operation::InferenceOperation};
+use std::collections::BTreeMap;
 use url::Url;
 
 /// A transport route owned by this wire and the operation it serves, if any.
@@ -14,6 +17,8 @@ pub struct PresetRoute<'a> {
     pub path: &'a str,
     /// Protocol association only; not a model capability or permission.
     pub operation: Option<InferenceOperation>,
+    /// Further protocol operations handled by this same endpoint (not model claims).
+    pub additional_operations: &'a [InferenceOperation],
 }
 
 impl<'a> PresetRoute<'a> {
@@ -28,7 +33,23 @@ impl<'a> PresetRoute<'a> {
             endpoint,
             path,
             operation,
+            additional_operations: &[],
         }
+    }
+    /// Associate further operations without duplicating or inventing transport routes.
+    #[must_use]
+    pub const fn with_additional_operations(
+        mut self,
+        operations: &'a [InferenceOperation],
+    ) -> Self {
+        self.additional_operations = operations;
+        self
+    }
+    /// All native inference operations for which this route is used.
+    pub fn operations(&self) -> impl Iterator<Item = InferenceOperation> + '_ {
+        self.operation
+            .into_iter()
+            .chain(self.additional_operations.iter().copied())
     }
 }
 
@@ -42,6 +63,8 @@ pub struct WirePreset<'a> {
     base: Url,
     quirks: Quirks,
     routes: &'a [PresetRoute<'a>],
+    authentication: Vec<PresetAuth>,
+    headers: BTreeMap<&'static str, &'static str>,
 }
 
 impl<'a> WirePreset<'a> {
@@ -93,6 +116,8 @@ impl<'a> WirePreset<'a> {
             base: url,
             routes,
             quirks: Quirks::new(),
+            authentication: Vec::new(),
+            headers: BTreeMap::new(),
         })
     }
 
@@ -101,6 +126,61 @@ impl<'a> WirePreset<'a> {
     pub fn with_quirk(mut self, quirk: Quirk) -> Self {
         self.quirks.insert(quirk);
         self
+    }
+
+    /// Declare the credential shapes supported by this deployment; an unbound custom
+    /// descriptor leaves this list empty and accepts the host's explicit scheme.
+    ///
+    /// # Errors
+    /// Rejects invalid header names, signing scopes and query names.
+    pub fn with_authentication(
+        mut self,
+        methods: impl IntoIterator<Item = PresetAuth>,
+    ) -> Result<Self> {
+        self.authentication = methods.into_iter().collect();
+        for method in &self.authentication {
+            method.check()?;
+        }
+        Ok(self)
+    }
+
+    /// Accepted credential shapes. Empty means host-defined, not anonymous.
+    #[must_use]
+    pub fn authentication(&self) -> &[PresetAuth] {
+        &self.authentication
+    }
+
+    /// Add a public, static protocol or attribution header. Never put passwords,
+    /// API keys, session tokens or account-specific values here; bind authentication
+    /// on the profile instead.
+    ///
+    /// # Errors
+    /// Rejects invalid HTTP headers, credential headers and duplicate defaults.
+    pub fn with_public_header(mut self, name: &'static str, value: &'static str) -> Result<Self> {
+        let header = http::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| Error::InvalidInput("invalid public preset header name".into()))?;
+        http::HeaderValue::from_str(value)
+            .map_err(|_| Error::InvalidInput("invalid public preset header value".into()))?;
+        let lower = header.as_str();
+        if matches!(
+            lower,
+            "authorization" | "proxy-authorization" | "cookie" | "set-cookie" | "api-key"
+        ) || lower.ends_with("-key")
+            || lower.ends_with("-token")
+            || self.headers.keys().any(|k| k.eq_ignore_ascii_case(name))
+        {
+            return Err(Error::InvalidInput(
+                "duplicate or credential-bearing preset header".into(),
+            ));
+        }
+        self.headers.insert(name, value);
+        Ok(self)
+    }
+
+    /// Public default headers only (never the headers that carry credentials).
+    #[must_use]
+    pub fn default_headers(&self) -> &BTreeMap<&'static str, &'static str> {
+        &self.headers
     }
 
     /// Which provider this optional configuration describes.
@@ -130,8 +210,28 @@ impl<'a> WirePreset<'a> {
     }
     /// Materialize only this surface's routes, using credentials supplied by the host.
     /// Use ordinary profile builders for deployment-specific overrides and extra headers.
-    #[must_use]
-    pub fn profile(&self, auth: AuthScheme) -> VendorProfile {
+    ///
+    /// # Errors
+    /// Rejects a mismatched credential scheme or a header owned by authentication.
+    pub fn profile(&self, auth: AuthScheme) -> Result<VendorProfile> {
+        if !self.authentication.is_empty()
+            && !self.authentication.iter().any(|shape| shape.accepts(&auth))
+        {
+            return Err(Error::InvalidInput(
+                "credentials do not match the preset authentication contract".into(),
+            ));
+        }
+        auth.headers()?;
+        let owned = auth.owned_headers();
+        if self
+            .headers
+            .keys()
+            .any(|k| owned.iter().any(|auth| k.eq_ignore_ascii_case(auth)))
+        {
+            return Err(Error::InvalidInput(
+                "public preset header overlaps authentication".into(),
+            ));
+        }
         let mut profile =
             VendorProfile::from_base(self.provider.clone(), self.wire.clone(), self.base.clone())
                 .with_endpoints(
@@ -142,6 +242,9 @@ impl<'a> WirePreset<'a> {
                 )
                 .with_auth(auth);
         profile.quirks.clone_from(&self.quirks);
-        profile
+        for (&name, &value) in &self.headers {
+            profile = profile.with_header(name, value);
+        }
+        Ok(profile)
     }
 }

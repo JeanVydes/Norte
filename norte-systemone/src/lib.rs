@@ -4,3 +4,6 @@
 pub mod decision;
 
 mod assessment_usage;
+
+/// Optional deployment presets; callers may still inject any compatible profile.
+pub mod presets;

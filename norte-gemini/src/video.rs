@@ -14,7 +14,8 @@ use std::sync::Arc;
 mod rendering;
 mod storage;
 pub use rendering::VeoRendering;
-use storage::{gcs, valid_segment};
+use storage::gcs;
+pub(crate) use storage::valid_segment;
 
 /// A Cloud model bound to its own project, location, publisher and host-supplied OAuth profile.
 pub struct CloudVeo {

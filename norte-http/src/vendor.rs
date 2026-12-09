@@ -10,7 +10,7 @@ use crate::quirk::{Quirk, Quirks};
 
 mod endpoint;
 mod preset;
-pub use preset::{PresetRoute, WirePreset};
+pub use preset::{PresetAuth, PresetRoute, WirePreset};
 
 /// Everything that makes a wire-compatible vendor reachable: where to send
 /// requests, how to authenticate, which extra headers to attach and which known

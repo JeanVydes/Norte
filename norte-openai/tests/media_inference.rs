@@ -5,12 +5,25 @@ use norte_core::speech::{
 };
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result};
 use norte_http::HttpClient;
-use norte_openai::{media_inference::OpenAiMediaInference, presets::openai_responses_profile};
+use norte_openai::{
+    media_inference::OpenAiMediaInference,
+    presets::{openai_audio_preset, openai_images_preset},
+};
 use norte_testing::files_server::{Answer, Server};
 use std::{num::NonZeroU32, sync::Arc};
 
+fn media_profile() -> Result<norte_http::VendorProfile> {
+    let mut images = openai_images_preset()?.profile(norte_http::AuthScheme::bearer("fixture"))?;
+    images.endpoints.extend(
+        openai_audio_preset()?
+            .routes()
+            .iter()
+            .map(|r| (r.endpoint, r.path.to_owned())),
+    );
+    Ok(images)
+}
 fn setup(server: &Server) -> Result<(OpenAiMediaInference, ModelRef)> {
-    let mut profile = openai_responses_profile("fixture")?;
+    let mut profile = media_profile()?;
     profile.base_url = server
         .base
         .parse()
@@ -226,7 +239,7 @@ async fn abandoning_audio_drops_the_pending_response_body_without_background_rea
         }
     }
     let dropped = Arc::new(AtomicBool::new(false));
-    let profile = openai_responses_profile("fixture")?;
+    let profile = media_profile()?;
     let model = ModelRef::new(profile.provider.clone(), "fixture".parse()?);
     let api = OpenAiMediaInference::new(
         model.clone(),

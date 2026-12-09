@@ -6,7 +6,9 @@
 //! descriptor. [`AnthropicMessages`] stays available for proxies and
 //! self-hosted endpoints.
 
+use norte_core::operation::InferenceOperation as Op;
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
+use norte_http::vendor::{PresetAuth, PresetRoute as R, WirePreset};
 use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
 
 use crate::WIRE_MESSAGES;
@@ -19,39 +21,57 @@ const ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 /// The Messages API version this adapter targets.
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-/// The `Anthropic` vendor profile.
-///
-/// # Errors
-///
-/// Returns an error when the provider id, wire family or base `URL` is invalid.
-pub fn anthropic_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    let profile = VendorProfile::new(
+const GENERATION: &[R<'static>] = &[
+    R::new(Endpoint::Inference, "messages", Some(Op::Generation)),
+    R::new(
+        Endpoint::CountTokens,
+        "messages/count_tokens",
+        Some(Op::CountTokens),
+    ),
+    R::new(Endpoint::Models, "models", None),
+];
+const BATCH: &[R<'static>] = &[R::new(
+    Endpoint::BatchJobs,
+    "messages/batches",
+    Some(Op::Batch),
+)];
+fn surface(wire: &str, routes: &'static [R<'static>]) -> Result<WirePreset<'static>> {
+    WirePreset::new(
         ProviderId::new(ANTHROPIC_PROVIDER)?,
-        WireFamily::new(WIRE_MESSAGES)?,
+        WireFamily::new(wire)?,
         ANTHROPIC_BASE,
+        routes,
     )?
-    .with_endpoints(anthropic_endpoints());
-    Ok(profile
-        .with_auth(AuthScheme::header("x-api-key", api_key))
-        .with_header("anthropic-version", ANTHROPIC_VERSION))
+    .with_authentication([PresetAuth::Header("x-api-key")])?
+    .with_public_header("anthropic-version", ANTHROPIC_VERSION)
 }
-
-/// The paths of the `Anthropic` API, which a host can put on a profile of its
-/// own. Every resource the adapter can reach is here, whatever wire the profile
-/// speaks.
+/// Credential-free generation surface.
+/// # Errors
+/// Rejects an invalid built-in transport configuration.
+pub fn anthropic_preset() -> Result<WirePreset<'static>> {
+    surface(WIRE_MESSAGES, GENERATION)
+}
+/// Credential-free batch surface.
+/// # Errors
+/// Rejects an invalid built-in transport configuration.
+pub fn anthropic_batch_preset() -> Result<WirePreset<'static>> {
+    surface("anthropic.batch", BATCH)
+}
+/// Bind the generation surface using a host-provided key.
+/// # Errors
+/// Rejects invalid profile data or a malformed credential header.
+pub fn anthropic_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
+    anthropic_preset()?.profile(AuthScheme::header("x-api-key", api_key))
+}
+/// Combined route dictionary for hosts composing custom profiles, not model capabilities.
 #[must_use]
 pub fn anthropic_endpoints() -> Endpoints {
-    [
-        (Endpoint::Inference, "messages"),
-        (Endpoint::CountTokens, "messages/count_tokens"),
-        (Endpoint::BatchJobs, "messages/batches"),
-        (Endpoint::Models, "models"),
-    ]
-    .into_iter()
-    .map(|(endpoint, path)| (endpoint, path.to_owned()))
-    .collect()
+    [GENERATION, BATCH]
+        .into_iter()
+        .flatten()
+        .map(|r| (r.endpoint, r.path.to_owned()))
+        .collect()
 }
-
 /// An `Anthropic` model over the Messages wire.
 ///
 /// # Errors

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn count_reuses_system_tools_messages_and_only_prompt_extensions() -> Result<()> {
     let server = Server::start(vec![Answer::json(r#"{"inputTokens":14}"#)]);
-    let mut profile = bedrock_converse_profile_with("us-east-1", AuthScheme::None)?
+    let mut profile = bedrock_converse_profile_with("us-east-1", AuthScheme::bearer("fixture"))?
         .with_endpoint(Endpoint::CountTokens, "runtime/{model}/measure");
     profile.base_url = server.base.parse().expect("fixture URL");
     let model = ModelRef::new(profile.provider.clone(), "caller-model".parse()?);

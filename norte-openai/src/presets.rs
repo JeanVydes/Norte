@@ -13,10 +13,13 @@ use crate::embeddings::OpenAiEmbeddings;
 use crate::responses::OpenAiResponses;
 
 mod surfaces;
-use surfaces::{
-    CHAT_SURFACE, COMPATIBLE, EMBEDDINGS_SURFACE, NATIVE, RESPONSES_SURFACE, Surface, endpoint_map,
+use surfaces::{COMPATIBLE, endpoint_map};
+pub use surfaces::{
+    mistral_chat_preset, openai_audio_preset, openai_batch_preset, openai_chat_preset,
+    openai_decisions_preset, openai_embeddings_preset, openai_images_preset,
+    openai_moderations_preset, openai_presets, openai_realtime_preset, openai_responses_preset,
+    openrouter_preset,
 };
-pub use surfaces::{openai_presets, openrouter_preset};
 
 /// The `OpenAI` vendor profile for the Responses wire, bearer authentication.
 ///
@@ -24,7 +27,7 @@ pub use surfaces::{openai_presets, openrouter_preset};
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openai_responses_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    openai_profile_on(RESPONSES_SURFACE, api_key)
+    openai_responses_preset()?.profile(AuthScheme::bearer(api_key))
 }
 
 /// The `OpenAI` vendor profile for the `Chat Completions` wire, bearer
@@ -34,7 +37,7 @@ pub fn openai_responses_profile(api_key: impl Into<String>) -> Result<VendorProf
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openai_chat_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    openai_profile_on(CHAT_SURFACE, api_key)
+    openai_chat_preset()?.profile(AuthScheme::bearer(api_key))
 }
 
 /// An `OpenAI` model over the Responses wire, the primary surface.
@@ -75,7 +78,7 @@ pub fn openai_chat(
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openai_embeddings_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    openai_profile_on(EMBEDDINGS_SURFACE, api_key)
+    openai_embeddings_preset()?.profile(AuthScheme::bearer(api_key))
 }
 
 /// An `OpenAI` embedding model over the embeddings wire.
@@ -92,15 +95,6 @@ pub fn openai_embeddings(
     let profile = openai_embeddings_profile(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
     <OpenAiEmbeddings as WireAdapter>::new(reference, profile, capabilities)
-}
-
-fn openai_profile_on(surface: Surface, api_key: impl Into<String>) -> Result<VendorProfile> {
-    let mut profile = surface.native()?.profile(AuthScheme::bearer(api_key));
-    // Addressable sibling resources are part of the published constructor contract,
-    // not a declaration that the selected adapter implements those operations.
-    profile.endpoints.extend(openai_endpoints());
-    profile.endpoints.extend(endpoint_map(NATIVE));
-    Ok(profile)
 }
 
 /// The base routes for compatible profiles, including [`openrouter_profile`].
@@ -123,11 +117,7 @@ pub fn openai_endpoints() -> Endpoints {
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openrouter_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    Ok(openrouter_preset()?
-        .profile(AuthScheme::bearer(api_key))
-        .with_endpoints(openai_endpoints())
-        .with_header("HTTP-Referer", "https://github.com/JeanVydes/Norte")
-        .with_header("X-Title", "Norte"))
+    openrouter_preset()?.profile(AuthScheme::bearer(api_key))
 }
 
 #[cfg(test)]
@@ -170,17 +160,8 @@ mod tests {
                 profile.auth.headers()?[0].1.to_str().expect("auth"),
                 "Bearer fixture"
             );
-            for &(key, expected) in EXPECTED_BASE.iter().chain(&[
-                (Endpoint::ImageGeneration, "images/generations"),
-                (Endpoint::ImageEditing, "images/edits"),
-                (Endpoint::SpeechRecognition, "audio/transcriptions"),
-                (Endpoint::SpeechTranslation, "audio/translations"),
-                (Endpoint::SpeechSynthesis, "audio/speech"),
-                (Endpoint::Realtime, "realtime"),
-            ]) {
-                assert_eq!(profile.endpoint_for(&model, key)?, expected);
-            }
-            assert_eq!(profile.collection_route(Endpoint::BatchJobs)?, "batches");
+            assert_eq!(profile.endpoint_for(&model, Endpoint::Models)?, "models");
+            assert!(profile.collection_route(Endpoint::BatchJobs).is_err());
             assert_eq!(profile.base_url.as_str(), "https://api.openai.com/v1");
             assert_eq!(
                 profile
@@ -191,7 +172,7 @@ mod tests {
             );
             assert_eq!(
                 profile.endpoints.len(),
-                11 + usize::from(count_path.is_some())
+                2 + usize::from(count_path.is_some())
             );
         }
         Ok(())
@@ -215,10 +196,10 @@ mod tests {
             router.headers.get("X-Title").map(String::as_str),
             Some("Norte")
         );
-        assert_eq!(router.endpoints, openai_endpoints());
-        assert_eq!(router.endpoints.len(), 4);
+        assert_eq!(openai_endpoints().len(), EXPECTED_BASE.len());
+        assert_eq!(router.endpoints.len(), 2);
         assert_eq!(router.base_url.as_str(), "https://openrouter.ai/api/v1");
-        for &(key, path) in EXPECTED_BASE {
+        for &(key, path) in &[EXPECTED_BASE[0], EXPECTED_BASE[3]] {
             assert_eq!(router.endpoint_for(&model, key)?, path);
         }
         assert!(router.endpoint_for(&model, Endpoint::BatchJobs).is_err());

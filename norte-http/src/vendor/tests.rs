@@ -42,12 +42,62 @@ fn host_defined_preset_rejects_ambiguous_routes_and_credential_bearing_bases() -
     let wire = WireFamily::new("outside.workspace")?;
     let scoped = |base: &str, routes: &[PresetRoute<'_>]| {
         WirePreset::new(vendor.clone(), wire.clone(), base, routes)
-            .map(|s| s.profile(AuthScheme::None))
+            .and_then(|s| s.profile(AuthScheme::None))
     };
     assert!(scoped("https://example.invalid/v1", &[route]).is_ok());
     assert!(scoped("https://example.invalid/v1", &[route, route]).is_err());
     assert!(scoped("https://example.invalid/v1", &[invalid]).is_err());
     assert!(scoped("https://user@example.invalid/v1", &[route]).is_err());
     assert!(scoped("https://example.invalid/v1?key=fixture", &[route]).is_err());
+    Ok(())
+}
+
+#[test]
+fn preset_header_and_credential_contracts_are_checked_at_binding() -> Result<()> {
+    let custom = WirePreset::new(
+        "custom".parse()?,
+        "custom.native".parse()?,
+        "https://service.invalid",
+        &[],
+    )?
+    .with_public_header("X-Protocol-Version", "2026-01")?;
+    assert!(
+        custom
+            .clone()
+            .with_public_header("x-protocol-version", "later")
+            .is_err()
+    );
+    assert!(
+        custom
+            .clone()
+            .with_public_header("Authorization", "not-a-secret")
+            .is_err()
+    );
+    let custom = custom.with_authentication([PresetAuth::Header("x-account")])?;
+    assert!(
+        custom
+            .profile(AuthScheme::query("x-account", "fixture"))
+            .is_err()
+    );
+    assert!(
+        custom
+            .profile(AuthScheme::header("x-account", "invalid\nvalue"))
+            .is_err()
+    );
+    let profile = custom.profile(AuthScheme::header("X-Account", "fixture"))?;
+    assert_eq!(
+        profile
+            .headers
+            .get("X-Protocol-Version")
+            .map(String::as_str),
+        Some("2026-01")
+    );
+    assert!(!custom.default_headers().contains_key("X-Account"));
+    let collision = custom.with_public_header("X-Account", "public-label")?;
+    assert!(
+        collision
+            .profile(AuthScheme::header("x-account", "fixture"))
+            .is_err()
+    );
     Ok(())
 }

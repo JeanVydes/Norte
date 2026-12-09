@@ -12,7 +12,7 @@ use norte_core::{
 use norte_http::{
     AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Endpoint, Endpoints, VendorProfile,
     WireAdapter,
-    vendor::{PresetRoute, WirePreset},
+    vendor::{PresetAuth, PresetRoute, WirePreset},
 };
 
 use crate::WIRE_CONVERSE;
@@ -43,6 +43,11 @@ const RUNTIME: &[PresetRoute<'static>] = &[
         Some(Op::CountTokens),
     ),
 ];
+const AGENT_RANK: &[PresetRoute<'static>] = &[PresetRoute::new(
+    Endpoint::Rerank,
+    "rerank",
+    Some(Op::Rerank),
+)];
 const INVOCATIONS: &str = "model-invocation-job";
 const CONTROL: &[PresetRoute<'static>] = &[
     PresetRoute::new(Endpoint::BatchSubmit, INVOCATIONS, Some(Op::Batch)),
@@ -65,7 +70,7 @@ pub fn bedrock_base_url(region: &str) -> String {
 /// # Errors
 /// Rejects invalid region labels and origins.
 pub fn bedrock_batch_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
-    Ok(control(region)?.profile(auth))
+    control(region)?.profile(auth)
 }
 
 fn regional(
@@ -92,7 +97,8 @@ fn regional(
 }
 
 fn runtime(region: &str) -> Result<WirePreset<'static>> {
-    regional(region, WIRE_CONVERSE, &bedrock_base_url(region), RUNTIME)
+    regional(region, WIRE_CONVERSE, &bedrock_base_url(region), RUNTIME)?
+        .with_authentication([signature(region), PresetAuth::Bearer])
 }
 
 fn control(region: &str) -> Result<WirePreset<'static>> {
@@ -101,7 +107,28 @@ fn control(region: &str) -> Result<WirePreset<'static>> {
         "bedrock-batch",
         &format!("https://bedrock.{region}.amazonaws.com"),
         CONTROL,
-    )
+    )?
+    .with_authentication([signature(region), PresetAuth::Bearer])
+}
+
+fn signature(region: &str) -> PresetAuth {
+    PresetAuth::AwsSigV4 {
+        region: region.to_owned(),
+        service: SIGNING_SERVICE,
+    }
+}
+/// Agent Runtime reranking is a separate origin and requires a regional signature.
+/// [Bedrock API keys](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html) do not cover Agent Runtime.
+/// # Errors
+/// Rejects invalid regions and origins.
+pub fn bedrock_rerank_preset(region: &str) -> Result<WirePreset<'static>> {
+    regional(
+        region,
+        "bedrock.rerank",
+        &format!("https://bedrock-agent-runtime.{region}.amazonaws.com"),
+        AGENT_RANK,
+    )?
+    .with_authentication([signature(region)])
 }
 
 /// Inspect the regional runtime and control-plane surfaces without loading credentials.
@@ -120,7 +147,7 @@ pub fn bedrock_presets(region: &str) -> Result<[WirePreset<'static>; 2]> {
 /// Returns an error when the provider id, the wire family or the base `URL` is
 /// invalid.
 pub fn bedrock_converse_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
-    Ok(runtime(region)?.profile(auth))
+    runtime(region)?.profile(auth)
 }
 
 /// The profile of `Converse` for `region`, signed with AWS credentials.

@@ -8,3 +8,6 @@ pub mod moderation;
 mod assessment_rows;
 
 mod assessment_usage;
+
+/// Optional deployment presets; callers may still inject any compatible profile.
+pub mod presets;

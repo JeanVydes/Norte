@@ -18,19 +18,14 @@ use norte_http::{
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
 
+/// Optional built-in transport configuration.
+pub mod presets;
 /// A standard origin and API-key header, not a model catalog.
 ///
 /// # Errors
 /// Returns an error if the profile cannot be prepared.
 pub fn profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
-        "elevenlabs".parse()?,
-        "elevenlabs.audio".parse()?,
-        "https://api.elevenlabs.io/v1",
-    )?
-    .with_auth(AuthScheme::header("xi-api-key", api_key))
-    .with_endpoint(Endpoint::AudioGeneration, "sound-generation")
-    .with_endpoint(Endpoint::MusicGeneration, "music"))
+    presets::preset()?.profile(AuthScheme::header("xi-api-key", api_key))
 }
 
 /// A profile-bound native audio client.

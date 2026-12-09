@@ -106,6 +106,8 @@ pub enum FileSource {
     Bytes(bytes::Bytes),
     /// A stream, consumed once.
     Stream(norte_types::ByteStream<crate::Error>),
+    /// A stream with a verified byte count, for length-prefixed protocols.
+    SizedStream(crate::files::SizedFileStream),
 }
 
 impl std::fmt::Debug for FileSource {
@@ -113,11 +115,21 @@ impl std::fmt::Debug for FileSource {
         match self {
             Self::Bytes(bytes) => f.debug_tuple("Bytes").field(&bytes.len()).finish(),
             Self::Stream(_) => f.write_str("Stream(..)"),
+            Self::SizedStream(stream) => f
+                .debug_tuple("SizedStream")
+                .field(&stream.remaining())
+                .finish(),
         }
     }
 }
 
 impl FileSource {
+    /// A single-use stream whose total length the caller knows in advance.
+    #[must_use]
+    pub fn stream_with_length(bytes: norte_types::ByteStream<crate::Error>, length: u64) -> Self {
+        Self::SizedStream(crate::files::SizedFileStream::new(bytes, length))
+    }
+
     /// An empty source, for taking a source out of a request in place.
     #[must_use]
     pub fn empty() -> Self {
@@ -130,10 +142,11 @@ impl FileSource {
         match self {
             Self::Bytes(bytes) => Some(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
             Self::Stream(_) => None,
+            Self::SizedStream(stream) => Some(stream.remaining()),
         }
     }
 
-    /// Whether it is known to be empty. A stream is never known to be.
+    /// Whether it is known to be empty. An unknown-length stream is not.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == Some(0)
@@ -156,6 +169,9 @@ impl FileSource {
                 Ok(bytes.to_vec())
             }
             Self::Stream(stream) => norte_types::collect_with_limit(stream, limit).await,
+            Self::SizedStream(stream) => {
+                norte_types::collect_with_limit(Box::pin(stream), limit).await
+            }
         }
     }
 }

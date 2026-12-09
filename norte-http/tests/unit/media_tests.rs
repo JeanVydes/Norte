@@ -259,28 +259,8 @@ async fn a_revived_reference_keeps_its_provider_expiration() {
     assert_eq!(file.expires_at, Some(expires));
 }
 
-/// Two references that share a provider and an id but not a scope are two
-/// different files: each is revived on its own.
-#[tokio::test]
-async fn references_in_different_scopes_do_not_share_a_revived_id() {
-    let blobs = MemoryBlobs::default();
-    let blob = blobs.put(b"doc").await.expect("put");
-    let files = Arc::new(FakeFiles::new(b"doc"));
-    let media = media().with_provider_files(files.clone());
-
-    let scoped = |scope: &str| {
-        let mut part = provider_file("old", Some(expired()), Some(blob));
-        if let MediaSource::ProviderFile(file) = &mut part.source {
-            file.reference = file.reference.clone().with_scope(scope);
-        }
-        part
-    };
-    let first = media.resolve(scoped("project-a"), &blobs).await.expect("a");
-    let second = media.resolve(scoped("project-b"), &blobs).await.expect("b");
-
-    assert_eq!(files.uploads(), 2);
-    assert_ne!(first.source, second.source);
-}
+#[path = "media_tests/lifecycle.rs"]
+mod lifecycle;
 
 #[test]
 fn a_media_file_round_trips() {

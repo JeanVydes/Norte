@@ -19,6 +19,17 @@ pub trait ProviderFiles: Send + Sync {
     /// What this adapter can do.
     fn capabilities(&self) -> &FileCapabilities;
 
+    /// Verifies the port can address the provider and scope of a stored file.
+    /// Ports that own a concrete namespace should override this; the default
+    /// leaves validation to custom ports that select a namespace per request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for references outside the port's configured namespace.
+    fn validate_reference(&self, _reference: &ProviderFileRef) -> Result<()> {
+        Ok(())
+    }
+
     /// Sends a file and returns the reference the provider assigned.
     ///
     /// This operation has an external effect: a transport failure does not

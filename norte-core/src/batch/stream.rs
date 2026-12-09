@@ -156,8 +156,8 @@ impl BatchBody {
     ///
     /// # Errors
     /// Fails on an invalid or oversized serialized host representation.
-    pub fn check_item(&self, item: &crate::ModelRequest) -> Result<()> {
-        crate::wire::encode_json_bounded(item, self.limit, "batch host item bytes").map(drop)
+    pub fn check_item(&self, item: &impl serde::Serialize) -> Result<()> {
+        crate::wire::check_json_bounded(item, self.limit, "batch host item bytes")
     }
     /// Append one native JSON value, accounting for escaped and multibyte contents.
     ///

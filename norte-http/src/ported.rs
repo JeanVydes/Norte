@@ -107,7 +107,7 @@ pub async fn open_stream(
     transport: &dyn HttpTransport,
     profile: &VendorProfile,
     path: &str,
-    body: &serde_json::Value,
+    body: &impl serde::Serialize,
 ) -> Result<SseStream> {
     let mut request = HttpRequest::post_json(profile, path, body)?;
     stream_accept(profile).clone_into(&mut request.accept);

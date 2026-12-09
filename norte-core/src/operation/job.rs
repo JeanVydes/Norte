@@ -141,6 +141,31 @@ mod tests {
     }
 
     #[test]
+    fn independent_collections_can_reuse_the_same_remote_id_in_one_account() -> Result<()> {
+        let provider = ProviderId::new("gateway")?;
+        let batch = InferenceOperation::Batch;
+        let make = |scope: &str| JobRef::new(batch, provider.clone(), Some(scope.into()), "job-1");
+        let persisted = serde_json::json!({
+            "operation":"batch", "provider":"gateway", "scope":"account/primary", "id":"job-1"
+        });
+        let first: JobRef = serde_json::from_value(persisted.clone())?;
+        assert_eq!(first, make("account/primary")?);
+        assert_eq!(serde_json::to_value(&first)?, persisted);
+        let second = make("account/archive")?;
+        assert_ne!(first, second);
+        for (job, other) in [(&first, &second), (&second, &first)] {
+            let restored: JobRef = serde_json::from_slice(&serde_json::to_vec(job)?)?;
+            restored.validate_owner(batch, &provider, job.scope())?;
+            assert!(
+                restored
+                    .validate_owner(batch, &provider, other.scope())
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn capability_declarations_keep_distinct_execution_modes() -> Result<()> {
         let model = ModelRef::new(ProviderId::new("fake")?, ModelId::new("local")?);
         let unary = OperationSupport {

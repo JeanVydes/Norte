@@ -8,7 +8,7 @@
 use norte_core::{
     ContinuityAdapter, Embedding, EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest,
     EmbeddingResponse, EmbeddingUsage, EncodingFormat, Error, ModelId, ModelRef, ModelStream,
-    Result, splice_vendor_extensions,
+    Result,
 };
 use norte_http::ported::read_json;
 use norte_http::{
@@ -121,6 +121,13 @@ impl OpenAiEmbeddings {
     /// request asks for, or an input error when a part cannot be expressed on
     /// this wire (media, which `OpenAI` embeddings take as text only).
     pub fn request_body(&self, request: &EmbeddingRequest) -> Result<Value> {
+        Ok(serde_json::to_value(self.prepare_request(request)?)?)
+    }
+
+    pub(crate) fn prepare_request(
+        &self,
+        request: &EmbeddingRequest,
+    ) -> Result<impl serde::Serialize> {
         if request.model != self.reference {
             return Err(Error::InvalidInput(format!(
                 "openai embeddings: the request is for {} but this adapter answers for {}",
@@ -137,16 +144,18 @@ impl OpenAiEmbeddings {
             encoding_format: if request.encoding_format == EncodingFormat::Float {
                 None
             } else {
-                Some(serde_json::to_value(request.encoding_format)?)
+                Some(request.encoding_format)
             },
             dimensions: request.dimensions,
         };
-        let mut body = serde_json::to_value(&body)?;
-        let body = body
-            .as_object_mut()
-            .ok_or_else(|| codec("the body is not an object"))?;
-        splice_vendor_extensions(&self.reference, WIRE_EMBEDDINGS, &request.extensions, body)?;
-        Ok(Value::Object(body.clone()))
+        crate::request_extensions::prepare(
+            body,
+            &self.reference,
+            WIRE_EMBEDDINGS,
+            &request.extensions,
+            None,
+            |_| Ok(()),
+        )
     }
 
     /// Decodes the answer to `request`, checking it is one vector per input.
@@ -238,7 +247,7 @@ impl EmbeddingModel for OpenAiEmbeddings {
     }
 
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
-        let body = self.request_body(&request)?;
+        let body = self.prepare_request(&request)?;
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::Embedding)?;

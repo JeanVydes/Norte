@@ -53,7 +53,8 @@ pub(super) struct Destination {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Inline {
-    pub inlined_responses: Vec<Row>,
+    // Retain the bounded HTTP array until the caller supplies its per-row/count limits.
+    pub inlined_responses: Box<serde_json::value::RawValue>,
 }
 #[derive(Deserialize)]
 pub(super) struct Row {

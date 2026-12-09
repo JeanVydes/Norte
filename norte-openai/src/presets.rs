@@ -5,44 +5,18 @@
 //! using [`openai_endpoints`] as a starting point. Endpoint availability
 //! describes a configured route, not a capability of a particular model.
 
-use norte_core::{Capabilities, EmbeddingCapabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
+use norte_core::{Capabilities, EmbeddingCapabilities, ModelRef, Result};
+use norte_http::{AuthScheme, Endpoints, VendorProfile, WireAdapter};
 
 use crate::chat::OpenAiChat;
 use crate::embeddings::OpenAiEmbeddings;
 use crate::responses::OpenAiResponses;
-use crate::{WIRE_CHAT, WIRE_EMBEDDINGS, WIRE_RESPONSES};
 
-/// Provider id of `OpenAI`.
-const OPENAI_PROVIDER: &str = "openai";
-/// Base `URL` of the `OpenAI` API.
-const OPENAI_BASE: &str = "https://api.openai.com/v1";
-
-type Route = (Endpoint, &'static str);
-
-const COMPATIBLE: &[Route] = &[
-    (Endpoint::Inference, "chat/completions"),
-    (Endpoint::Responses, "responses"),
-    (Endpoint::Embedding, "embeddings"),
-    (Endpoint::Models, "models"),
-];
-const NATIVE: &[Route] = &[
-    (Endpoint::BatchJobs, "batches"),
-    (Endpoint::ImageGeneration, "images/generations"),
-    (Endpoint::ImageEditing, "images/edits"),
-    (Endpoint::SpeechRecognition, "audio/transcriptions"),
-    (Endpoint::SpeechTranslation, "audio/translations"),
-    (Endpoint::SpeechSynthesis, "audio/speech"),
-    (Endpoint::Realtime, "realtime"),
-];
-const RESPONSES_ONLY: &[Route] = &[(Endpoint::CountTokens, "responses/input_tokens")];
-
-fn routes(groups: &[&[Route]]) -> Endpoints {
-    groups
-        .iter()
-        .flat_map(|group| group.iter().map(|&(key, path)| (key, path.to_owned())))
-        .collect()
-}
+mod surfaces;
+use surfaces::{
+    CHAT_SURFACE, COMPATIBLE, EMBEDDINGS_SURFACE, NATIVE, RESPONSES_SURFACE, Surface, endpoint_map,
+};
+pub use surfaces::{openai_presets, openrouter_preset};
 
 /// The `OpenAI` vendor profile for the Responses wire, bearer authentication.
 ///
@@ -50,7 +24,7 @@ fn routes(groups: &[&[Route]]) -> Endpoints {
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openai_responses_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    openai_profile_on(WIRE_RESPONSES, RESPONSES_ONLY, api_key)
+    openai_profile_on(RESPONSES_SURFACE, api_key)
 }
 
 /// The `OpenAI` vendor profile for the `Chat Completions` wire, bearer
@@ -60,7 +34,7 @@ pub fn openai_responses_profile(api_key: impl Into<String>) -> Result<VendorProf
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openai_chat_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    openai_profile_on(WIRE_CHAT, &[], api_key)
+    openai_profile_on(CHAT_SURFACE, api_key)
 }
 
 /// An `OpenAI` model over the Responses wire, the primary surface.
@@ -101,7 +75,7 @@ pub fn openai_chat(
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openai_embeddings_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    openai_profile_on(WIRE_EMBEDDINGS, &[], api_key)
+    openai_profile_on(EMBEDDINGS_SURFACE, api_key)
 }
 
 /// An `OpenAI` embedding model over the embeddings wire.
@@ -120,18 +94,13 @@ pub fn openai_embeddings(
     <OpenAiEmbeddings as WireAdapter>::new(reference, profile, capabilities)
 }
 
-fn openai_profile_on(
-    wire: &str,
-    wire_routes: &[Route],
-    api_key: impl Into<String>,
-) -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
-        ProviderId::new(OPENAI_PROVIDER)?,
-        WireFamily::new(wire)?,
-        OPENAI_BASE,
-    )?
-    .with_endpoints(routes(&[COMPATIBLE, NATIVE, wire_routes]))
-    .with_auth(AuthScheme::bearer(api_key)))
+fn openai_profile_on(surface: Surface, api_key: impl Into<String>) -> Result<VendorProfile> {
+    let mut profile = surface.native()?.profile(AuthScheme::bearer(api_key));
+    // Addressable sibling resources are part of the published constructor contract,
+    // not a declaration that the selected adapter implements those operations.
+    profile.endpoints.extend(openai_endpoints());
+    profile.endpoints.extend(endpoint_map(NATIVE));
+    Ok(profile)
 }
 
 /// The base routes for compatible profiles, including [`openrouter_profile`].
@@ -141,7 +110,7 @@ fn openai_profile_on(
 /// opt in to a route explicitly with [`VendorProfile::with_endpoint`].
 #[must_use]
 pub fn openai_endpoints() -> Endpoints {
-    routes(&[COMPATIBLE])
+    endpoint_map(COMPATIBLE)
 }
 
 /// The `OpenRouter` profile: the `Chat Completions` paths, under its own base
@@ -154,14 +123,9 @@ pub fn openai_endpoints() -> Endpoints {
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn openrouter_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    let profile = VendorProfile::new(
-        ProviderId::new("openrouter")?,
-        WireFamily::new(WIRE_CHAT)?,
-        "https://openrouter.ai/api/v1",
-    )?;
-    let profile = profile.with_endpoints(openai_endpoints());
-    Ok(profile
-        .with_auth(AuthScheme::bearer(api_key))
+    Ok(openrouter_preset()?
+        .profile(AuthScheme::bearer(api_key))
+        .with_endpoints(openai_endpoints())
         .with_header("HTTP-Referer", "https://github.com/JeanVydes/Norte")
         .with_header("X-Title", "Norte"))
 }
@@ -171,6 +135,8 @@ mod tests {
     use norte_core::{Modality, Model};
 
     use super::*;
+    use crate::{WIRE_CHAT, WIRE_EMBEDDINGS, WIRE_RESPONSES};
+    use norte_http::Endpoint;
 
     fn capabilities() -> Capabilities {
         Capabilities::builder()
@@ -179,7 +145,7 @@ mod tests {
             .build()
     }
 
-    const EXPECTED_BASE: &[Route] = &[
+    const EXPECTED_BASE: &[(Endpoint, &str)] = &[
         (Endpoint::Inference, "chat/completions"),
         (Endpoint::Responses, "responses"),
         (Endpoint::Embedding, "embeddings"),

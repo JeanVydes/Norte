@@ -10,11 +10,13 @@ pub mod chat;
 pub mod continuity;
 /// The embeddings surface, on its own wire.
 pub mod embeddings;
+mod endpoints;
 /// The Files and Uploads APIs, as [`norte_core::ProviderFiles`] infrastructure.
 pub mod files;
 mod function_definition;
 /// Helpers for reading and writing the wire bodies.
 pub mod presets;
+mod request_extensions;
 /// The Responses API, the primary surface.
 pub mod responses;
 mod stream_shared;

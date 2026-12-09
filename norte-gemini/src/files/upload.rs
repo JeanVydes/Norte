@@ -16,7 +16,7 @@ use norte_http::ported::{check_status, read_json};
 use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, VendorProfile};
 
 /// A started upload: where to send the bytes, and what was announced.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct UploadProtocol {
     /// The session `URL` the API answered with.
     pub url: String,
@@ -26,14 +26,24 @@ pub struct UploadProtocol {
     pub content_type: String,
 }
 
+// The session URL may itself authorize an upload; omit the entire location.
+impl std::fmt::Debug for UploadProtocol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadProtocol")
+            .field("content_length", &self.content_length)
+            .field("content_type", &self.content_type)
+            .finish_non_exhaustive()
+    }
+}
+
 impl UploadProtocol {
     /// Opens a resumable session for `request`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] when the source's length is unknown, and
-    /// the transport's error when the start request fails or its answer
-    /// carries no session `URL`.
+    /// Returns [`Error::InvalidInput`] for a source of unknown length, propagates
+    /// transport or provider failures, and returns [`Error::Codec`] if a successful
+    /// response does not contain a session `URL`.
     pub async fn start(
         profile: &VendorProfile,
         transport: &dyn HttpTransport,
@@ -70,7 +80,7 @@ impl UploadProtocol {
                 content_type.clone(),
             ),
         ])?;
-        let response = transport.send(request).await?;
+        let response = check_status(transport.send(request).await?).await?;
         let url = response
             .head
             .header("x-goog-upload-url")

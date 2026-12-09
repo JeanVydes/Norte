@@ -2,7 +2,7 @@
 //! one costs against the stream's budget.
 //!
 //! A partial is what the wire has sent so far for one index; it becomes a
-//! neutral [`Part`](norte_core::Part) only when it closes.
+//! neutral [`crate::Part`] only when it closes.
 
 use super::{CallId, Citation, MediaKind, MediaMetadata, MimeType, ReasoningVisibility};
 

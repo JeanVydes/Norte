@@ -2,8 +2,8 @@
 //!
 //! Bedrock serves many models behind one wire, so there is nothing per model
 //! here: a preset fixes the region's endpoint and an authentication, and the
-//! host chooses the model with a [`ModelRef`] and declares what it can do with
-//! [`Capabilities`]. Two authentications are presets of their own, because a
+//! host chooses the model with a [`norte_core::ModelRef`] and declares what it can do with
+//! [`norte_core::Capabilities`]. Two authentications are presets of their own, because a
 //! Bedrock API key and AWS credentials are different values, not a flag.
 
 use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};

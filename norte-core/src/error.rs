@@ -80,7 +80,7 @@ pub enum Error {
     /// An adapter does not offer the operation the caller asked for.
     ///
     /// It is the declared-capability refusal, not a provider failure: the
-    /// adapter's [`FileCapabilities`](crate::FileCapabilities) said it cannot do
+    /// adapter's [`crate::FileCapabilities`] said it cannot do
     /// this, so no request was sent.
     #[error("unsupported: {what} is not offered by {provider}")]
     Unsupported {

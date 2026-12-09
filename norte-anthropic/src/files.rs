@@ -2,7 +2,7 @@
 //!
 //! The Files API is not the Messages API: it has its own version header, its
 //! own metadata, and its own rule about what can be downloaded. The profile
-//! carries the `anthropic-version` the API requires; [`FILES_API_VERSION`] is
+//! carries the `anthropic-version` the API requires; [`crate::files::FILES_API_VERSION`] is
 //! the contract this adapter is written against, and a profile that names
 //! another version is a profile whose answers this adapter does not promise to
 //! read.

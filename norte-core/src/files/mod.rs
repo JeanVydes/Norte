@@ -5,12 +5,11 @@
 //! message, session or modality: a document for generation, an image for
 //! vision, a JSONL input for native batching, a fine-tuning dataset, a tool
 //! artifact. The port therefore speaks about files, not about media, and
-//! [`MediaAdapter`](crate::media_adapter::MediaAdapter) is one consumer of it.
+//! [`crate::media_adapter::MediaAdapter`] is one consumer of it.
 //!
-//! The pieces are split by question: [`reference`](mod@self::reference) is what addresses a file,
-//! [`metadata`] is what a provider says about it, [`capability`] is what an
-//! adapter can do, [`listing`] is how a collection is walked, [`transfer`] is
-//! how bytes are sent and read, and [`port`] is the trait that joins them.
+//! References identify remote objects; metadata describes them. Capabilities
+//! describe supported operations, and the provider port performs listing and
+//! byte transfers. See [`crate::files::ProviderFiles`].
 
 pub mod capability;
 pub mod listing;

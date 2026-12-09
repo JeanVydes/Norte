@@ -10,9 +10,8 @@
 //!
 //! OpenAI-compatible vendors — `OpenRouter` among them — need no preset: they
 //! differ from `OpenAI` only in base `URL` and credentials, which the host
-//! already expresses with a [`VendorProfile`] and the generic
-//! [`OpenAiChat::new`](crate::OpenAiChat::new) /
-//! [`OpenAiResponses::new`](crate::OpenAiResponses::new) constructors.
+//! already expresses with a [`norte_http::VendorProfile`] and the generic
+//! [`norte_http::WireAdapter::new`] constructor for either wire adapter.
 
 use norte_core::{Capabilities, EmbeddingCapabilities, ModelRef, ProviderId, Result, WireFamily};
 use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};

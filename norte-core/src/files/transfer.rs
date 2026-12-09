@@ -4,7 +4,7 @@
 //! a source and a stream rather than a `Vec<u8>`, and the bounded helpers are
 //! for the consumers that genuinely need it whole.
 //!
-//! [`PartReader`](crate::PartReader) cuts a source into parts for a transfer,
+//! [`crate::PartReader`] cuts a source into parts for a transfer,
 //! one part at a time.
 
 use crate::domain::media::MimeType;

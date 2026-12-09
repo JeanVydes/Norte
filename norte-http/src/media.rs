@@ -1,7 +1,7 @@
 //! The default media port: resolving stored media into wire form, and
 //! durable-izing what a model returned.
 //!
-//! It is one consumer of the provider-file capability ([`ProviderFiles`]),
+//! It is one consumer of the provider-file capability ([`norte_core::ProviderFiles`]),
 //! which it reaches through the shared transport: a URL is fetched with a
 //! plain `GET`, and a provider file is downloaded or re-uploaded through the
 //! attached file port. It owns no HTTP client of its own.

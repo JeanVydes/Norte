@@ -10,7 +10,7 @@
 //! from it), and keeping the two apart is what lets any AWS binary stream
 //! reuse it.
 //!
-//! The decoder is incremental, like [`SseDecoder`](crate::SseDecoder): bytes
+//! The decoder is incremental, like [`crate::SseDecoder`]: bytes
 //! arrive in arbitrary chunks, and a frame is decoded only once all of it is
 //! there. A frame that fails its checksum or its structure is a decode error,
 //! and the decoder never resynchronizes by scanning for the next frame: a

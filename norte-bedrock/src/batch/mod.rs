@@ -217,6 +217,10 @@ impl NativeBatch for BedrockBatch {
             .await?,
         )
     }
+}
+
+#[async_trait::async_trait]
+impl norte_core::batch::BatchControl for BedrockBatch {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         let result = self.job(
             self.read(self.resource(job, HttpMethod::Get, false)?)

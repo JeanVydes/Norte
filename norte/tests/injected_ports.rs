@@ -109,3 +109,9 @@ async fn one_caller_generates_an_image_on_json_and_multipart_wires() -> Result<(
 
 #[path = "injected_ports/batch_results.rs"]
 mod batch_results;
+
+#[path = "injected_ports/generation_edges.rs"]
+mod generation_edges;
+
+#[path = "injected_ports/batch_scope.rs"]
+mod batch_scope;

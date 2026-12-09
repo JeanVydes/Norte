@@ -9,23 +9,11 @@ use std::marker::PhantomData;
 #[async_trait::async_trait]
 pub trait BatchControl: Send + Sync {
     /// Read one job in the bound account and operation namespace.
-    async fn snapshot(&self, job: &JobRef) -> Result<BatchJob>;
+    async fn retrieve(&self, job: &JobRef) -> Result<BatchJob>;
     /// Request cancellation; this may not be a terminal response.
-    async fn request_cancel(&self, job: &JobRef) -> Result<BatchJob>;
+    async fn cancel(&self, job: &JobRef) -> Result<BatchJob>;
     /// List one page without implicit polling or auto-pagination.
-    async fn page_of_jobs(&self, after: Option<&str>, limit: u8) -> Result<BatchPage>;
-}
-#[async_trait::async_trait]
-impl<B: NativeBatch + ?Sized> BatchControl for B {
-    async fn snapshot(&self, job: &JobRef) -> Result<BatchJob> {
-        self.retrieve(job).await
-    }
-    async fn request_cancel(&self, job: &JobRef) -> Result<BatchJob> {
-        self.cancel(job).await
-    }
-    async fn page_of_jobs(&self, after: Option<&str>, limit: u8) -> Result<BatchPage> {
-        self.list(after, limit).await
-    }
+    async fn list(&self, after: Option<&str>, limit: u8) -> Result<BatchPage>;
 }
 /// A port accepting a host-chosen neutral input. Protocol-only options (a
 /// named job, target operation, manifest role or output prefix) are bound
@@ -59,6 +47,10 @@ where
     async fn submit(&self, input: I) -> Result<BatchJob> {
         self.inner.submit((self.prepare)(input)?).await
     }
+}
+
+#[async_trait::async_trait]
+impl<B: BatchControl, F: Send + Sync, I> BatchControl for BoundBatch<B, F, I> {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         self.inner.retrieve(job).await
     }

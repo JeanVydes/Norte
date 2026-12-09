@@ -1,4 +1,5 @@
 //! Recorded native batch and input-count contracts: no provider credentials or traffic.
+use norte_core::batch::BatchControl as _;
 use norte_core::{
     Capabilities, Message, ModelRef, ModelRequest, ProviderFileRef, Result,
     batch::{ItemOutcome, NativeBatch},

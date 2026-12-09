@@ -1,4 +1,5 @@
 //! Native long-running batch and structured Gemini count on a local fixture.
+use norte_core::batch::BatchControl as _;
 use norte_core::{
     Capabilities, Message, ModelRef, ModelRequest, Result,
     batch::{BatchItem, ItemId, ItemOutcome, NativeBatch},

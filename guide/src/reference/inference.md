@@ -14,6 +14,36 @@ The existing wire owner owns each native codec. Voyage’s file rows contain a r
 
 A host can expose `&dyn NativeBatch<Input = Vec<BatchItem>>` over both inline Messages and an explicitly named Gemini submission by binding its name once with `bind_batch_input`. Use `&dyn BatchControl` to manage stored refs across all job inputs; S3 storage roles and file materialization are never synthesized. See [the compiled integration examples](https://github.com/JeanVydes/Norte/tree/main/norte/tests/) for exact provider-blind calls.
 
+## Which API should the caller receive?
+
+Choose the operation by the result the application actually needs. The table below is an API guide, not another provider matrix: the [protocol fixtures](#protocol-coverage) show where particular wires implement each contract.
+
+| Task | Input → output | What not to assume |
+| --- | --- | --- |
+| Generate or continue a turn | `Model::stream`: a structured `ModelRequest` → stream of typed events | Text deltas, tool requests, refusals and usage are different events. A tool request does not execute anything. |
+| Embed or rerank | `EmbeddingModel`: inputs → indexed vectors. `Reranker`: query + candidates → ranked original indices and native scores | A vector is not a rank; neither port chooses the host's retrieval policy. |
+| Count input tokens | `TokenCounter`: the structured request for its bound model → native input count | Not output tokens, usage from a generated answer, a bill, or a tokenizer estimate. Preserve prompt conditioning when counting. |
+| Classify, moderate or decide | `Classifier`: text/chat samples → native target scores. `Moderator`: samples or joint parts → assessments. `DecisionModel`: evidence + named questions → answers or blocked outcome | A missing overall moderation verdict is not `false`. A classifier score is not necessarily a probability or a policy action. |
+| Generate or edit images | `ImageGenerator`: prompt + rendering options → images. `ImageEditor`: source image(s), edit instructions and optional mask → images | Accepting text-to-image does not establish edit or mask support, or make every media source acceptable. |
+| Recognize or synthesize speech | `SpeechRecognizer`: audio → transcript; optional translation/timings depend on the wire. `SpeechSynthesizer` or `SpeechStream`: text + voice → complete artifact or bounded byte stream | Original audio, translated text and synthesized speech are different outputs; missing word timings are not zero-length timings. |
+| Generate sounds or music | `SoundGenerator` or `MusicGenerator`: sound prompt or music request → generated audio | These are not speech synthesis and do not imply live playback. |
+| Generate or extend a video | `VideoJobs`: prompt + text, first-frame or extension conditioning → job snapshot; retrieve later | Editing here means a supported clip extension, not arbitrary video editing. |
+| Submit native batch work | `NativeBatch`: wire-appropriate materialized input → job; `BatchControl`: scoped job reference → status or lifecycle action | No SDK polling loop is implied. An individual row can fail even when the job finishes. |
+| Hold a duplex session | `RealtimeConnector`: bounded session config → one receiving owner plus a sending capability | A successful local send is not a delivery receipt. No built-in browser WebRTC fallback. |
+
+Discovery and Files are supporting APIs, not inference models. `WireAdapter::list_models` returns a page of provider-reported model information, not proof a model supports a particular operation. `ProviderFiles` uploads, lists, retrieves, downloads or deletes only the file resources and actions its implementation supports; a remote reference is neither its bytes nor permission to read them.
+
+### Run two real requests without a provider account
+
+From the checkout root, use the standalone cookbook manifest (it is not a root workspace member):
+
+```sh
+NORTE_MODEL=demo-id cargo run --offline --manifest-path examples/cookbook/Cargo.toml --example token_count
+NORTE_MODEL=demo-id cargo run --offline --manifest-path examples/cookbook/Cargo.toml --example moderation
+```
+
+Both recipes start their own loopback peer, and both accept the host's model ID. The [count recipe](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/examples/token_count.rs) sends a system message and a user message, then prints the count supplied by the fixture (27). The [moderation recipe](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/examples/moderation.rs) uses a category-only compatible wire: the category verdict is `false`, while the overall verdict is absent. These are real HTTP exchanges with scripted responses, not measurements of a provider. `--offline` requires a pre-populated Cargo dependency cache.
+
 ## Protocol coverage
 
 Each row links to the actual local contract tests. These are **not** cloud certification, service availability, credential checks or a list of supported commercial models. See the [inference contract checks](inference-conformance.md) for exact caller-visible guarantees, measurements and intentionally unverified behavior. Crate docs describe individual protocol restrictions.
@@ -61,7 +91,9 @@ Generation, streaming generation, discovery, embeddings and Files remain indepen
 | Realtime bidirectional inference | Native WebSocket with bounded ingress/egress | No built-in browser WebSocket or WebRTC adapter | No built-in duplex transport |
 | Long-running remote work | Host polls and persists handles | A page is not a durable scheduler | The host supplies lifecycle and scheduling |
 
-Run `python3 scripts/check-wasi-ranking.py` with Wasmtime installed and `bash scripts/check-wasm.sh` with Chrome/Chromedriver. The indexed JSON ranking fixture executes through browser Fetch in Chrome and through Preview 2 wasi:http in Wasmtime against a loopback server. Those two checks are evidence for that request shape, not blanket certification. Compilation alone is not a runtime test. Local native fixtures exercise the implemented calls; a browser transport test does not certify each provider's CORS policy. Do not embed a secret in an untrusted client. Browser Fetch does not implement per-call transport deadlines; use host cancellation. Tests never provision services or send paid inference requests.
+**What actually runs:** [the Chrome transport test](https://github.com/JeanVydes/Norte/blob/main/norte-http/tests/fetch_transport.rs) streams a real HTTP GET from the loopback test runner, then uses instrumented browser responses for fault and cancellation cases. The separate [Chrome ranking test](https://github.com/JeanVydes/Norte/blob/main/norte-voyage/tests/browser.rs) replaces one `window.fetch` route and checks the actual browser Request and Response; it does **not** send that ranking POST over the network. [The WASI ranking fixture](https://github.com/JeanVydes/Norte/blob/main/scripts/check-wasi-ranking.py) runs a Wasmtime component with outgoing HTTP to an actual loopback server and checks the received path and JSON. None certifies production CORS, credentials, provider inference, or a different operation.
+
+To reproduce the runtime probes, run `bash scripts/check-wasm.sh` (Chrome/Chromedriver; the script may install missing toolchain components) and `python3 scripts/check-wasi-ranking.py` (Wasmtime, the Preview 2 target and cached Cargo dependencies). A successful cross-target build alone is not a runtime test. Do not embed host secrets in browser clients. Browser Fetch does not implement per-call transport deadlines; use host cancellation.
 
 ## Migration
 

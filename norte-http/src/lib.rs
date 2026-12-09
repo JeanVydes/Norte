@@ -14,6 +14,8 @@ pub mod aws;
 pub mod client;
 /// The transport a host gets when it names none, chosen per target.
 mod default;
+#[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
+pub mod duplex;
 mod ending;
 mod event;
 /// The AWS `EventStream` framing: binary frames of headers and a payload.

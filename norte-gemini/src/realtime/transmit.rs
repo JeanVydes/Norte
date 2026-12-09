@@ -33,10 +33,10 @@ struct Blob {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Responses {
-    function_responses: [Response; 1],
+    function_responses: [ToolReply; 1],
 }
 #[derive(Serialize)]
-struct Response {
+struct ToolReply {
     id: String,
     name: String,
     response: serde_json::Map<String, Value>,
@@ -174,7 +174,7 @@ pub(super) fn command(
             name,
             result: Value::Object(response),
         } => Frame::ToolResponse(Responses {
-            function_responses: [Response {
+            function_responses: [ToolReply {
                 id: call_id,
                 name: name.to_string(),
                 response,

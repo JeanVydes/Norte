@@ -19,6 +19,18 @@ struct Voyage {
     error_file_id: Option<String>,
 }
 
+#[derive(serde::Serialize)]
+struct Params<'a> {
+    model: &'a str,
+}
+#[derive(serde::Serialize)]
+struct CreateJob<'a> {
+    request_params: Params<'a>,
+    completion_window: &'a str,
+    endpoint: &'a str,
+    input_file_id: String,
+}
+
 /// Native file-backed job wire.
 pub struct Batches;
 impl FileProtocol for Batches {
@@ -32,18 +44,7 @@ impl FileProtocol for Batches {
             FileOperation::Rerank => "/v1/rerank",
             _ => return Err(owner.unavailable()),
         };
-        #[derive(serde::Serialize)]
-        struct Params<'a> {
-            model: &'a str,
-        }
-        #[derive(serde::Serialize)]
-        struct Request<'a> {
-            request_params: Params<'a>,
-            completion_window: &'a str,
-            endpoint: &'a str,
-            input_file_id: String,
-        }
-        owner.submission(&Request {
+        owner.submission(&CreateJob {
             request_params: Params {
                 model: owner.model().model.as_str(),
             },
@@ -53,7 +54,7 @@ impl FileProtocol for Batches {
         })
     }
     fn snapshot(&self, bytes: &[u8]) -> Result<Snapshot> {
-        snapshot(serde_json::from_slice(bytes)?)
+        Ok(snapshot(serde_json::from_slice(bytes)?))
     }
     fn page_query(&self, after: Option<&str>, limit: u8) -> Result<Vec<(&'static str, String)>> {
         let mut pairs = vec![("limit", limit.to_string())];
@@ -80,7 +81,7 @@ impl FileProtocol for Batches {
             has_more,
             last_id,
         } = serde_json::from_slice(bytes)?;
-        let rows = data.into_iter().map(snapshot).collect::<Result<Vec<_>>>()?;
+        let rows = data.into_iter().map(snapshot).collect::<Vec<_>>();
         let next = if has_more.unwrap_or(rows.len() == usize::from(limit)) {
             let id = last_id
                 .or_else(|| rows.last().map(|r| r.id.clone()))
@@ -97,7 +98,7 @@ impl FileProtocol for Batches {
 mod records;
 pub use records::decode_record;
 
-fn snapshot(v: Voyage) -> Result<Snapshot> {
+fn snapshot(v: Voyage) -> Snapshot {
     let phase = match v.status.as_str() {
         "validating" => JobPhase::Queued,
         "in_progress" | "finalizing" | "partial_finalizing" => JobPhase::Running,
@@ -109,7 +110,7 @@ fn snapshot(v: Voyage) -> Result<Snapshot> {
         _ => JobPhase::Other(v.status.clone()),
     };
     let c = v.request_counts.unwrap_or_default();
-    Ok(Snapshot {
+    Snapshot {
         id: v.id,
         status: v.status,
         phase,
@@ -121,5 +122,5 @@ fn snapshot(v: Voyage) -> Result<Snapshot> {
         },
         output: v.output_file_id,
         errors: v.error_file_id,
-    })
+    }
 }

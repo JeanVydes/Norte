@@ -35,7 +35,7 @@ pub(super) fn encode<'a>(b: &JsonBinding, q: &'a Question) -> Result<NativeQuest
     Ok(match &q.kind {
         QuestionKind::Predicate { positive, negative } => NativeQuestion::Noul {
             instructions,
-            criteria: (positive.is_some() || negative.is_some()).then(|| Binary {
+            criteria: (positive.is_some() || negative.is_some()).then_some(Binary {
                 positive: positive.as_deref(),
                 negative: negative.as_deref(),
             }),

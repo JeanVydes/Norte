@@ -78,14 +78,14 @@ impl Decoder {
     }
 
     fn decode(&mut self, data: &str) -> Result<Vec<StreamEvent>> {
-        if data == "[DONE]" {
-            return Ok(Vec::new());
-        }
         #[derive(serde::Deserialize)]
         struct Chunk {
             error: Option<values::RpcError>,
             #[serde(flatten)]
             generated: Generated,
+        }
+        if data == "[DONE]" {
+            return Ok(Vec::new());
         }
         let Chunk { error, generated } = serde_json::from_str(data)?;
         if let Some(error) = error {

@@ -70,7 +70,7 @@ struct Problem {
 struct Response {
     id: Option<String>,
     status: String,
-    usage: Option<Tokens>,
+    usage: Option<UsageReport>,
     status_details: Option<StatusDetail>,
 }
 #[derive(Serialize, Deserialize)]
@@ -100,7 +100,7 @@ struct DetailEvent {
     status_details: StatusDetail,
 }
 #[derive(Deserialize)]
-struct Tokens {
+struct UsageReport {
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     #[serde(flatten)]

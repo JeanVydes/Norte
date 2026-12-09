@@ -21,9 +21,12 @@ pub(super) struct Metadata {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Stats {
-    pub request_count: Option<Count>,
-    pub successful_request_count: Option<Count>,
-    pub failed_request_count: Option<Count>,
+    #[serde(rename = "requestCount")]
+    pub total: Option<Count>,
+    #[serde(rename = "successfulRequestCount")]
+    pub succeeded: Option<Count>,
+    #[serde(rename = "failedRequestCount")]
+    pub failed: Option<Count>,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]

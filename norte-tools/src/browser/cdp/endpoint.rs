@@ -55,7 +55,7 @@ pub(super) async fn call(
         .send(request)
         .await
         .map_err(|error| tool_fail(format!("Cannot {what}: {error}")))?;
-    if !(200..300).contains(&response.head.status) {
+    if !response.head.is_success() {
         return Err(tool_fail(format!(
             "{} failed with status {}",
             what, response.head.status

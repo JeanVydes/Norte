@@ -13,16 +13,21 @@
 use std::pin::Pin;
 
 use bytes::Bytes;
-use futures_core::stream::Stream;
 use norte_core::Result;
+use norte_types::Headers;
 
-use crate::vendor::VendorProfile;
+mod request;
+
+pub use request::HttpRequest;
 
 /// One field of a `multipart/form-data` body.
 ///
 /// The transport builds the body so an adapter that uploads a file — the
 /// `OpenAI` Files API, say — does not have to spell out boundaries or headers.
-#[derive(Clone, Debug)]
+///
+/// It derives neither `Clone` nor `Debug`: a streamed field holds a stream,
+/// which can be consumed once and has no printable form, and a file's bytes are
+/// content that must not reach a log.
 pub enum MultipartField {
     /// A plain text field.
     Text {
@@ -49,6 +54,21 @@ pub enum MultipartField {
         /// The bytes.
         bytes: Vec<u8>,
     },
+    /// A binary file field whose bytes are produced as the body is written.
+    ///
+    /// It is how a large upload stays bounded: the transport pulls one chunk
+    /// at a time instead of holding the whole file. A transport that cannot
+    /// stream a request body refuses it rather than buffering it silently.
+    StreamedFile {
+        /// The field name.
+        name: String,
+        /// The filename the vendor records.
+        filename: String,
+        /// The part's media type.
+        mime: String,
+        /// The bytes, chunk by chunk.
+        bytes: BodyStream,
+    },
 }
 
 /// The `HTTP` methods a provider API uses.
@@ -67,7 +87,10 @@ pub enum HttpMethod {
 }
 
 /// What a request carries.
-#[derive(Clone, Debug, Default)]
+///
+/// It is not `Clone`: a streamed body can be sent once, and pretending otherwise
+/// would promise a replay the bytes may not allow.
+#[derive(Default)]
 pub enum Body {
     /// Nothing: a `GET`, or a `POST` whose parameters are all in the path.
     #[default]
@@ -79,57 +102,22 @@ pub enum Body {
         /// The bytes.
         bytes: Bytes,
     },
+    /// Raw bytes produced as they are sent, with the media type they are and
+    /// the length when the producer knows it.
+    ///
+    /// A transport that cannot stream a request body refuses it; the length,
+    /// when known, is what lets a transport state it up front instead of
+    /// buffering to find out.
+    Stream {
+        /// The media type of the body.
+        content_type: String,
+        /// The bytes, chunk by chunk.
+        bytes: BodyStream,
+        /// The total length, when the producer knows it without consuming.
+        content_length: Option<u64>,
+    },
     /// A `multipart/form-data` body, which the transport assembles.
     Multipart(Vec<MultipartField>),
-}
-
-/// A request as the transport receives it: where it goes, how it is
-/// authenticated, and what it carries.
-///
-/// The profile travels with the request because authentication is the vendor's,
-/// not the adapter's: the transport applies the scheme and the extra headers.
-#[derive(Clone, Debug)]
-pub struct HttpRequest {
-    /// The vendor to reach.
-    pub profile: VendorProfile,
-    /// The method.
-    pub method: HttpMethod,
-    /// The path, joined onto the profile's base `URL`.
-    pub path: String,
-    /// What the request carries.
-    pub body: Body,
-    /// What the caller accepts back.
-    pub accept: String,
-    /// How long the caller is willing to wait for the response, when it said.
-    ///
-    /// A transport that can bound the wait uses it (a `WASI` host's own
-    /// timeout options, say); one that cannot leaves it to its runtime.
-    pub timeout: Option<std::time::Duration>,
-}
-
-impl HttpRequest {
-    /// A `JSON` `POST` of `body` to `path`.
-    #[must_use]
-    pub fn post_json(profile: &VendorProfile, path: &str, body: &serde_json::Value) -> Self {
-        Self {
-            profile: profile.clone(),
-            method: HttpMethod::Post,
-            path: path.to_owned(),
-            body: Body::Bytes {
-                content_type: "application/json".to_owned(),
-                bytes: Bytes::from(body.to_string()),
-            },
-            accept: "application/json".to_owned(),
-            timeout: None,
-        }
-    }
-
-    /// Bounds how long the response may take.
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
-        self.timeout = Some(timeout);
-        self
-    }
 }
 
 /// The response head, before its body is read.
@@ -141,6 +129,10 @@ pub struct HttpHead {
     pub request_id: Option<String>,
     /// How many connection retries preceded this response.
     pub retry_count: u32,
+    /// Every header the response carried, case-insensitive, repeats kept.
+    ///
+    /// Values are not printed by `Debug`: a response can carry a signed URL.
+    pub headers: Headers,
 }
 
 impl HttpHead {
@@ -149,10 +141,20 @@ impl HttpHead {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
+
+    /// The first value of `name`, whatever its case.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name)
+    }
 }
 
 /// A response body as it arrives.
-pub type BodyStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send + 'static>>;
+///
+/// It is the shared byte stream with this crate's error: the transport and the
+/// provider-file port move the same type, so a file download is an HTTP body
+/// and not a second system of streams.
+pub type BodyStream = norte_types::ByteStream<norte_core::Error>;
 
 /// A response: its head, and its body still streaming.
 pub struct HttpResponse {

@@ -21,6 +21,7 @@ media = ["dep:image"]
 [dependencies]
 norte-macros = { workspace = true }
 norte-types = { workspace = true }
+bytes = { workspace = true }
 image = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

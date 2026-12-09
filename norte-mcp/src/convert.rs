@@ -111,9 +111,10 @@ fn media_to_content(media: MediaPart) -> ContentBlock {
         }
         MediaSource::Url(url) => ContentBlock::resource_link(url, media.mime.as_str()),
         MediaSource::Blob(id) => ContentBlock::text(format!("[blob {id} ({})]", media.mime)),
-        MediaSource::ProviderFile(file) => {
-            ContentBlock::text(format!("[provider file {} ({})]", file.file_id, media.mime))
-        }
+        MediaSource::ProviderFile(file) => ContentBlock::text(format!(
+            "[provider file {} ({})]",
+            file.reference.id, media.mime
+        )),
         other => ContentBlock::text(format!("[media {other:?}]")),
     }
 }

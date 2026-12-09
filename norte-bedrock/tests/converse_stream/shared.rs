@@ -47,6 +47,7 @@ pub(super) fn response(frames: &[&str]) -> Result<HttpResponse> {
             status: 200,
             request_id: Some("req-1".to_owned()),
             retry_count: 0,
+            headers: norte_http::Headers::new(),
         },
         body: norte_http::ported::body_of(body),
     })
@@ -103,6 +104,7 @@ pub(super) async fn decoded_with(
                 status: 200,
                 request_id: Some("req-1".to_owned()),
                 retry_count: 0,
+                headers: norte_http::Headers::new(),
             },
             body: norte_http::ported::body_of(bytes),
         },

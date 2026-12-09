@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use crate::codec;
 use crate::error::{Error, Result};
-use crate::id::{BlobId, ProviderId};
+use crate::files::ProviderFileRef;
+use crate::id::BlobId;
 
 /// The four media part families the domain models explicitly. Anything else is
 /// expected to travel as an extension part.
@@ -95,15 +96,18 @@ impl<'de> Deserialize<'de> for MimeType {
     }
 }
 
-/// A vendor-hosted file reference. Expired references are re-uploaded from the
-/// blob store by the engine when the blob is still available (FR-PART-4).
+/// A provider file as media keeps it: where the remote file is, and what
+/// media needs to keep working after it expires.
+///
+/// The remote identity itself is [`ProviderFileRef`], which is shared with the
+/// provider-file capability; the expiration and the fallback bytes are media's
+/// own business, because only media decides when to revive a reference.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderFileRef {
-    /// The provider that holds the file.
-    pub provider: ProviderId,
-    /// The provider's id for the file.
-    pub file_id: String,
+pub struct MediaFile {
+    /// The remote file it points at.
+    pub reference: ProviderFileRef,
     /// When the reference stops being usable, where the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<DateTime<Utc>>,
     /// Durable fallback for the file's bytes, so an expired reference can be
     /// revived without the vendor (FR-PART-4). Absent means the bytes are gone.
@@ -111,7 +115,7 @@ pub struct ProviderFileRef {
     pub blob: Option<BlobId>,
 }
 
-impl ProviderFileRef {
+impl MediaFile {
     /// Whether the reference has expired at `now`.
     #[must_use]
     pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
@@ -137,7 +141,7 @@ pub enum MediaSource {
     /// A URL the provider fetches itself.
     Url(String),
     /// A file the provider already holds.
-    ProviderFile(ProviderFileRef),
+    ProviderFile(MediaFile),
     /// The bytes themselves, base64 in JSON.
     #[serde(with = "codec::bytes_base64")]
     Inline(Vec<u8>),
@@ -208,6 +212,7 @@ mod tests {
     use crate::domain::message::Message;
     use crate::domain::part::Part;
     use crate::domain::role::Role;
+    use crate::id::ProviderId;
 
     #[test]
     fn mime_types_are_validated() {
@@ -234,9 +239,11 @@ mod tests {
             MediaSource::Inline(b"\x89PNG\r\n\x1a\n".to_vec()),
             MediaSource::Blob(BlobId::of(b"bytes")),
             MediaSource::Url("https://example.test/a.png".to_owned()),
-            MediaSource::ProviderFile(ProviderFileRef {
-                provider: ProviderId::new("openai").expect("provider"),
-                file_id: "file-1".to_owned(),
+            MediaSource::ProviderFile(MediaFile {
+                reference: ProviderFileRef::new(
+                    ProviderId::new("openai").expect("provider"),
+                    "file-1",
+                ),
                 expires_at: None,
                 blob: Some(BlobId::of(b"bytes")),
             }),

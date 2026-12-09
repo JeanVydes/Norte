@@ -36,6 +36,7 @@ impl HttpTransport for Recorded {
                     status: 200,
                     request_id: Some("req-1".to_owned()),
                     retry_count: 0,
+                    headers: norte_types::Headers::new(),
                 },
                 body: Box::pin(futures_util::stream::once(async move {
                     Ok(answer.as_bytes().to_vec().into())

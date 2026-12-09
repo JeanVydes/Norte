@@ -31,11 +31,35 @@ pub enum Answer {
     Failure(&'static str),
 }
 
+/// What the transport recorded of one request.
+///
+/// A request is not `Clone`, because its body may be a stream that can be sent
+/// once, so the parts a test checks are kept instead of the whole request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// The path it was sent to.
+    pub path: String,
+    /// What it accepted back.
+    pub accept: String,
+    /// The profile's headers, as they were when it was sent.
+    pub profile_headers: std::collections::BTreeMap<String, String>,
+}
+
+impl From<&HttpRequest> for Recorded {
+    fn from(request: &HttpRequest) -> Self {
+        Self {
+            path: request.path.clone(),
+            accept: request.accept.clone(),
+            profile_headers: request.profile.headers.clone(),
+        }
+    }
+}
+
 /// A transport that answers with one script and records what it was sent.
 #[derive(Clone)]
 pub struct ScriptedTransport {
     answer: Answer,
-    pub sent: Arc<Mutex<Vec<HttpRequest>>>,
+    pub sent: Arc<Mutex<Vec<Recorded>>>,
 }
 
 impl ScriptedTransport {
@@ -54,6 +78,7 @@ impl ScriptedTransport {
                 status: 200,
                 request_id: Some("req-42".to_owned()),
                 retry_count: 1,
+                headers: norte_http::Headers::new(),
             },
             chunks: chunks
                 .iter()
@@ -67,7 +92,7 @@ impl ScriptedTransport {
         dead_code,
         reason = "every test binary includes this module; only some read the requests"
     )]
-    pub fn requests(&self) -> Vec<HttpRequest> {
+    pub fn requests(&self) -> Vec<Recorded> {
         self.sent
             .lock()
             .map(|sent| sent.clone())
@@ -78,7 +103,7 @@ impl ScriptedTransport {
 impl HttpTransport for ScriptedTransport {
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
         if let Ok(mut sent) = self.sent.lock() {
-            sent.push(request);
+            sent.push(Recorded::from(&request));
         }
         let answer = self.answer.clone();
         Box::pin(async move {
@@ -133,6 +158,7 @@ pub fn request() -> Result<HttpRequest> {
             bytes: Bytes::from_static(b"{\"a\":1}"),
         },
         accept: "application/json".to_owned(),
+        headers: norte_http::Headers::new(),
         timeout: None,
     })
 }

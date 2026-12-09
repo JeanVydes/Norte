@@ -1,0 +1,210 @@
+//! Fakes and builders shared by the media tests.
+//!
+//! A blob store in memory, a provider-file port that counts its uploads, a
+//! transport that never reaches the network, and the media parts the tests
+//! build from them.
+
+use std::sync::{Arc, Mutex};
+
+use crate::port::{HttpRequest, HttpTransport, TransportFuture};
+use crate::{HttpMedia, VendorProfile};
+use chrono::{DateTime, Utc};
+use norte_core::{
+    BlobId, BlobStore, Error, FileCapabilities, FileDeleteResult, FileDownload, FileListRequest,
+    FileMetadata, FileOperation, FilePage, FileUploadRequest, MediaFile, MediaKind, MediaPart,
+    MediaSource, MimeType, ProviderFileRef, ProviderFiles, Result,
+};
+
+use super::*;
+
+#[derive(Default)]
+pub struct MemoryBlobs {
+    inner: Mutex<BTreeMap<BlobId, Vec<u8>>>,
+}
+
+#[async_trait::async_trait]
+impl BlobStore for MemoryBlobs {
+    async fn put(&self, bytes: &[u8]) -> Result<BlobId> {
+        let id = BlobId::of(bytes);
+        self.inner.lock().expect("lock").insert(id, bytes.to_vec());
+        Ok(id)
+    }
+
+    async fn get(&self, id: BlobId) -> Result<Vec<u8>> {
+        self.inner
+            .lock()
+            .expect("lock")
+            .get(&id)
+            .cloned()
+            .ok_or(Error::BlobNotFound(id))
+    }
+
+    async fn contains(&self, id: BlobId) -> Result<bool> {
+        Ok(self.inner.lock().expect("lock").contains_key(&id))
+    }
+}
+
+pub fn provider() -> norte_core::ProviderId {
+    norte_core::ProviderId::new("test").expect("provider")
+}
+
+/// A port that counts its uploads and hands out a new id for each.
+pub struct FakeFiles {
+    bytes: Vec<u8>,
+    uploads: Mutex<u32>,
+    capabilities: FileCapabilities,
+}
+
+impl FakeFiles {
+    pub fn new(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.to_vec(),
+            uploads: Mutex::new(0),
+            capabilities: FileCapabilities::new()
+                .with_operation(FileOperation::Upload)
+                .with_operation(FileOperation::Download),
+        }
+    }
+
+    pub fn uploads(&self) -> u32 {
+        *self.uploads.lock().expect("lock")
+    }
+}
+
+#[async_trait::async_trait]
+impl ProviderFiles for FakeFiles {
+    fn capabilities(&self) -> &FileCapabilities {
+        &self.capabilities
+    }
+
+    async fn download(&self, _reference: &ProviderFileRef) -> Result<FileDownload> {
+        Ok(FileDownload {
+            body: Box::pin(futures_util::stream::iter(vec![Ok(bytes::Bytes::from(
+                self.bytes.clone(),
+            ))])),
+            content_length: None,
+            mime: None,
+            headers: norte_types::Headers::new(),
+        })
+    }
+
+    async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
+        let mut uploads = self.uploads.lock().expect("lock");
+        *uploads = uploads.saturating_add(1);
+        let reference = ProviderFileRef::new(provider(), format!("uploaded-{}", *uploads));
+        let mut metadata = FileMetadata::new(reference);
+        metadata.size_bytes = request.source.len();
+        Ok(metadata)
+    }
+
+    async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
+        Ok(FileMetadata::new(reference.clone()))
+    }
+
+    async fn list(&self, _request: FileListRequest) -> Result<FilePage> {
+        Ok(FilePage::default())
+    }
+
+    async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
+        Ok(FileDeleteResult::new(reference.clone(), true))
+    }
+}
+
+/// Keeps the requests it received, to check what a revival sends.
+#[derive(Default)]
+pub struct RecordingFiles {
+    pub requests: Mutex<Vec<FileUploadRequest>>,
+}
+
+#[async_trait::async_trait]
+impl ProviderFiles for RecordingFiles {
+    fn capabilities(&self) -> &FileCapabilities {
+        static CAPABILITIES: std::sync::OnceLock<FileCapabilities> = std::sync::OnceLock::new();
+        CAPABILITIES.get_or_init(|| {
+            FileCapabilities::new()
+                .with_operation(FileOperation::Upload)
+                .with_operation(FileOperation::Download)
+        })
+    }
+
+    async fn download(&self, _reference: &ProviderFileRef) -> Result<FileDownload> {
+        Err(Error::Unsupported {
+            what: "download".to_owned(),
+            provider: provider(),
+        })
+    }
+
+    async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
+        let reference = ProviderFileRef::new(
+            provider(),
+            format!("uploaded-{}", self.requests.lock().expect("lock").len() + 1),
+        );
+        self.requests.lock().expect("lock").push(request);
+        Ok(FileMetadata::new(reference))
+    }
+
+    async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
+        Ok(FileMetadata::new(reference.clone()))
+    }
+
+    async fn list(&self, _request: FileListRequest) -> Result<FilePage> {
+        Ok(FilePage::default())
+    }
+
+    async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
+        Ok(FileDeleteResult::new(reference.clone(), true))
+    }
+}
+
+/// A transport that never reaches the network: every call is a failure the
+/// test would see.
+pub struct NoTransport;
+
+impl HttpTransport for NoTransport {
+    fn send(&self, _request: HttpRequest) -> TransportFuture<'_> {
+        Box::pin(async {
+            Err(Error::provider(norte_core::ProviderError::new(
+                norte_core::ProviderErrorKind::Transport,
+                "no network in this test",
+            )))
+        })
+    }
+}
+
+pub fn media() -> HttpMedia {
+    let profile = VendorProfile::new(
+        provider(),
+        norte_core::WireFamily::new("test.wire").expect("wire"),
+        "https://example.test",
+    )
+    .expect("profile");
+    HttpMedia::new(Arc::new(NoTransport), &profile).expect("media")
+}
+
+pub fn mime() -> MimeType {
+    MimeType::new("application/pdf").expect("mime")
+}
+
+pub fn media_file(id: &str, expires_at: Option<DateTime<Utc>>, blob: Option<BlobId>) -> MediaFile {
+    MediaFile {
+        reference: ProviderFileRef::new(provider(), id),
+        expires_at,
+        blob,
+    }
+}
+
+pub fn provider_file(
+    id: &str,
+    expires_at: Option<DateTime<Utc>>,
+    blob: Option<BlobId>,
+) -> MediaPart {
+    MediaPart::new(
+        MediaKind::Document,
+        MediaSource::ProviderFile(media_file(id, expires_at, blob)),
+        mime(),
+    )
+}
+
+pub fn expired() -> DateTime<Utc> {
+    DateTime::from_timestamp(0, 0).expect("timestamp")
+}

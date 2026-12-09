@@ -125,6 +125,25 @@ impl VendorProfile {
         self
     }
 
+    /// A profile that names nobody and carries no credential, for a request to
+    /// a host the configuration does not own.
+    ///
+    /// A `URL` from a model answer or from a provider's transfer response is
+    /// not the configured provider's: sending it the API key would hand the
+    /// credential to whatever host the string names. The wire family is kept so
+    /// the transport still knows which protocol it speaks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidInput`] when `base_url` is not a valid absolute
+    /// `URL` or the provider id cannot be built.
+    pub fn unauthenticated(wire: WireFamily, base_url: &Url) -> Result<Self> {
+        let mut profile = Self::new(ProviderId::new("anonymous")?, wire, base_url.as_str())?;
+        profile.auth = AuthScheme::None;
+        profile.headers.clear();
+        Ok(profile)
+    }
+
     /// Adds one header attached to every request.
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {

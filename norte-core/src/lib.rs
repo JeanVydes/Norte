@@ -15,6 +15,8 @@ pub mod domain;
 pub mod embedding;
 /// The error type and its variants.
 pub mod error;
+/// The provider-file capability: remote files managed by a provider's API.
+pub mod files;
 /// Typed identifiers, digests and wire families.
 pub mod id;
 /// The layer trait that wraps one model call.
@@ -49,9 +51,7 @@ pub use domain::continuity::{
     ContinuityFragment, ContinuityScope, ContinuitySemantics, ContinuityToken, ReplayDecision,
 };
 pub use domain::logprob::{LogprobAlternative, LogprobValue, TokenLogprob};
-pub use domain::media::{
-    MediaKind, MediaMetadata, MediaPart, MediaSource, MimeType, ProviderFileRef,
-};
+pub use domain::media::{MediaFile, MediaKind, MediaMetadata, MediaPart, MediaSource, MimeType};
 pub use domain::message::{
     CacheClass, FinishReason, Message, MessageOrigin, MessageStatus, Usage, VendorUsage,
 };
@@ -67,6 +67,13 @@ pub use embedding::{
     EmbeddingResponse, EmbeddingUsage, EncodingFormat,
 };
 pub use error::{Error, ProviderError, ProviderErrorKind, Result};
+pub use files::PartReader;
+pub use files::port::ProviderFiles;
+pub use files::{
+    ChecksumAlgorithm, FileCapabilities, FileChecksum, FileCursor, FileDeleteResult, FileDownload,
+    FileExpiration, FileListRequest, FileMetadata, FileOperation, FileOrigin, FilePage, FileSource,
+    FileState, FileUploadRequest, ProviderFileRef, UploadMode, reported_digest,
+};
 pub use id::{
     BlobId, CallId, Digest, GenerationId, ModelId, ModelRef, NodeId, ProviderId, SessionId,
     ToolName, VendorExtensionKey, WireFamily,
@@ -75,7 +82,7 @@ pub use layer::{
     Continuation, Layer, LayerContext, LayerStack, ModelContinuation, ShortCircuitReason,
     synthetic_stream,
 };
-pub use media_adapter::{MediaAdapter, ProviderFiles};
+pub use media_adapter::MediaAdapter;
 #[cfg(feature = "media")]
 pub use media_image::{ImageOutput, ImagePreprocessor};
 pub use model::{

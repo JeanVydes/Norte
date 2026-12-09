@@ -4,7 +4,6 @@
 /// Continuity interpreted by the Anthropic adapter.
 pub mod continuity;
 /// The Files API, as a [`norte_core::ProviderFiles`] port.
-#[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 /// Helpers for reading and writing the wire bodies.
 pub mod json;
@@ -13,7 +12,6 @@ pub mod messages;
 pub mod presets;
 
 pub use continuity::AnthropicContinuity;
-#[cfg(not(target_arch = "wasm32"))]
 pub use files::AnthropicFiles;
 pub use messages::AnthropicMessages;
 

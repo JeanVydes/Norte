@@ -121,7 +121,7 @@ pub(super) fn media_source(media: &MediaPart) -> Result<MediaSourceBlock> {
         }),
         MediaSource::Url(url) => Ok(MediaSourceBlock::Url { url: url.clone() }),
         MediaSource::ProviderFile(reference) => Ok(MediaSourceBlock::File {
-            file_id: reference.file_id.clone(),
+            file_id: reference.reference.id.clone(),
         }),
         _ => Err(Error::InvalidInput(
             "anthropic: a media part is still stored as a blob; configure a MediaAdapter"

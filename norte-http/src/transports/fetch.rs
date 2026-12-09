@@ -10,21 +10,19 @@
 //! let a page set. A key shipped in a public page is readable by anyone who
 //! loads it, so a browser host normally proxies through its own server.
 
-use bytes::Bytes;
-use futures_core::stream::Stream;
 use js_sys::{Reflect, Uint8Array};
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{
-    AbortController, AbortSignal, Headers, ReadableStream, Request, RequestInit, Response,
-};
+use web_sys::{AbortController, AbortSignal, Headers, Request, RequestInit, Response};
 
 use crate::port::{Body, HttpHead, HttpRequest, HttpResponse, HttpTransport, TransportFuture};
 
 mod helpers;
+mod reader;
 
 use helpers::{js, method, stream_of};
+use reader::read_text;
 
 /// The headers a provider names its request with, in the order they are tried.
 const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-request-id"];
@@ -73,7 +71,7 @@ impl FetchTransport {
     /// `URL`, when the browser refuses a header, and a capability error for a
     /// multipart body, whose boundary only the browser may set.
     fn request_with(&self, request: &HttpRequest, signal: Option<&AbortSignal>) -> Result<Request> {
-        let mut url = request.profile.endpoint(&request.path)?;
+        let mut url = request.url()?;
         if let Some((name, value)) = request.profile.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
@@ -87,6 +85,13 @@ impl FetchTransport {
         }
         for (name, value) in &request.profile.headers {
             headers.set(name, value).map_err(js)?;
+        }
+        // Operation headers come after the profile's: they describe this
+        // request, and authentication is applied last over both.
+        for (name, values) in request.headers.iter() {
+            for value in values {
+                headers.set(name.as_str(), value).map_err(js)?;
+            }
         }
         init.set_headers(&headers);
         if let Some(signal) = signal {
@@ -106,13 +111,22 @@ impl FetchTransport {
                     "a multipart body through fetch: the browser sets the boundary".to_owned(),
                 ));
             }
+            Body::Stream { .. } => {
+                // `fetch` only takes a streaming request body with
+                // `duplex: "half"`, which needs an origin trial: rather than
+                // buffer the whole file to hide that, the port refuses it.
+                return Err(Error::Unsupported {
+                    what: "a streamed request body through fetch".to_owned(),
+                    provider: request.profile.provider.clone(),
+                });
+            }
         }
         // Authentication that covers the whole request is applied last, once
         // the method, the URL and the headers are final: a signature computed
         // before the body or a header was set would cover another request.
         let body = match &request.body {
             Body::Bytes { bytes, .. } => bytes.as_ref(),
-            Body::Empty | Body::Multipart(_) => &[],
+            Body::Empty | Body::Multipart(_) | Body::Stream { .. } => &[],
         };
         let mut sent: Vec<(String, String)> = vec![
             ("accept".to_owned(), request.accept.clone()),
@@ -125,7 +139,8 @@ impl FetchTransport {
                 .iter()
                 .map(|(name, value)| (name.to_lowercase(), value.clone())),
         );
-        if let Body::Bytes { content_type, .. } = &request.body {
+        if let Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } = &request.body
+        {
             sent.push(("content-type".to_owned(), content_type.clone()));
         }
         let outgoing = crate::aws::Outgoing {
@@ -224,39 +239,35 @@ impl FetchTransport {
                 status,
                 request_id,
                 retry_count: 0,
+                headers: headers_of(&response),
             },
             body: Box::pin(stream_of(body)),
         })
     }
 }
 
-/// Reads an error body as text, under the shared cap.
+/// Every response header as the neutral type.
 ///
-/// Returns what was read and whether it was cut short, so the error can say a
-/// body was truncated instead of pretending it ended. The status is still the
-/// answer's, not the read's: a truncated body explains a bad error message, it
-/// does not change what the provider said.
-async fn read_text(stream: ReadableStream) -> (String, bool) {
-    use futures_util::StreamExt as _;
-    let mut body: std::pin::Pin<Box<dyn Stream<Item = Result<Bytes>>>> =
-        Box::pin(stream_of(stream));
-    let mut bytes = Vec::new();
-    let mut complete = true;
-    while let Some(chunk) = body.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(_) => {
-                complete = false;
-                break;
-            }
+/// The browser decides which headers a page may read: one it withholds for
+/// `CORS` is simply absent here, which is why an absent header is not proof the
+/// server did not send it. A header whose value the browser refuses to expose
+/// is skipped rather than failing the response.
+fn headers_of(response: &Response) -> norte_types::Headers {
+    let headers = response.headers();
+    let names = headers.keys();
+    let mut out = norte_types::Headers::new();
+    for name in names {
+        // `keys` yields the names as `JsValue`s: a `Result`, which the browser
+        // fills for every header it lets the page see.
+        let Ok(name) = name else { continue };
+        let Some(name) = name.as_string() else {
+            continue;
         };
-        if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
-            complete = false;
-            break;
+        if let Ok(Some(value)) = headers.get(&name) {
+            let _ = out.append(name, value);
         }
-        bytes.extend_from_slice(&chunk);
     }
-    (String::from_utf8_lossy(&bytes).into_owned(), complete)
+    out
 }
 
 /// Sends a request with whichever `fetch` the host has.

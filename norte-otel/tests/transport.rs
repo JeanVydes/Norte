@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use norte_http::HttpTransport;
 use opentelemetry::trace::{SpanKind, Status};
 
-use support::scripted::{ScriptedTransport, request};
+use support::scripted::{Recorded, ScriptedTransport, request};
 use support::sdk::TestTelemetry;
 
 fn transport(inner: ScriptedTransport, sdk: &TestTelemetry) -> norte_otel::OtelTransport {
@@ -147,7 +147,7 @@ async fn the_inner_transport_receives_the_same_request() {
     let inner = ScriptedTransport::streaming(&["one"]);
     let scripted = inner.clone();
     let original = request().expect("request");
-    let expected = original.clone();
+    let expected = Recorded::from(&original);
     let response = transport(inner, &sdk)
         .send(original)
         .await
@@ -158,7 +158,7 @@ async fn the_inner_transport_receives_the_same_request() {
     assert_eq!(sent[0].path, expected.path);
     assert_eq!(sent[0].accept, expected.accept);
     assert!(
-        sent[0].profile.headers.is_empty(),
+        sent[0].profile_headers.is_empty(),
         "no propagation header when it is disabled"
     );
 }
@@ -176,13 +176,12 @@ async fn trace_context_is_injected_only_when_enabled() {
     let _: Vec<_> = response.body.collect().await;
     let sent = scripted.requests();
     let traceparent = sent[0]
-        .profile
-        .headers
+        .profile_headers
         .get("traceparent")
         .expect("the enabled propagation writes traceparent");
     assert!(traceparent.starts_with("00-"), "{traceparent}");
     assert!(
-        !sent[0].profile.headers.contains_key("tracestate"),
+        !sent[0].profile_headers.contains_key("tracestate"),
         "no tracestate when the context has none"
     );
 }
@@ -201,7 +200,7 @@ async fn an_existing_traceparent_is_replaced_not_duplicated() {
     let response = otel.send(original).await.expect("response");
     let _: Vec<_> = response.body.collect().await;
     let sent = scripted.requests();
-    let headers = &sent[0].profile.headers;
+    let headers = &sent[0].profile_headers;
     assert_eq!(
         headers.keys().filter(|key| *key == "traceparent").count(),
         1,

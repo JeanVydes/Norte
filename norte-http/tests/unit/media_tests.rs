@@ -1,117 +1,22 @@
-use chrono::{DateTime, Utc};
-use norte_core::{BlobId, ProviderId};
+//! The default media port: ingesting output, resolving stored parts, and
+//! reviving expired provider files without duplicating uploads.
 
+use std::sync::Arc;
+
+use norte_core::{BlobId, MediaKind, MediaSource, ProviderFileRef};
+
+#[path = "media_tests/support.rs"]
+mod support;
 use super::*;
-
-#[derive(Default)]
-struct MemoryBlobs {
-    inner: Mutex<BTreeMap<BlobId, Vec<u8>>>,
-}
-
-#[async_trait::async_trait]
-impl BlobStore for MemoryBlobs {
-    async fn put(&self, bytes: &[u8]) -> Result<BlobId> {
-        let id = BlobId::of(bytes);
-        self.inner.lock().expect("lock").insert(id, bytes.to_vec());
-        Ok(id)
-    }
-
-    async fn get(&self, id: BlobId) -> Result<Vec<u8>> {
-        self.inner
-            .lock()
-            .expect("lock")
-            .get(&id)
-            .cloned()
-            .ok_or(Error::BlobNotFound(id))
-    }
-
-    async fn contains(&self, id: BlobId) -> Result<bool> {
-        Ok(self.inner.lock().expect("lock").contains_key(&id))
-    }
-}
-
-struct FakeFiles {
-    bytes: Vec<u8>,
-    uploads: Mutex<u32>,
-}
-
-impl FakeFiles {
-    fn new(bytes: &[u8]) -> Self {
-        Self {
-            bytes: bytes.to_vec(),
-            uploads: Mutex::new(0),
-        }
-    }
-
-    fn uploads(&self) -> u32 {
-        *self.uploads.lock().expect("lock")
-    }
-}
-
-#[async_trait::async_trait]
-impl ProviderFiles for FakeFiles {
-    async fn download(&self, _reference: &ProviderFileRef) -> Result<Vec<u8>> {
-        Ok(self.bytes.clone())
-    }
-
-    async fn upload(
-        &self,
-        _kind: MediaKind,
-        _mime: &MimeType,
-        bytes: &[u8],
-    ) -> Result<ProviderFileRef> {
-        let mut uploads = self.uploads.lock().expect("lock");
-        *uploads = uploads.saturating_add(1);
-        Ok(ProviderFileRef {
-            provider: ProviderId::new("test").expect("provider"),
-            file_id: format!("uploaded-{}", *uploads),
-            expires_at: None,
-            blob: Some(BlobId::of(bytes)),
-        })
-    }
-}
-
-fn client() -> HttpClient {
-    HttpClient::new().expect("client")
-}
-
-fn mime() -> MimeType {
-    MimeType::new("application/pdf").expect("mime")
-}
-
-fn reference(
-    file_id: &str,
-    expires_at: Option<DateTime<Utc>>,
-    blob: Option<BlobId>,
-) -> ProviderFileRef {
-    ProviderFileRef {
-        provider: ProviderId::new("test").expect("provider"),
-        file_id: file_id.to_owned(),
-        expires_at,
-        blob,
-    }
-}
-
-fn expired() -> DateTime<Utc> {
-    DateTime::from_timestamp(0, 0).expect("timestamp")
-}
-
-fn provider_file(
-    file_id: &str,
-    expires_at: Option<DateTime<Utc>>,
-    blob: Option<BlobId>,
-) -> MediaPart {
-    MediaPart::new(
-        MediaKind::Document,
-        MediaSource::ProviderFile(reference(file_id, expires_at, blob)),
-        mime(),
-    )
-}
+use support::{
+    FakeFiles, MemoryBlobs, RecordingFiles, expired, media, media_file, mime, provider,
+    provider_file,
+};
 
 #[tokio::test]
 async fn a_provider_file_output_is_ingested_into_a_blob() {
     let blobs = MemoryBlobs::default();
-    let media = HttpMedia::new(&client()).with_provider_files(Arc::new(FakeFiles::new(b"doc")));
+    let media = media().with_provider_files(Arc::new(FakeFiles::new(b"doc")));
 
     let ingested = media
         .ingest(provider_file("vendor-1", None, None), &blobs)
@@ -125,10 +30,9 @@ async fn a_provider_file_output_is_ingested_into_a_blob() {
 async fn a_stored_blob_resolves_to_inline_bytes() {
     let blobs = MemoryBlobs::default();
     let id = blobs.put(b"abc").await.expect("put");
-    let media = HttpMedia::new(&client());
 
     let part = MediaPart::new(MediaKind::Image, MediaSource::Blob(id), mime());
-    let resolved = media.resolve(part, &blobs).await.expect("resolve");
+    let resolved = media().resolve(part, &blobs).await.expect("resolve");
 
     assert_eq!(resolved.source, MediaSource::Inline(b"abc".to_vec()));
 }
@@ -136,7 +40,7 @@ async fn a_stored_blob_resolves_to_inline_bytes() {
 #[tokio::test]
 async fn a_fresh_provider_file_is_forwarded_untouched() {
     let blobs = MemoryBlobs::default();
-    let media = HttpMedia::new(&client()).with_provider_files(Arc::new(FakeFiles::new(b"x")));
+    let media = media().with_provider_files(Arc::new(FakeFiles::new(b"x")));
 
     let part = provider_file("fresh", None, None);
     let resolved = media.resolve(part.clone(), &blobs).await.expect("resolve");
@@ -149,7 +53,7 @@ async fn an_expired_provider_file_is_revived_from_its_blob_once() {
     let blobs = MemoryBlobs::default();
     let blob = blobs.put(b"doc").await.expect("put");
     let files = Arc::new(FakeFiles::new(b"doc"));
-    let media = HttpMedia::new(&client()).with_provider_files(files.clone());
+    let media = media().with_provider_files(files.clone());
 
     let part = provider_file("old", Some(expired()), Some(blob));
     let first = media.resolve(part.clone(), &blobs).await.expect("first");
@@ -157,16 +61,78 @@ async fn an_expired_provider_file_is_revived_from_its_blob_once() {
 
     assert_eq!(first.source, second.source);
     assert_eq!(files.uploads(), 1);
-    let MediaSource::ProviderFile(fresh) = &first.source else {
+    let MediaSource::ProviderFile(file) = &first.source else {
         panic!("expected a provider file");
     };
-    assert_ne!(fresh.file_id, "old");
+    assert_ne!(file.reference.id, "old");
+}
+
+/// A cached reference that has itself expired is not handed back: the
+/// provider's expiration is the only thing that says a reference still works.
+#[tokio::test]
+async fn a_cached_reference_that_expired_is_revived_again() {
+    let blobs = MemoryBlobs::default();
+    let blob = blobs.put(b"doc").await.expect("put");
+    let files = Arc::new(FakeFiles::new(b"doc"));
+    let media = media().with_provider_files(files.clone());
+    let key = ("test".to_owned(), "old".to_owned());
+    media.remember(
+        key,
+        Restored {
+            reference: ProviderFileRef::new(provider(), "stale"),
+            expires_at: Some(expired()),
+        },
+    );
+
+    let resolved = media
+        .resolve(provider_file("old", Some(expired()), Some(blob)), &blobs)
+        .await
+        .expect("resolve");
+
+    assert_eq!(files.uploads(), 1);
+    let MediaSource::ProviderFile(file) = &resolved.source else {
+        panic!("expected a provider file");
+    };
+    assert_ne!(file.reference.id, "stale");
+}
+
+/// Two resolutions of the same expired file that run at once upload it once.
+#[tokio::test]
+async fn concurrent_revivals_upload_once() {
+    let blobs = Arc::new(MemoryBlobs::default());
+    let blob = blobs.put(b"doc").await.expect("put");
+    let files = Arc::new(FakeFiles::new(b"doc"));
+    let media = media().with_provider_files(files.clone());
+
+    let first = {
+        let media = media.clone();
+        let blobs = Arc::clone(&blobs);
+        tokio::spawn(async move {
+            media
+                .resolve(provider_file("old", Some(expired()), Some(blob)), &*blobs)
+                .await
+        })
+    };
+    let second = {
+        let media = media.clone();
+        let blobs = Arc::clone(&blobs);
+        tokio::spawn(async move {
+            media
+                .resolve(provider_file("old", Some(expired()), Some(blob)), &*blobs)
+                .await
+        })
+    };
+    let (first, second) = tokio::join!(first, second);
+    first.expect("task").expect("first");
+    second.expect("task").expect("second");
+
+    assert_eq!(files.uploads(), 1);
 }
 
 #[tokio::test]
 async fn an_expired_provider_file_without_a_blob_is_a_typed_error() {
     let blobs = MemoryBlobs::default();
-    let media = HttpMedia::new(&client()).with_provider_files(Arc::new(FakeFiles::new(b"x")));
+    let media = media().with_provider_files(Arc::new(FakeFiles::new(b"x")));
 
     let error = media
         .resolve(provider_file("gone", Some(expired()), None), &blobs)
@@ -179,7 +145,7 @@ async fn an_expired_provider_file_without_a_blob_is_a_typed_error() {
 #[tokio::test]
 async fn an_expired_provider_file_whose_blob_is_gone_is_a_typed_error() {
     let blobs = MemoryBlobs::default();
-    let media = HttpMedia::new(&client()).with_provider_files(Arc::new(FakeFiles::new(b"x")));
+    let media = media().with_provider_files(Arc::new(FakeFiles::new(b"x")));
 
     let error = media
         .resolve(
@@ -197,7 +163,7 @@ async fn an_expired_provider_file_without_a_port_is_a_typed_error() {
     let blobs = MemoryBlobs::default();
     let blob = blobs.put(b"doc").await.expect("put");
     // A vendor with no file API: the host wires no port at all.
-    let media = HttpMedia::new(&client());
+    let media = media();
 
     let error = media
         .resolve(provider_file("old", Some(expired()), Some(blob)), &blobs)
@@ -205,4 +171,49 @@ async fn an_expired_provider_file_without_a_port_is_a_typed_error() {
         .expect_err("typed error");
 
     assert!(matches!(error, Error::ProviderFileUnavailable { .. }));
+}
+
+/// The upload a revival sends carries the media's own type and a filename
+/// derived from it: the port knows nothing about media kinds.
+#[tokio::test]
+async fn a_revival_uploads_with_the_media_type() {
+    let blobs = MemoryBlobs::default();
+    let blob = blobs.put(b"doc").await.expect("put");
+    let files = Arc::new(RecordingFiles::default());
+    let media = media().with_provider_files(files.clone());
+
+    media
+        .resolve(provider_file("old", Some(expired()), Some(blob)), &blobs)
+        .await
+        .expect("resolve");
+
+    let requests = files.requests.lock().expect("lock");
+    let request = requests.first().expect("one upload");
+    assert_eq!(request.mime, mime());
+    assert_eq!(request.filename, "media.pdf");
+}
+
+/// A persisted reference written before the field names changed still reads:
+/// `file_id` is the id it always was, and `scope` is simply absent.
+#[test]
+fn an_old_persisted_reference_still_reads() {
+    // The shape a store wrote: the media part carries its kind, its type and the
+    // source, and the source is adjacently tagged.
+    let json = r#"{"kind":"document","source":{"source":"provider_file","value":{"reference":{"provider":"openai","id":"file-abc"},"expires_at":null,"blob":null}},"mime":"application/pdf","metadata":{}}"#;
+    let part: MediaPart = serde_json::from_str(json).expect("reads");
+    let MediaSource::ProviderFile(file) = &part.source else {
+        panic!("expected a provider file");
+    };
+    assert_eq!(file.reference.id, "file-abc");
+    assert_eq!(file.reference.scope, None);
+    assert_eq!(file.expires_at, None);
+    assert_eq!(file.blob, None);
+}
+
+#[test]
+fn a_media_file_round_trips() {
+    let file = media_file("file-1", Some(expired()), Some(BlobId::of(b"bytes")));
+    let json = serde_json::to_string(&file).expect("serializes");
+    let back: norte_core::MediaFile = serde_json::from_str(&json).expect("reads");
+    assert_eq!(back, file);
 }

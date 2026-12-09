@@ -237,7 +237,7 @@ fn media_part(media: &MediaPart) -> Result<WirePart> {
         MediaSource::ProviderFile(reference) => Ok(WirePart::FileData(FileData {
             file_data: FileReference {
                 mime_type: mime,
-                file_uri: reference.file_id.clone(),
+                file_uri: reference.reference.id.clone(),
             },
         })),
         _ => Err(Error::InvalidInput(

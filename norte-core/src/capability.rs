@@ -10,35 +10,7 @@ use crate::model::{GenerationParams, MAX_TOP_LOGPROBS, ModelRequest};
 use crate::tool::ToolSpec;
 use norte_types::{GenerationSupport, ParameterSupport};
 
-/// A kind of content a model can accept or produce.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Modality {
-    /// Text.
-    Text,
-    /// Images.
-    Image,
-    /// Audio.
-    Audio,
-    /// Video.
-    Video,
-    /// Documents, such as PDFs.
-    Document,
-}
-
+pub use norte_types::Modality;
 impl From<MediaKind> for Modality {
     fn from(kind: MediaKind) -> Self {
         match kind {
@@ -238,8 +210,6 @@ pub enum Feature {
     ParallelToolCalls,
     /// The host can force a tool call.
     ForcedToolChoice,
-    /// The provider offers a batch endpoint.
-    Batch,
     /// Token-level log probabilities (`top_logprobs`) for a turn.
     Logprobs,
 }

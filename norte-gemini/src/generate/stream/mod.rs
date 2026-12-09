@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use norte_core::{FinishReason, ModelStream, Result, StreamEvent, TokenLogprob};
 use norte_http::{SseStream, decode_model_stream};
+#[cfg(test)]
 use serde_json::Value;
 
 use crate::continuity::GeminiContinuity;
@@ -13,7 +14,8 @@ mod citations;
 mod parts;
 mod values;
 
-use values::{gemini_logprob, safety_ratings, stream_error, usage_of_with};
+use super::output::{Candidate, Generated};
+use values::{gemini_logprob, safety_ratings, stream_error};
 
 /// Maps the vendor `SSE` stream into core stream events.
 pub(crate) fn map(
@@ -37,6 +39,9 @@ struct Decoder {
     continuity: GeminiContinuity,
     next_index: u32,
     text_index: Option<u32>,
+    /// Last visible text anchor and its native candidate. A subsequent tool/media
+    /// part closes the text cursor, but cannot become the source of text citations.
+    candidate_text: Option<(u32, u32)>,
     reasoning_index: Option<u32>,
     text: String,
     reasoning: String,
@@ -60,6 +65,7 @@ impl Decoder {
             continuity,
             next_index: 0,
             text_index: None,
+            candidate_text: None,
             reasoning_index: None,
             text: String::new(),
             reasoning: String::new(),
@@ -72,38 +78,49 @@ impl Decoder {
     }
 
     fn decode(&mut self, data: &str) -> Result<Vec<StreamEvent>> {
+        #[derive(serde::Deserialize)]
+        struct Chunk {
+            error: Option<values::RpcError>,
+            #[serde(flatten)]
+            generated: Generated,
+        }
         if data == "[DONE]" {
             return Ok(Vec::new());
         }
-        let value: Value = serde_json::from_str(data)?;
-        if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+        let Chunk { error, generated } = serde_json::from_str(data)?;
+        if let Some(error) = error {
             return Err(stream_error(error));
         }
         let mut events = Vec::new();
-        let model = value
-            .get("modelVersion")
-            .and_then(Value::as_str)
-            .filter(|model| !model.is_empty());
-        let response_id = value
-            .get("responseId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty());
+        let model = generated.model_version.filter(|s| !s.is_empty());
+        let response_id = generated.response_id.filter(|s| !s.is_empty());
         if model.is_some() || response_id.is_some() {
             events.push(StreamEvent::ResponseMetadata {
                 http_status: None,
                 retry_count: None,
-                resolved_model: model.map(ToOwned::to_owned),
+                resolved_model: model,
                 provider_request_id: None,
-                provider_response_id: response_id.map(ToOwned::to_owned),
+                provider_response_id: response_id,
             });
         }
-        self.prompt_feedback(&value);
-        self.candidates(&value, &mut events)?;
-        if let Some(usage) = value.get("usageMetadata").filter(|usage| !usage.is_null()) {
-            events.push(StreamEvent::Usage(usage_of_with(
-                usage,
-                self.usage_aliases.as_ref(),
-            )));
+        if let Some(feedback) = generated.prompt_feedback {
+            if !self.finished
+                && feedback
+                    .block_reason
+                    .as_deref()
+                    .is_some_and(|s| !matches!(s, "" | "BLOCK_REASON_UNSPECIFIED"))
+            {
+                self.finished = true;
+                self.pending_finish = Some(FinishReason::ContentFilter);
+            }
+        }
+        for candidate in generated.candidates {
+            self.candidate(&candidate, &mut events)?;
+        }
+        if let Some(usage) = generated.usage_metadata {
+            events.push(StreamEvent::Usage(
+                usage.into_usage(self.usage_aliases.as_ref())?,
+            ));
         }
         if let Some(reason) = self.pending_finish.take() {
             events.push(StreamEvent::Finish(reason));
@@ -111,43 +128,33 @@ impl Decoder {
         Ok(events)
     }
 
-    fn prompt_feedback(&mut self, value: &Value) {
-        let blocked = value
-            .get("promptFeedback")
-            .and_then(|feedback| norte_core::wire::opt_str(feedback, "blockReason"))
-            .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED");
-        if blocked && !self.finished {
-            self.finished = true;
-            self.pending_finish = Some(FinishReason::ContentFilter);
+    fn candidate(&mut self, candidate: &Candidate, events: &mut Vec<StreamEvent>) -> Result<()> {
+        let native_index = candidate.index.unwrap_or(0);
+        if let Some(content) = &candidate.content {
+            for part in &content.parts {
+                self.part(part, events)?;
+                if part.text.is_some() && !part.thought.unwrap_or(false) {
+                    self.candidate_text = self.text_index.map(|index| (native_index, index));
+                }
+            }
         }
-    }
-
-    fn candidates(&mut self, value: &Value, events: &mut Vec<StreamEvent>) -> Result<()> {
-        let candidates = value
-            .get("candidates")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for candidate in candidates {
-            if let Some(parts) = candidate
-                .get("content")
-                .and_then(|content| content.get("parts"))
-                .and_then(Value::as_array)
-            {
-                for part in parts {
-                    self.part(part, events)?;
-                }
+        if let Some(reason) = candidate.finish_reason.as_deref() {
+            if !matches!(reason, "" | "FINISH_REASON_UNSPECIFIED") && !self.finished {
+                self.finished = true;
+                self.pending_finish = Some(self.finish_reason(reason));
             }
-            if let Some(reason) = norte_core::wire::opt_str(&candidate, "finishReason") {
-                if !matches!(reason, "" | "FINISH_REASON_UNSPECIFIED") && !self.finished {
-                    self.finished = true;
-                    self.pending_finish = Some(self.finish_reason(reason));
-                }
-            }
-            self.grounding(&candidate, events);
-            self.citation_metadata(&candidate, events);
-            safety_ratings(&candidate, events);
-            self.logprobs(&candidate, events);
+        }
+        let anchor = self
+            .candidate_text
+            .filter(|(owner, _)| *owner == native_index)
+            .map(|(_, index)| index);
+        if let Some(index) = anchor {
+            citations::grounding(index, candidate, events);
+            citations::citation_metadata(index, candidate, events)?;
+        }
+        safety_ratings(&candidate.safety_ratings, events);
+        if let Some(index) = anchor {
+            Self::logprobs(index, candidate, events);
         }
         Ok(())
     }
@@ -157,21 +164,16 @@ impl Decoder {
     /// nothing here reaches the committed message. The vendor's own aggregates
     /// (`logProbabilitySum` on the result, `avgLogprobs` on the candidate) are
     /// not repeated: they are the sum and the mean of the entries surfaced here.
-    fn logprobs(&self, candidate: &Value, events: &mut Vec<StreamEvent>) {
-        let Some(index) = self.text_index else {
+    fn logprobs(index: u32, candidate: &Candidate, events: &mut Vec<StreamEvent>) {
+        let Some(result) = &candidate.logprobs_result else {
             return;
         };
-        let Some(result) = candidate.get("logprobsResult") else {
-            return;
-        };
-        let chosen = result.get("chosenCandidates").and_then(Value::as_array);
-        let top = result.get("topCandidates").and_then(Value::as_array);
-        let entries: Vec<TokenLogprob> = chosen
-            .into_iter()
-            .flatten()
+        let entries: Vec<TokenLogprob> = result
+            .chosen_candidates
+            .iter()
             .enumerate()
             .filter_map(|(position, chosen)| {
-                gemini_logprob(chosen, top.and_then(|top| top.get(position)))
+                gemini_logprob(chosen, result.top_candidates.get(position))
             })
             .collect();
         if !entries.is_empty() {

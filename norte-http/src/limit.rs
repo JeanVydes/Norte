@@ -28,6 +28,16 @@ pub async fn read_json(response: HttpResponse) -> Result<Value> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Decode the wire's concrete response type directly, without constructing a JSON tree.
+/// An empty response is not implicitly a successful nullable record.
+///
+/// # Errors
+/// Reports the stream, byte budget or schema error.
+pub async fn read_dto<T: serde::de::DeserializeOwned>(response: HttpResponse) -> Result<T> {
+    let bytes = read_bounded(response).await?;
+    serde_json::from_slice(&bytes).map_err(|e| Error::Codec(e.to_string()))
+}
+
 /// Reads a response body under [`MAX_RESPONSE_BYTES`].
 ///
 /// # Errors

@@ -91,12 +91,15 @@ fn a_zero_count_asks_for_the_chosen_token_only() {
 }
 
 #[test]
-fn logprobs_stay_out_of_the_counting_bodies() {
+fn count_request_preserves_the_generation_body() {
     let mut request = ModelRequest::new(model(), vec![Message::user("hi")]);
     request.params.logprobs = Some(4);
-    let body = build_count(&model(), &continuity(), &request).expect("build");
+    let native = build(&model(), &continuity(), &request).expect("native");
+    let wrapper = count_body(&model(), native.clone()).expect("count");
+    let body = &wrapper["generateContentRequest"];
+    assert_eq!(body.get("generationConfig"), native.get("generationConfig"));
     assert!(
-        body.get("generationConfig").is_none(),
-        "a token-counting call sends no sampling parameters"
+        body["generationConfig"]["responseLogprobs"] == true,
+        "native count cannot silently change the generation request"
     );
 }

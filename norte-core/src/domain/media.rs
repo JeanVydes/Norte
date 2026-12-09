@@ -1,3 +1,6 @@
+mod url;
+pub use url::UrlSource;
+
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 

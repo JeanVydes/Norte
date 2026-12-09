@@ -6,7 +6,37 @@ use norte_core::{Error, Result};
 
 use crate::vendor::VendorProfile;
 
+use norte_types::Endpoint;
+
 impl VendorProfile {
+    /// The declared model-independent resource prefix. Unlike a listing that
+    /// removes a model placeholder, a job collection has no model template,
+    /// query, or fragment. Its relative path is resolved by canonical preparation.
+    ///
+    /// # Errors
+    /// Rejects missing or non-relative resource paths before any authenticated request.
+    pub fn collection_route(&self, endpoint: Endpoint) -> Result<&str> {
+        let path = self
+            .endpoints
+            .get(&endpoint)
+            .map(|s| s.trim_end_matches('/'))
+            .filter(|s| {
+                !s.is_empty()
+                    && !s.starts_with('/')
+                    && !s.contains(['{', '}', '?', '#', ':', '\\'])
+                    && s.split('/').all(|part| !matches!(part, "" | "." | ".."))
+            })
+            .ok_or_else(|| {
+                Error::InvalidInput(format!(
+                    "missing or invalid relative {} collection on profile {}",
+                    endpoint.as_str(),
+                    self.provider
+                ))
+            })?;
+        self.endpoint(path)?;
+        Ok(path)
+    }
+
     /// Joins `path` onto the base URL, keeping the base path intact even when it
     /// has no trailing slash.
     ///

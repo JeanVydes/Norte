@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
-#![doc = "The `OpenAI` wire family.\n\nThe crate ships no model catalog and no vendor table. The host supplies a\n[`Capabilities`] built from whatever source it trusts, a [`VendorProfile`] that\nnames the endpoint and credentials, and a [`ModelRef`] that names the model; any\n`OpenAI`-compatible endpoint is expressed by those three values alone. The\nadapter translates between the neutral core and the vendor wire in both\ndirections.\n\nTwo surfaces are implemented:\n\n- [`OpenAiResponses`]: the Responses API, the primary surface.\n- [`OpenAiChat`]: the `Chat Completions` API, for wire-compatible vendors. [`OpenAiFiles`] adds the Files API as an optional [`norte_core::ProviderFiles`] port for hosts that durable-ize media; it is not part of the request path.\n\n[`Capabilities`]: norte_core::Capabilities\n[`VendorProfile`]: norte_http::VendorProfile\n[`ModelRef`]: norte_core::ModelRef\n\nThe native `OpenAI` vendor ships as presets, one per wire, in [`presets`]: [`presets::openai_responses`] and [`presets::openai_chat`]. Compatible vendors such as `OpenRouter` need none: they are a [`VendorProfile`] with a different base `URL`."]
+#![doc = "The `OpenAI` wire family.\n\nThe crate ships no model catalog and no vendor table. The host supplies a\n[`Capabilities`] built from whatever source it trusts, a [`VendorProfile`] that\nnames the endpoint and credentials, and a [`ModelRef`] that names the model; any\n`OpenAI`-compatible endpoint is expressed by those three values alone. The\nadapter translates between the neutral core and the vendor wire in both\ndirections.\n\nFor generation, choose one of two independent surfaces; native batch, embeddings, decisions, moderation, media and optional realtime have their own ports:\n\n- [`OpenAiResponses`]: the Responses API, the primary surface.\n- [`OpenAiChat`]: the `Chat Completions` API, for wire-compatible vendors. [`OpenAiFiles`] adds the Files API as an optional [`norte_core::ProviderFiles`] port for hosts that durable-ize media; it is not part of the request path.\n\n[`Capabilities`]: norte_core::Capabilities\n[`VendorProfile`]: norte_http::VendorProfile\n[`ModelRef`]: norte_core::ModelRef\n\nThe native `OpenAI` vendor ships as presets, one per wire, in [`presets`]: [`presets::openai_responses`] and [`presets::openai_chat`]. Compatible vendors such as `OpenRouter` need none: they are a [`VendorProfile`] with a different base `URL`."]
+
+pub mod batch;
+pub mod media_inference;
 
 /// The Chat Completions surface, for wire-compatible vendors.
 pub mod chat;
@@ -9,6 +12,7 @@ pub mod continuity;
 pub mod embeddings;
 /// The Files and Uploads APIs, as [`norte_core::ProviderFiles`] infrastructure.
 pub mod files;
+mod function_definition;
 /// Helpers for reading and writing the wire bodies.
 pub mod presets;
 /// The Responses API, the primary surface.
@@ -54,3 +58,16 @@ pub fn capabilities_from_json(
     serde_json::from_value(value.clone())
         .map_err(|error| norte_core::Error::Codec(error.to_string()))
 }
+
+/// Native assessment protocol.
+pub mod decision;
+/// Native moderation protocol.
+pub mod moderation;
+
+/// Native bidirectional inference protocol.
+#[cfg(all(feature = "realtime", not(target_arch = "wasm32")))]
+pub mod realtime;
+
+mod assessment_rows;
+
+mod assessment_usage;

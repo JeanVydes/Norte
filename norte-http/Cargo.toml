@@ -15,6 +15,7 @@ categories = ["web-programming::http-client", "asynchronous"]
 [features]
 default = []
 # The `WASI` preview 2 transport, over `wasi:http`.
+websocket = ["dep:tokio-tungstenite"]
 wasi-http = ["dep:wasip2"]
 
 [dependencies]
@@ -39,6 +40,7 @@ tracing = { workspace = true }
 # `time` for its deadlines and `sync` for nothing else; `reqwest` is left out
 # entirely, so a wasm host wires its own HTTP client.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"], optional = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
 

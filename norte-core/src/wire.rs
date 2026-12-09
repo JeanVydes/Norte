@@ -6,6 +6,9 @@
 //! only in the vendor name inside its error message. The vendor is passed in
 //! so the message still says which wire rejected the payload.
 
+mod bounded;
+pub use bounded::encode_json_bounded;
+
 use base64::Engine as _;
 use serde_json::Value;
 
@@ -86,6 +89,23 @@ pub fn merge(into: &mut Value, from: &Value) {
         (slot, value) => *slot = value.clone(),
     }
 }
+
+/// Deserialize a field that may be absent, but must match `T` if present.
+/// Pair with Serde's `default` on an `Option<T>`: absence stays `None`;
+/// an explicit null is valid only when `T` itself accepts it.
+///
+/// # Errors
+/// Returns the deserializer's error for a value that does not match `T`.
+pub fn present<'de, D, T>(d: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+/// Typed map decoding with duplicate correlation checks.
+pub mod unique;
 
 #[cfg(test)]
 mod tests {

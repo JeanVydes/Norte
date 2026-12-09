@@ -9,7 +9,7 @@ use norte_core::{Error, ModelRef, Result, ToolChoice, ToolSpec};
 use norte_http::{Quirk, Quirks, ToolArgumentsFormat};
 use serde_json::Value;
 
-use super::super::types::{ForcedFunction, FunctionDefinition, FunctionKind, FunctionName};
+use super::super::types::{ForcedFunction, FunctionKind, FunctionName};
 use super::super::types::{
     JsonSchema, Mode, ResponseFormat, ResponseFormatKind, Tool, ToolChoice as WireToolChoice,
 };
@@ -31,12 +31,7 @@ pub(super) fn build(model: &ModelRef, tools: &[ToolSpec]) -> Result<Vec<Tool>> {
         }
         out.push(Tool {
             kind: super::super::types::ToolKind::Function,
-            function: FunctionDefinition {
-                name: tool.name.as_str().to_owned(),
-                description: tool.description.clone(),
-                parameters: tool.parameters.clone(),
-                strict: false,
-            },
+            function: tool.into(),
         });
     }
     Ok(out)

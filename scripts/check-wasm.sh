@@ -24,8 +24,8 @@ for target in "${targets[@]}"; do
         rustup target add "$target"
     fi
 done
-cargo check --workspace --lib --target wasm32-unknown-unknown --offline
-cargo check -p norte-http --target wasm32-wasip2 --features wasi-http --offline
+cargo check --workspace --all-features --lib --target wasm32-unknown-unknown --offline
+cargo check --workspace --all-features --lib --target wasm32-wasip2 --offline
 
 echo "== the browser transport, in a browser"
 if ! command -v wasm-bindgen-test-runner >/dev/null 2>&1; then
@@ -37,3 +37,5 @@ if ! command -v chromedriver >/dev/null 2>&1; then
 fi
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
     cargo test -p norte-http --target wasm32-unknown-unknown --offline
+
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test -p norte-voyage --target wasm32-unknown-unknown --test browser --offline

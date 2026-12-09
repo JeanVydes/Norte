@@ -1,3 +1,5 @@
+pub mod content;
+pub mod output;
 mod request;
 mod stream;
 
@@ -159,7 +161,13 @@ impl GeminiGenerate {
     /// Returns an error when the request cannot be expressed on this wire or the
     /// endpoint fails.
     pub async fn count_tokens(&self, request: &ModelRequest) -> Result<u64> {
-        let body = request::build_count(&self.reference, &self.continuity, request)?;
+        #[derive(serde::Deserialize)]
+        struct Count {
+            #[serde(rename = "totalTokens")]
+            total_tokens: u64,
+        }
+        norte_core::token_count::validate_model(&self.reference, request)?;
+        let body = request::count_body(&self.reference, self.request_body(request)?)?;
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::CountTokens)?;
@@ -167,15 +175,9 @@ impl GeminiGenerate {
             .transport
             .send(HttpRequest::post_json(&self.profile, &path, &body)?);
         let response = norte_http::ported::check_status(sent.await?).await?;
-        let response = norte_http::ported::read_json(response).await?;
-        response
-            .get("totalTokens")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                norte_core::Error::Codec(
-                    "gemini wire: countTokens response has no totalTokens".to_owned(),
-                )
-            })
+        Ok(norte_http::ported::read_dto::<Count>(response)
+            .await?
+            .total_tokens)
     }
 
     /// Creates an explicit cached content from `request` and returns its

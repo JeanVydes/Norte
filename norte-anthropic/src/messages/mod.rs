@@ -1,3 +1,11 @@
+mod block;
+mod citation;
+mod completed;
+mod provider;
+mod usage;
+
+pub use completed::MessageOutput;
+pub(crate) use completed::NativeMessage;
 mod request;
 mod stream;
 
@@ -8,8 +16,8 @@ pub use stream::FuzzMessages;
 use std::sync::Arc;
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
-    SupportedParam, WireFamily,
+    Capabilities, ContinuityAdapter, FinishReason, Model, ModelRef, ModelRequest, ModelStream,
+    Result, SupportedParam, WireFamily,
 };
 use norte_http::{
     Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, ThinkingControl, VendorProfile,
@@ -115,6 +123,29 @@ impl WireAdapter for AnthropicMessages {
     /// capability error when log probabilities are asked for (this wire has
     /// none) or the profile does not declare a parameter the request asks for.
     fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
+        Ok(serde_json::to_value(self.prepare_generation(
+            request,
+            quirks,
+            request::Mode::Stream,
+        )?)?)
+    }
+
+    fn continuity(&self) -> &dyn ContinuityAdapter {
+        &self.continuity
+    }
+
+    fn decode_stream(&self, sse: SseStream) -> ModelStream {
+        stream::map(sse, self.continuity.clone(), self.profile.quirks())
+    }
+}
+
+impl AnthropicMessages {
+    fn prepare_generation(
+        &self,
+        request: &ModelRequest,
+        quirks: &Quirks,
+        mode: request::Mode,
+    ) -> Result<request::Prepared> {
         self.capabilities.check_request(&self.reference, request)?;
         if request.params.logprobs.is_some() {
             return Err(norte_core::Error::Capability {
@@ -133,26 +164,22 @@ impl WireAdapter for AnthropicMessages {
                 SupportedParam::StopSequences,
             ],
         )?;
-        request::build_with_quirks(
+        request::prepare(
             &self.reference,
             &self.continuity,
             &self.capabilities,
             request,
             quirks,
-            true,
+            mode,
         )
     }
-
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
+    pub(crate) fn batch_params(
+        &self,
+        request: &ModelRequest,
+    ) -> Result<impl serde::Serialize + use<>> {
+        self.prepare_generation(request, self.profile.quirks(), request::Mode::Batch)
     }
 
-    fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone(), self.profile.quirks())
-    }
-}
-
-impl AnthropicMessages {
     /// Counts the tokens a request would consume, using the vendor's
     /// `messages/count_tokens` endpoint so context limits can be checked before
     /// the call.
@@ -165,13 +192,13 @@ impl AnthropicMessages {
     /// Returns an error when the request cannot be expressed on this wire or the
     /// endpoint fails.
     pub async fn count_tokens(&self, request: &ModelRequest) -> Result<u64> {
-        let body = request::build_with_quirks(
+        let body = request::prepare(
             &self.reference,
             &self.continuity,
             &self.capabilities,
             request,
             self.profile.quirks(),
-            false,
+            request::Mode::Count,
         )?;
         let path = self
             .profile
@@ -180,14 +207,22 @@ impl AnthropicMessages {
             .transport
             .send(HttpRequest::post_json(&self.profile, &path, &body)?);
         let response = norte_http::ported::check_status(sent.await?).await?;
-        let response = norte_http::ported::read_json(response).await?;
-        response
-            .get("input_tokens")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                norte_core::Error::Codec(
-                    "anthropic wire: count_tokens response has no input_tokens".to_owned(),
-                )
-            })
+        Ok(norte_http::ported::read_dto::<InputCount>(response)
+            .await?
+            .input_tokens)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct InputCount {
+    input_tokens: u64,
+}
+fn finish_reason(reason: &str) -> FinishReason {
+    match reason {
+        "end_turn" | "stop_sequence" => FinishReason::Stop,
+        "max_tokens" | "model_context_window_exceeded" => FinishReason::Length,
+        "tool_use" => FinishReason::ToolCalls,
+        "refusal" => FinishReason::Refusal,
+        other => FinishReason::Other(other.to_owned()),
     }
 }

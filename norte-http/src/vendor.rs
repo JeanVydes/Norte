@@ -208,7 +208,7 @@ impl VendorProfile {
     /// and one for a second quirk of a variant already declared: two framings,
     /// or two replay rules, describe contradictory wires, and choosing between
     /// them by enum order would be a silent guess.
-    pub fn validate_quirks(&self, supported: fn(&Quirk) -> bool) -> Result<()> {
+    pub fn validate_quirks(&self, supported: impl Fn(&Quirk) -> bool) -> Result<()> {
         let mut seen: Vec<std::mem::Discriminant<Quirk>> = Vec::new();
         for quirk in &self.quirks {
             if quirk.is_host() {

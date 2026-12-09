@@ -76,7 +76,9 @@ fn push_content_message(
     for part in &message.parts {
         if let Part::Extension(ExtensionPart { namespace, data }) = part {
             if namespace.starts_with("openai") {
-                items.push(InputItem::Vendor(data.clone()));
+                items.push(InputItem::Vendor(super::super::types::vendor_record(
+                    data.clone(),
+                )?));
             }
         }
     }
@@ -110,14 +112,18 @@ fn push_assistant(
             | Part::ProviderToolResult(ProviderToolResultPart {
                 continuity: Some(token),
                 ..
-            }) => items.push(InputItem::Vendor(continuity.decode(token)?)),
+            }) => items.push(InputItem::Vendor(super::super::types::vendor_record(
+                continuity.decode(token)?,
+            )?)),
             Part::ToolCall(call) => {
                 items.push(InputItem::FunctionCall(tool_call_item(calls, call)));
             }
             Part::Extension(ExtensionPart { namespace, data })
                 if namespace.starts_with("openai") =>
             {
-                items.push(InputItem::Vendor(data.clone()));
+                items.push(InputItem::Vendor(super::super::types::vendor_record(
+                    data.clone(),
+                )?));
             }
             _ => {}
         }

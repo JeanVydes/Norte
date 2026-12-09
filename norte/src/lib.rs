@@ -14,7 +14,7 @@
 //!     .input(Modality::Text)
 //!     .output(Modality::Text)
 //!     .build();
-//! let model = norte::presets::openai_responses("gpt-5", "sk-test", capabilities)?;
+//! let model = norte::presets::openai_responses("my-model", "sk-test", capabilities)?;
 //! # }
 //! # Ok::<(), norte::Error>(())
 //! ```
@@ -26,17 +26,23 @@
 //! | --- | --- |
 //! | `default` | openai |
 //! | `http` | norte-http |
+//! | `systemone` | norte-systemone, http |
+//! | `voyage` | norte-voyage, http |
+//! | `mistral` | norte-mistral, http |
 //! | `openai` | norte-openai, http |
 //! | `anthropic` | norte-anthropic, http |
 //! | `gemini` | norte-gemini, http |
 //! | `bedrock` | norte-bedrock, http |
+//! | `realtime` | norte-http/websocket, norte-openai?/realtime, norte-gemini?/realtime, http |
+//! | `elevenlabs` | norte-elevenlabs, http |
+//! | `stability` | norte-stability, http |
 //! | `otel` | norte-otel, http |
 //! | `google` | gemini |
 //! | `tools` | norte-tools |
 //! | `media` | norte-core/media |
 //! | `mcp` | norte-mcp |
 //! | `testing` | norte-testing |
-//! | `full` | openai, anthropic, gemini, bedrock, otel, tools, media, mcp |
+//! | `full` | systemone, voyage, mistral, openai, anthropic, gemini, realtime, elevenlabs, stability, bedrock, otel, tools, media, mcp |
 //! <!-- END GENERATED: features -->
 
 #![forbid(unsafe_code)]
@@ -58,6 +64,8 @@ pub use norte_anthropic as anthropic;
 pub use norte_bedrock as bedrock;
 #[cfg(feature = "media")]
 pub use norte_core::media_image as media;
+#[cfg(feature = "elevenlabs")]
+pub use norte_elevenlabs as elevenlabs;
 #[cfg(feature = "gemini")]
 pub use norte_gemini as gemini;
 #[cfg(feature = "mcp")]
@@ -66,6 +74,8 @@ pub use norte_mcp as mcp;
 pub use norte_openai as openai;
 #[cfg(feature = "otel")]
 pub use norte_otel as otel;
+#[cfg(feature = "stability")]
+pub use norte_stability as stability;
 #[cfg(feature = "testing")]
 pub use norte_testing as testing;
 #[cfg(feature = "tools")]
@@ -88,9 +98,9 @@ pub use norte_openai::{OpenAiChat, OpenAiEmbeddings, OpenAiResponses};
 /// # use norte::{Capabilities, Modality};
 /// # let capabilities = Capabilities::builder().input(Modality::Text).build();
 /// // The Responses wire, the primary surface...
-/// let model = norte::presets::openai_responses("gpt-5", "sk-test", capabilities.clone())?;
+/// let model = norte::presets::openai_responses("my-model", "sk-test", capabilities.clone())?;
 /// // ...or Chat Completions, the wire most compatible vendors speak.
-/// let model = norte::presets::openai_chat("gpt-4o", "sk-test", capabilities)?;
+/// let model = norte::presets::openai_chat("my-model", "sk-test", capabilities)?;
 /// # }
 /// # Ok::<(), norte::Error>(())
 /// ```
@@ -129,6 +139,18 @@ pub mod prelude {
     pub use norte_tools::{EditTool, ReadTool, ShellTool, WriteTool};
 }
 
+/// Native mistral wire implementations.
+#[cfg(feature = "mistral")]
+pub use norte_mistral as mistral;
+
+/// Native voyage wire implementations.
+#[cfg(feature = "voyage")]
+pub use norte_voyage as voyage;
+
+/// The System One decision wire.
+#[cfg(feature = "systemone")]
+pub use norte_systemone as systemone;
+
 #[cfg(test)]
 mod tests {
 
@@ -138,8 +160,8 @@ mod tests {
     fn the_root_is_the_core() {
         let reference = ModelRef::new(
             ProviderId::new("openai").expect("a provider"),
-            ModelId::new("gpt-5").expect("a model"),
+            ModelId::new("my-model").expect("a model"),
         );
-        assert_eq!(reference.to_string(), "openai/gpt-5");
+        assert_eq!(reference.to_string(), "openai/my-model");
     }
 }

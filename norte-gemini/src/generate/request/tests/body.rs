@@ -6,15 +6,18 @@ use super::fixtures::{continuity, model};
 use norte_core::ReasoningRequest;
 
 #[test]
-fn count_tokens_body_omits_generation_config() {
+fn count_tokens_wraps_the_exact_generation_config() {
     let mut request =
         ModelRequest::new(model(), vec![Message::system("rules"), Message::user("hi")]);
     request.params.temperature = Some(0.5);
     request.reasoning = ReasoningRequest::Budget(256);
-    let body = build_count(&model(), &continuity(), &request).expect("build");
+    let native = build(&model(), &continuity(), &request).expect("native");
+    let wrapper = count_body(&model(), native.clone()).expect("count");
+    let body = &wrapper["generateContentRequest"];
+    assert_eq!(body.get("generationConfig"), native.get("generationConfig"));
     assert_eq!(body["systemInstruction"]["parts"][0]["text"], "rules");
     assert_eq!(body["contents"][0]["parts"][0]["text"], "hi");
-    assert!(body.get("generationConfig").is_none());
+    assert!(body.get("generationConfig").is_some());
 }
 
 #[test]

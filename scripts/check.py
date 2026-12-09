@@ -13,14 +13,15 @@ ROOT = Path(__file__).resolve().parent.parent
 
 STEPS = [
     ("format", ["cargo", "fmt", "--all", "--", "--check"]),
-    ("clippy", ["cargo", "clippy", "--workspace", "--all-targets", "--offline", "--", "-D", "warnings"]),
-    ("tests", ["cargo", "test", "--workspace", "--offline"]),
-    ("docs", ["cargo", "doc", "--workspace", "--no-deps", "--document-private-items", "--offline"]),
+    ("clippy", ["cargo", "clippy", "--workspace", "--all-features", "--all-targets", "--offline", "--", "-D", "warnings"]),
+    ("tests", ["cargo", "test", "--workspace", "--all-features", "--offline"]),
+    ("docs", ["cargo", "doc", "--workspace", "--all-features", "--no-deps", "--document-private-items", "--offline"]),
     ("wasm targets and browser", ["bash", "scripts/check-wasm.sh"]),
     ("HTTP owner fixture", ["python3", "-B", "scripts/test_http_owner.py"]),
     ("HTTP owner", ["bash", "scripts/check-http-owner.sh"]),
     ("duplication", ["bash", "scripts/check-duplication.sh"]),
     ("dependencies", ["bash", "scripts/check-dependencies.sh"]),
+    ("external wire without vendor features", ["python3", "-B", "scripts/check_layer_ownership.py", "--minimal-consumer"]),
     ("file length", ["bash", "scripts/check-file-length.sh"]),
     ("generated docs", ["bash", "scripts/gen-docs.sh", "--check"]),
     ("unused dependencies", ["cargo", "machete"]),

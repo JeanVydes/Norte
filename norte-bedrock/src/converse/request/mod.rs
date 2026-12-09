@@ -5,10 +5,12 @@
 //! configuration and extensions fill the envelope. Every part that cannot be
 //! expressed is a typed error, never an omission.
 
-use norte_core::{ModelRef, ModelRequest, Result, splice_vendor_extensions};
+use norte_core::{ModelRef, ModelRequest, Result};
 use norte_http::Quirks;
+#[cfg(test)]
 use serde_json::Value;
 
+#[cfg(test)]
 use crate::WIRE_CONVERSE;
 use crate::continuity::BedrockContinuity;
 
@@ -27,7 +29,7 @@ use messages::{Boundaries, build_messages, system_blocks, system_messages};
 use params::{check_reasoning, inference_config, output_config};
 use tools::tool_config;
 
-use super::types::request::{ConverseRequest, InferenceConfig};
+use super::types::request::{ConversePrompt, ConverseRequest, InferenceConfig};
 
 /// Builds the wire body of one `ConverseStream` request.
 ///
@@ -35,12 +37,12 @@ use super::types::request::{ConverseRequest, InferenceConfig};
 ///
 /// Returns a capability error when a requested parameter or control has no
 /// field on this wire, and a codec error when a part cannot be expressed.
-pub(crate) fn build(
+pub(super) fn prepare(
     model: &ModelRef,
     continuity: &BedrockContinuity,
     quirks: &Quirks,
     request: &ModelRequest,
-) -> Result<Value> {
+) -> Result<ConverseRequest> {
     params::check_request(model, request)?;
     check_reasoning(model, request, quirks)?;
     messages::check_instruction_order(model, &request.messages)?;
@@ -57,37 +59,46 @@ pub(crate) fn build(
         .unwrap_or_default();
     let calls = call_index(continuity, &request.messages);
     let system = system_blocks(instructions, boundaries, ttl.as_deref());
-    let body = ConverseRequest {
-        messages: build_messages(
-            model,
-            continuity,
-            &calls,
-            conversation,
-            &Boundaries {
-                ends: boundaries,
-                offset: instructions.len(),
-                ttl: ttl.as_deref(),
-            },
-            quirks,
-        )?,
-        system: (!system.is_empty()).then_some(system),
+    let extensions = extensions::read(model, request)?;
+    Ok(ConverseRequest {
+        prompt: ConversePrompt {
+            messages: build_messages(
+                model,
+                continuity,
+                &calls,
+                conversation,
+                &Boundaries {
+                    ends: boundaries,
+                    offset: instructions.len(),
+                    ttl: ttl.as_deref(),
+                },
+                quirks,
+            )?,
+            system: (!system.is_empty()).then_some(system),
+            tool_config: tool_config(model, &request.tools, request.params.tool_choice.as_ref())?,
+            additional_model_request_fields: extensions.additional_model_request_fields,
+        },
         // No parameters at all is no object: the wire omits what the host did
         // not ask for, rather than sending an empty configuration.
         inference_config: {
             let config = inference_config(request, quirks);
             (config != InferenceConfig::default()).then_some(config)
         },
-        tool_config: tool_config(model, &request.tools, request.params.tool_choice.as_ref())?,
         output_config: output_config(request, quirks, None),
-        ..ConverseRequest::default()
-    };
-    let mut body = serde_json::to_value(body)?;
-    let object = body
-        .as_object_mut()
-        .ok_or_else(|| norte_core::Error::Codec("bedrock: the body is not an object".to_owned()))?;
-    extensions::splice(model, request, object)?;
-    splice_vendor_extensions(model, WIRE_CONVERSE, &request.extensions, object)?;
-    Ok(body)
+        extensions: extensions.generation,
+    })
+}
+
+#[cfg(test)]
+fn build(
+    model: &ModelRef,
+    continuity: &BedrockContinuity,
+    quirks: &Quirks,
+    request: &ModelRequest,
+) -> Result<Value> {
+    Ok(serde_json::to_value(prepare(
+        model, continuity, quirks, request,
+    )?)?)
 }
 
 #[cfg(test)]

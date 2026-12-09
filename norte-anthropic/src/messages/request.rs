@@ -29,8 +29,10 @@ mod types;
 #[path = "../../tests/unit/messages/request/mod.rs"]
 mod tests;
 
+use super::block::{TextKind, ToolUseBlock, ToolUseKind};
+pub(super) use cache::CacheControl;
 pub use cache::CacheTtl;
-use cache::{CacheControl, boundary_at, cache_control, cache_ttl, has_cache_control};
+use cache::{boundary_at, cache_control, cache_ttl, has_cache_control};
 use calls::{CallIndex, call_index, vendor_call};
 use choice::{ToolChoiceBody, tool_choice};
 use content::{build_messages, system_blocks, text_block};
@@ -40,8 +42,8 @@ use tools::{build_tools, media_block, tool_result_block};
 
 use types::{
     Block, DocumentBlock, DocumentKind, FunctionTool, ImageBlock, ImageKind, MediaSourceBlock,
-    MessagesBody, TextBlock, TextKind, Thinking, ThinkingDisplay, Tool, ToolResultBlock,
-    ToolResultContent, ToolResultKind, ToolUseBlock, ToolUseKind, WireMessage, WireRole,
+    MessagesBody, TextBlock, Thinking, ThinkingDisplay, Tool, ToolResultBlock, ToolResultContent,
+    ToolResultKind, WireMessage, WireRole,
 };
 
 /// Fallback `max_tokens` for the Messages wire, which requires the field. Hosts
@@ -85,34 +87,72 @@ pub(crate) fn build_count(
     build_body(model, continuity, capabilities, request, false)
 }
 
-/// Builds and validates a request using the host's declared wire quirks.
-pub(crate) fn build_with_quirks(
+/// The Messages API defines distinct fields for streaming, counting and batch generation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Stream,
+    Count,
+    Batch,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum Prepared {
+    Native(Box<MessagesBody>),
+    // Only host-supplied dotted vendor extensions require a merged object.
+    Extended(serde_json::Map<String, Value>),
+}
+
+pub(crate) fn prepare(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
     capabilities: &Capabilities,
     request: &ModelRequest,
     quirks: &Quirks,
-    stream: bool,
-) -> Result<Value> {
+    mode: Mode,
+) -> Result<Prepared> {
     let omit_breakpoints = quirks.contains(&Quirk::NoPromptCacheBreakpoints);
     let boundaries = if omit_breakpoints {
         &[]
     } else {
         request.cache_boundaries.as_slice()
     };
-    let body = build_body_with_boundaries(
+    let body = build_typed(
         model,
         continuity,
         capabilities,
         request,
-        stream,
+        mode,
         boundaries,
         quirks,
     )?;
-    if omit_breakpoints && has_cache_control(&body) {
+    let extension_keys = request
+        .extensions
+        .keys()
+        .filter(|key| key.family().map(norte_core::WireFamily::as_str) == Some(WIRE_MESSAGES));
+    if mode != Mode::Stream
+        && extension_keys
+            .clone()
+            .any(|key| key.path().and_then(|p| p.split('.').next()) == Some("stream"))
+    {
         return Err(Error::Capability {
             model: model.clone(),
-            feature: "cache_control (profile declares NoPromptCacheBreakpoints)".to_owned(),
+            feature: "stream is not a parameter on this Messages endpoint".into(),
+        });
+    }
+    let body = if extension_keys.count() == 0 {
+        Prepared::Native(Box::new(body))
+    } else {
+        let Value::Object(mut object) = serde_json::to_value(body)? else {
+            return Err(Error::Codec("expected Messages object".into()));
+        };
+        splice_vendor_extensions(model, WIRE_MESSAGES, &request.extensions, &mut object)?;
+        Prepared::Extended(object)
+    };
+    if omit_breakpoints && has_cache_control(&serde_json::to_value(&body)?) {
+        return Err(Error::Capability {
+            model: model.clone(),
+            feature: "cache_control (profile declares NoPromptCacheBreakpoints)".into(),
         });
     }
     Ok(body)
@@ -126,27 +166,27 @@ fn build_body(
     request: &ModelRequest,
     stream: bool,
 ) -> Result<Value> {
-    build_body_with_boundaries(
+    Ok(serde_json::to_value(prepare(
         model,
         continuity,
         capabilities,
         request,
-        stream,
-        &request.cache_boundaries,
         &Quirks::new(),
-    )
+        if stream { Mode::Stream } else { Mode::Count },
+    )?)?)
 }
 
-fn build_body_with_boundaries(
+fn build_typed(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
     capabilities: &Capabilities,
     request: &ModelRequest,
-    stream: bool,
+    mode: Mode,
     boundaries: &[u32],
     quirks: &Quirks,
-) -> Result<Value> {
-    if stream {
+) -> Result<MessagesBody> {
+    let generation = mode != Mode::Count;
+    if generation {
         request.params.validate()?;
     }
     let instructions = instruction_count(&request.messages);
@@ -162,8 +202,8 @@ fn build_body_with_boundaries(
 
     let body = MessagesBody {
         model: model.model.as_str().to_owned(),
-        max_tokens: stream.then_some(max_tokens),
-        stream: stream.then_some(true),
+        max_tokens: generation.then_some(max_tokens),
+        stream: (mode == Mode::Stream).then_some(true),
         system: system_blocks(leading, boundaries, ttl),
         messages: build_messages(
             continuity,
@@ -176,31 +216,18 @@ fn build_body_with_boundaries(
         )?,
         tools: build_tools(model, &request.tools)?,
         tool_choice: tool_choice(model, &request.tools, &request.params)?,
-        temperature: request.params.temperature.filter(|_| stream),
-        top_p: request.params.top_p.filter(|_| stream),
-        top_k: request.params.top_k.filter(|_| stream),
-        stop_sequences: if stream {
+        temperature: request.params.temperature.filter(|_| generation),
+        top_p: request.params.top_p.filter(|_| generation),
+        top_k: request.params.top_k.filter(|_| generation),
+        stop_sequences: if generation {
             request.params.stop_sequences.clone()
         } else {
             Vec::new()
         },
-        thinking: if stream {
-            thinking_config(model, capabilities, request, max_tokens, quirks)?
-        } else {
-            None
-        },
-        output_config: if stream {
-            output_config(request, quirks)
-        } else {
-            None
-        },
+        thinking: thinking_config(model, capabilities, request, max_tokens, quirks)?,
+        output_config: output_config(request, quirks),
     };
-    let mut body = serde_json::to_value(&body)?;
-    let body = body
-        .as_object_mut()
-        .ok_or_else(|| Error::Codec("anthropic: the body is not an object".to_owned()))?;
-    splice_vendor_extensions(model, WIRE_MESSAGES, &request.extensions, body)?;
-    Ok(Value::Object(body.clone()))
+    Ok(body)
 }
 
 fn instruction_count(messages: &[Message]) -> usize {

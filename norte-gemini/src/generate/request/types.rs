@@ -11,6 +11,7 @@
 //! [`WirePart::Vendor`], the one documented remainder variant of an open-ended
 //! part list.
 
+use super::super::content::{Blob, Content, FileReference, FunctionCall};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -27,7 +28,7 @@ pub(crate) struct GenerateBody {
     pub ttl: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_instruction: Option<SystemInstruction>,
-    pub contents: Vec<Content>,
+    pub contents: Vec<Content<ContentRole, WirePart>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Tool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -39,13 +40,6 @@ pub(crate) struct GenerateBody {
 /// The system prompt, as a content with no role.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct SystemInstruction {
-    pub parts: Vec<WirePart>,
-}
-
-/// One turn of the conversation.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Content {
-    pub role: ContentRole,
     pub parts: Vec<WirePart>,
 }
 
@@ -84,14 +78,7 @@ pub(crate) struct TextPart {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FunctionCallPart {
-    pub function_call: FunctionCall,
-}
-
-/// The call itself: the name and the arguments the model produced.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct FunctionCall {
-    pub name: String,
-    pub args: Value,
+    pub function_call: FunctionCall<Value>,
 }
 
 /// The result of a call, back to the model.
@@ -126,27 +113,11 @@ pub(crate) struct InlineData {
     pub inline_data: Blob,
 }
 
-/// A blob's MIME type and its base64 bytes.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Blob {
-    pub mime_type: String,
-    pub data: String,
-}
-
 /// A resource the vendor fetches by URI.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileData {
     pub file_data: FileReference,
-}
-
-/// The MIME type and URI of a file.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct FileReference {
-    pub mime_type: String,
-    pub file_uri: String,
 }
 
 /// One entry of `tools`.

@@ -7,7 +7,7 @@ use norte_core::wire::{opt_str, str_field, u32_field};
 
 use super::decoder::Decoder;
 use super::reasoning::ReasoningState;
-use super::values::{block_citations, citation_of};
+use crate::messages::citation::citation_of;
 
 impl Decoder {
     pub(super) fn block_start(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
@@ -18,7 +18,14 @@ impl Decoder {
         match opt_str(block, "type") {
             Some("text") => {
                 let mut events = vec![StreamEvent::TextStart { index }];
-                events.extend(block_citations(index, block));
+                if let Some(citations) = block.get("citations").and_then(Value::as_array) {
+                    for item in citations {
+                        events.push(StreamEvent::Citation {
+                            index,
+                            citation: citation_of(item)?,
+                        });
+                    }
+                }
                 Ok(events)
             }
             Some("thinking") => {
@@ -85,7 +92,7 @@ impl Decoder {
                 })?;
                 Ok(vec![StreamEvent::Citation {
                     index,
-                    citation: citation_of(citation),
+                    citation: citation_of(citation)?,
                 }])
             }
             Some("thinking_delta" | "signature_delta") => self.reasoning_delta(index, delta),
@@ -106,7 +113,7 @@ impl Decoder {
                     }
                 }
             }
-            if let Some(event) = self.provider_event(index, &block) {
+            if let Some(event) = self.vendor_tools.event(index, &block)? {
                 return Ok(vec![
                     StreamEvent::Continuity {
                         index,

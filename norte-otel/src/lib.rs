@@ -28,6 +28,8 @@ pub mod embedding;
 pub mod instruments;
 /// The `Layer` implementation.
 pub mod layer;
+/// Logical capability calls, including remote-job lifecycle actions.
+pub mod operation;
 /// The semantic-convention revision this crate follows.
 pub mod semconv;
 /// What one operation observes, with bounded memory.

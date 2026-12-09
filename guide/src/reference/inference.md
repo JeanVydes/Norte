@@ -16,12 +16,13 @@ A host can expose `&dyn NativeBatch<Input = Vec<BatchItem>>` over both inline Me
 
 ## Protocol coverage
 
-Each row links to the actual local contract tests. These are **not** cloud certification, service availability, credential checks or a list of supported commercial models. See crate docs for protocol references and wire-specific restrictions.
+Each row links to the actual local contract tests. These are **not** cloud certification, service availability, credential checks or a list of supported commercial models. See the [inference contract checks](inference-conformance.md) for exact caller-visible guarantees, measurements and intentionally unverified behavior. Crate docs describe individual protocol restrictions.
 
 <!-- BEGIN GENERATED: inference -->
 | Operation | Checked native scope | Fixture source |
 | --- | --- | --- |
 | Native batch + structured input count | Responses file jobs; Messages inline jobs; Gemini Developer inline/file jobs; Bedrock S3 control plane + Converse count | [norte-openai:native_batch](../../../norte-openai/tests/native_batch.rs), [norte-anthropic:native_batch](../../../norte-anthropic/tests/native_batch.rs), [norte-gemini:native_batch](../../../norte-gemini/tests/native_batch.rs), [norte-bedrock:native_batch](../../../norte-bedrock/tests/native_batch.rs) |
+| Batch manifests and results | OpenAI Responses, Chat, Embeddings and Moderations rows; correlated Items vs pending or external-snapshot results through a single consumer | [norte-openai:native_count](../../../norte-openai/tests/native_count.rs), [norte-openai:batch_manifest](../../../norte-openai/tests/batch_manifest.rs), [norte:batch_results](../../../norte/tests/injected_ports/batch_results.rs) |
 | Native file batch | Mistral jobs; Voyage batch for embeddings, contextualized embeddings and rerank; not a generic compatible wire | [norte:batch_wires](../../../norte/tests/batch_wires.rs) |
 | Reranking | Cohere v2; Voyage; Jina text/visual document; Bedrock Agent Runtime text/JSON, including paged results | [norte:ranking_wires](../../../norte/tests/ranking_wires.rs) |
 | Classification and moderation | Mistral text or chat; OpenAI text/image moderation; no implicit allow/block policy | [norte:wires](../../../norte/tests/assessment/wires.rs), [norte:chat](../../../norte/tests/assessment/chat.rs) |

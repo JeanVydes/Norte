@@ -1,4 +1,5 @@
 Native batch + structured input count	Responses file jobs; Messages inline jobs; Gemini Developer inline/file jobs; Bedrock S3 control plane + Converse count	norte-openai/tests/native_batch.rs norte-anthropic/tests/native_batch.rs norte-gemini/tests/native_batch.rs norte-bedrock/tests/native_batch.rs
+Batch manifests and results	OpenAI Responses, Chat, Embeddings and Moderations rows; correlated Items vs pending or external-snapshot results through a single consumer	norte-openai/tests/native_count.rs norte-openai/tests/batch_manifest.rs norte/tests/injected_ports/batch_results.rs
 Native file batch	Mistral jobs; Voyage batch for embeddings, contextualized embeddings and rerank; not a generic compatible wire	norte/tests/batch_wires.rs
 Reranking	Cohere v2; Voyage; Jina text/visual document; Bedrock Agent Runtime text/JSON, including paged results	norte/tests/ranking_wires.rs
 Classification and moderation	Mistral text or chat; OpenAI text/image moderation; no implicit allow/block policy	norte/tests/assessment/wires.rs norte/tests/assessment/chat.rs

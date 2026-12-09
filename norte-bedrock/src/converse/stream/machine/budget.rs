@@ -1,7 +1,7 @@
 //! The bounds the decoder keeps while a block is open.
 //!
-//! They are not a second policy beside [`StreamLimits`](norte_core::StreamLimits)
-//! and [`EventStreamLimits`](norte_http::eventstream::EventStreamLimits): the
+//! They are not a second policy beside [`StreamLimits`] and
+//! [`EventStreamLimits`]: the
 //! first bounds the parts the accumulator closes, the second bounds one frame,
 //! and this bounds what the decoder holds *between* frames. It is built from the
 //! first where it can be, so a host that raises its stream limits raises these

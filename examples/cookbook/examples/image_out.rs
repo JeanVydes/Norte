@@ -17,7 +17,7 @@ use std::error::Error;
 use std::fs;
 
 use futures_util::StreamExt;
-use norte::http::{AuthScheme, VendorProfile};
+use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
 use norte::openai::{OpenAiChat, WIRE_CHAT, openai_endpoints};
 use norte::{
     Capabilities, MediaSource, Message, Modality, Model, ModelRequest, Part, StreamAccumulator,

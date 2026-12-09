@@ -1,48 +1,36 @@
-//! A picture in: bytes on the wire, with no engine and no session.
-//!
-//! Media travels as a `Part::Media` inside a message. `Model` takes the whole
-//! request, so sending an image is building the right part and letting the
-//! adapter translate it: an `OpenAI`-compatible wire inlines the bytes as a data
-//! `URL`, the native vendors upload them and send a reference.
-//!
-//! The declaration advertises the modality first. A model that says it takes
-//! text only is refused with a typed error rather than a silent drop.
-//!
-//! ```sh
-//! cargo run -p norte-cookbook --example image-in
-//! ```
+//! Inspect a built-in one-pixel PNG on an image-capable Chat Completions model.
+//! The wire encodes the PNG inline; no file upload or blob store is involved.
 
-use std::error::Error;
+use std::{env, error::Error};
 
 use base64::Engine as _;
 use futures_util::StreamExt;
 use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
 use norte::openai::{OpenAiChat, WIRE_CHAT, openai_endpoints};
 use norte::{
-    Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model,
+    Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model, ModelRef,
     ModelRequest, Part, Role, StreamEvent, StreamingGranularity, TextPart, Usage,
 };
 
-/// The endpoint, model and key this recipe talks to, spelled out so the file
-/// can be copied and run without setting anything in the environment. A real
-/// host reads them from its own configuration; a placeholder key is what a
-/// recipe can ship, and the provider answers it with an authentication error.
-const MODEL: &str = "openai/gpt-6.2-sol";
-const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-const API_KEY: &str = "sk-or-REPLACE_ME";
-
 /// A 1×1 PNG: the smallest thing that is still a real image.
-const ONE_PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+const ONE_PIXEL_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(ONE_PIXEL_PNG)?;
 
+    let reference = ModelRef::new("deployment".parse()?, env::var("NORTE_MODEL")?.parse()?);
+    let profile = VendorProfile::new(
+        reference.provider.clone(),
+        WIRE_CHAT.parse()?,
+        &env::var("NORTE_BASE_URL")?,
+    )?
+    .with_endpoints(openai_endpoints())
+    .with_auth(AuthScheme::bearer(env::var("NORTE_API_KEY")?));
     let model = OpenAiChat::new(
-        format!("openrouter/{MODEL}").parse()?,
-        VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
-            .with_endpoints(openai_endpoints())
-            .with_auth(AuthScheme::bearer(API_KEY)),
+        reference,
+        profile,
         Capabilities::builder()
             // Both directions: this recipe sends an image and asks about it.
             .input(Modality::Text)
@@ -92,8 +80,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // rather than becoming a zero nobody measured.
     println!(
         "\n\ninput {} · output {}",
-        usage.input_tokens.unwrap_or(0),
-        usage.output_tokens.unwrap_or(0)
+        usage
+            .input_tokens
+            .map_or_else(|| "not reported".to_owned(), |n| n.to_string()),
+        usage
+            .output_tokens
+            .map_or_else(|| "not reported".to_owned(), |n| n.to_string())
     );
 
     Ok(())

@@ -1,42 +1,53 @@
-# cookbook
+# Norte cookbook
 
-Small recipes for specific Norte tasks. Nothing is shared between them, so a
-recipe can be read — and copied — without the rest of the crate.
+Each example calls a public port on the `norte` facade. The standalone cookbook
+enables the `openai` wire and the optional `testing` helpers. It does not
+require a separate agent runtime.
 
-Every recipe depends on the `norte` facade alone, never on a crate behind it:
-the core types come from its root, a provider from `norte::openai`, the shared
-HTTP types from `norte::http`, and the scripted model from `norte::testing`.
-They speak to the `Model` port or the turn loop directly, without an engine.
-`tools` never calls a model at all.
+## Run one recipe
 
-## Run
-
-From the repository root, the first streaming Chat Completions recipe is:
+From the repository root:
 
 ```sh
 cargo run --manifest-path examples/cookbook/Cargo.toml --example model
 ```
 
-Supply a trusted API base (including its version prefix) in `NORTE_BASE_URL`,
-your deployment's native model ID in `NORTE_MODEL`, and a bearer credential
-in `NORTE_API_KEY`. This recipe sends one real request and prints the answer or
-refusal; your deployment may charge for it. Don't put the key in source.
-Use `--example tools` for a no-network, no-key introduction. Other recipes
-have their own configuration: inspect their inputs before running them.
+For the deployment recipes, set `NORTE_BASE_URL` to your trusted API base
+(including any version prefix), `NORTE_MODEL` to an ID that supports the
+chosen operation, and `NORTE_API_KEY` through your normal secret manager or
+environment. They can incur charges. Changing the model ID does not turn a
+Chat endpoint into an Embeddings or Images endpoint.
 
-## Recipes
-
-| Example | What it shows |
+| Deployment recipe | What it sends or writes |
 | --- | --- |
-| `model` | One streamed text request to your configured deployment. |
-| `turn` | The turn loop reduced to its bones: history as a `Vec<Message>`. |
-| `tool_loop` | A complete tool loop: the recipe a host copies to write its own. |
-| `chat` | A whole conversation: several turns, tools and a bounded retry. |
-| `tools` | Declaring and running tools, no model involved. |
-| `embeddings` | Content to vectors through `EmbeddingModel`, with a declared width and encoding. |
-| `layer` | A layer around a model call. |
-| `image_in` | Sending an image to a model. |
-| `image_out` | Receiving an image back and storing it. |
+| [model](examples/model.rs) | One Chat Completions text request. Prints streamed text or a refusal. |
+| [turn](examples/turn.rs) | Three Chat Completions requests. The host carries forward its in-memory message history. |
+| [embeddings](examples/embeddings.rs) | Three texts in one native Embeddings request. Prints vector indices, observed width, and reported input tokens if present; no fixed dimension or custom encoding is assumed. |
+| [image_in](examples/image_in.rs) | A built-in one-pixel PNG and a question to an image-input, text-output Chat model. No input file or blob store is required. |
+| [image_out](examples/image_out.rs) | One native Images generation, not a Chat completion. Requires a model accepting PNG output and a new output filename in an existing writable directory; does not overwrite files or fetch external URLs. |
 
-The cookbook is not a workspace member: build it on its own with
-`cargo run -p norte-cookbook --example <name>` from this directory.
+For example, with an image-generation deployment configured:
+
+```sh
+cargo run --manifest-path examples/cookbook/Cargo.toml --example image_out -- ./generated.png
+```
+
+## Without a provider account
+
+| Local recipe | What it exercises |
+| --- | --- |
+| [tools](examples/tools.rs) | Tool declarations and schemas; no model or network. |
+| [chat](examples/chat.rs) and [tool_loop](examples/tool_loop.rs) | Host-owned conversation and tool loops with a scripted model. |
+| [layer](examples/layer.rs) | A model wrapper around a scripted implementation. |
+| [token_count](examples/token_count.rs) | A local HTTP peer returns an exact input count through the Responses wire. |
+| [moderation](examples/moderation.rs) | A local HTTP peer reports a category verdict without an overall verdict; no policy decision is invented. |
+
+The last two fixtures need only `NORTE_MODEL` (use any nonempty test ID);
+they start their own loopback server and use no real credential. A fixture
+response isn't a measurement of a commercial model.
+
+Build every example together without running them:
+
+```sh
+cargo build --manifest-path examples/cookbook/Cargo.toml --examples
+```

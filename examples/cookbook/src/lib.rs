@@ -1,12 +1,7 @@
-//! Recipes for specific `Norte` tasks. Each one is a runnable example and
-//! holds everything it needs, including its own model wiring:
-//!
-//! ```sh
-//! OPENROUTER_API_KEY=sk-or-... cargo run -p norte-cookbook --example model
-//! ```
-//!
-//! There is no shared code here on purpose: the only thing a recipe reuses is
-//! the library. `tools` needs no key; the rest talk to a real model.
+//! Runnable examples of Norte's public Rust APIs. See the cookbook README
+//! for each recipe's inputs and whether it uses a configured service,
+//! a loopback protocol fixture, or an in-process model. The helper below is
+//! shared by recipes that illustrate local tool execution.
 
 /// The toy weather tool shared by the `tool_loop` recipe.
 pub mod weather_tool {

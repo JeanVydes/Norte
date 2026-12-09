@@ -266,3 +266,10 @@ Before finishing, verify:
 - [ ] No secrets in code or logs, and external input is parsed into types at the boundary.
 - [ ] All CI gates were actually run, and the report states the real results.
 - [ ] Net LOC is as small as it can reasonably be.
+
+## 21. Transport and protocol ownership
+
+- Follow [the architecture reference](guide/src/architecture.md). Add a provider or protocol consumer through existing ports, not a private HTTP client. A raw response is not a successful operation: interpret status before decoding bodies or handing out file streams.
+- One reader owns a message stream. Writers may be shared; finishing a connection must reject new admissions and release pending work. On cancellation, no detached task may keep its owner or remote body alive. Document aggregate budgets separately from per-frame limits.
+- Changes to credentials, redirects, streaming bodies, Files scope, cancellation, or retries need a contract-level test at the consuming entry point. Keep runtime tests distinct from target compilation and from live, potentially billable requests.
+- Run the HTTP ownership gate and its fixture; the resolved dependency graph enforces direct client ownership, not runtime semantics. Do not describe a failing or unexecuted check as proof.

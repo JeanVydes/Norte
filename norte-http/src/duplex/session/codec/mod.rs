@@ -1,7 +1,8 @@
 //! Shared bounded framing; protocol-specific JSON belongs to its own implementation.
 use crate::HttpRequest;
 use norte_core::realtime::{
-    LiveOutput, RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame, TurnDetection,
+    DetailedRealtimeFrame, LiveOutput, RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame,
+    TurnDetection,
 };
 use norte_core::{Error, ModelRef, Result, ToolKind, ToolSpec};
 mod fields;
@@ -64,17 +65,30 @@ pub trait SocketProtocol: Send + Sync {
     /// # Errors
     /// Reports unsupported input, invalid wire data or exchange failures.
     fn frame(&self, json: &str, model: &ModelRef, scope: Option<&str>) -> Result<RealtimeFrame>;
+    /// Decode one frame with per-event metadata when the wire reports any.
+    /// The default preserves existing codecs and does not infer missing data.
+    ///
+    /// # Errors
+    /// Has the same protocol error contract as [`Self::frame`].
+    fn frame_detailed(
+        &self,
+        json: &str,
+        model: &ModelRef,
+        scope: Option<&str>,
+    ) -> Result<DetailedRealtimeFrame> {
+        self.frame(json, model, scope).map(Into::into)
+    }
 }
 pub(crate) fn decode(
     wire: &dyn SocketProtocol,
     data: &str,
     model: &ModelRef,
     scope: Option<&str>,
-) -> Result<RealtimeFrame> {
+) -> Result<DetailedRealtimeFrame> {
     if !data.trim_start().starts_with('{') {
         return Err(Error::Codec("realtime frame is not an object".into()));
     }
-    wire.frame(data, model, scope)
+    wire.frame_detailed(data, model, scope)
 }
 /// Build a capability error for a condition the selected wire cannot represent.
 #[must_use]

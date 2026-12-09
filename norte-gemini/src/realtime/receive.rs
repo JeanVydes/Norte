@@ -1,7 +1,7 @@
 //! Known Live server messages. Native parts, tool arguments and vendor metadata stay lossless.
 use norte_core::{
-    Error, ModelRef, Result,
-    realtime::{RealtimeEvent as Event, RealtimeFrame, ResumeHandle},
+    Error, MimeType, ModelRef, Result,
+    realtime::{DetailedRealtimeFrame, RealtimeAudioFormat, RealtimeEvent as Event, ResumeHandle},
     wire::base64_decode,
 };
 use norte_http::duplex::session::framing::{received_tool_call_id, reported_tokens};
@@ -10,7 +10,7 @@ use serde::{
     de::{IgnoredAny, MapAccess, Visitor},
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 /// These fields only decide whether to emit the original bounded frame. Consume
 /// unknown members without copying their keys and values into a second tree.
 fn has_extensions<'de, D: Deserializer<'de>>(
@@ -131,9 +131,13 @@ struct Tokens {
 pub(super) fn acknowledged(v: &str) -> bool {
     serde_json::from_str::<Frame>(v).is_ok_and(|f| f.setup_complete.is_some())
 }
-pub(super) fn gemini(v: &str, model: &ModelRef, scope: Option<&str>) -> Result<RealtimeFrame> {
+pub(super) fn gemini(
+    v: &str,
+    model: &ModelRef,
+    scope: Option<&str>,
+) -> Result<DetailedRealtimeFrame> {
     let frame: Frame = serde_json::from_str(v)?;
-    let mut out = Vec::new();
+    let mut out = DetailedRealtimeFrame::default();
     let mut native = frame.has_extensions || frame.setup_complete.is_some();
     if let Some(content) = frame.server_content {
         native |= content.has_extensions;
@@ -193,15 +197,12 @@ pub(super) fn gemini(v: &str, model: &ModelRef, scope: Option<&str>) -> Result<R
             u.vendor,
         ));
     }
-    if native || out.is_empty() {
+    if native || out.frame().events.is_empty() {
         out.push(Event::Native(serde_json::from_str(v)?));
     }
-    Ok(RealtimeFrame {
-        events: out,
-        ..Default::default()
-    })
+    Ok(out)
 }
-fn parts(parts: Vec<Part>, out: &mut Vec<Event>) -> Result<()> {
+fn parts(parts: Vec<Part>, out: &mut DetailedRealtimeFrame) -> Result<()> {
     if parts.len() > 256 {
         return Err(Error::LimitExceeded {
             what: "Live parts per frame".into(),
@@ -223,15 +224,53 @@ fn parts(parts: Vec<Part>, out: &mut Vec<Event>) -> Result<()> {
         }
         if let Some(t) = p.text {
             out.push(Event::Text(t));
-        } else if let Some(b) = p
-            .inline_data
-            .as_ref()
-            .filter(|b| b.mime_type.starts_with("audio/"))
-        {
-            out.push(Event::Audio(base64_decode("Live", &b.data)?));
+        } else if let Some(b) = p.inline_data.as_ref().filter(|b| {
+            b.mime_type
+                .split_once('/')
+                .is_some_and(|(kind, _)| kind.trim_start().eq_ignore_ascii_case("audio"))
+        }) {
+            let audio = base64_decode("Live", &b.data)?;
+            if let Some(format) = audio_format(&b.mime_type) {
+                out.push_audio(audio, format);
+            } else {
+                out.push(Event::Audio(audio));
+            }
         } else if !vendor {
             out.push(Event::Native(serde_json::to_value(p)?));
         }
     }
     Ok(())
+}
+
+// Only PCM's explicit rate is meaningful here. Other media types and
+// ambiguous parameters still deliver the bytes with no invented sample rate.
+fn audio_format(content_type: &str) -> Option<RealtimeAudioFormat> {
+    let (essence, parameters) = content_type.split_once(';').unwrap_or((content_type, ""));
+    let mime = MimeType::new(essence.trim()).ok()?;
+    let rate = if mime.as_str().eq_ignore_ascii_case("audio/pcm") {
+        pcm_rate(parameters)
+    } else {
+        None
+    };
+    RealtimeAudioFormat::new(mime, rate)
+}
+
+// Gemini's PCM declaration uses unquoted decimal Hz; leave quoted parameter
+// syntax unparsed rather than mistaking a semicolon inside a value for a rate.
+fn pcm_rate(parameters: &str) -> Option<NonZeroU32> {
+    if parameters.contains('"') {
+        return None;
+    }
+    let mut rate = None;
+    for parameter in parameters.split(';') {
+        let (name, value) = parameter.split_once('=')?;
+        if name.trim().eq_ignore_ascii_case("rate") {
+            let value = value.trim();
+            if rate.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            rate = Some(value.parse().ok()?);
+        }
+    }
+    rate
 }

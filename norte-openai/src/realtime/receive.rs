@@ -4,7 +4,9 @@ use norte_core::{
     realtime::{RealtimeEvent as Event, RealtimeFrame},
     wire::base64_decode,
 };
-use norte_http::duplex::session::framing::{HandshakeStage, reported_tokens};
+use norte_http::duplex::session::framing::{
+    HandshakeStage, received_tool_call_id, reported_tokens,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -185,7 +187,7 @@ pub(super) fn openai(v: &str) -> Result<RealtimeFrame> {
         } => {
             f.item_id = id.or(f.item_id);
             Event::ToolCall {
-                call_id,
+                call_id: received_tool_call_id(call_id)?,
                 name,
                 arguments: serde_json::from_str(&arguments)?,
             }

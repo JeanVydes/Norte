@@ -4,7 +4,7 @@ use norte_core::{
     realtime::{RealtimeEvent as Event, RealtimeFrame, ResumeHandle},
     wire::base64_decode,
 };
-use norte_http::duplex::session::framing::reported_tokens;
+use norte_http::duplex::session::framing::{received_tool_call_id, reported_tokens};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{IgnoredAny, MapAccess, Visitor},
@@ -160,11 +160,13 @@ pub(super) fn gemini(v: &str, model: &ModelRef, scope: Option<&str>) -> Result<R
                 limit: 128,
             });
         }
-        out.extend(c.function_calls.into_iter().map(|c| Event::ToolCall {
-            call_id: c.id,
-            name: c.name,
-            arguments: Value::Object(c.args),
-        }));
+        for call in c.function_calls {
+            out.push(Event::ToolCall {
+                call_id: received_tool_call_id(call.id)?,
+                name: call.name,
+                arguments: Value::Object(call.args),
+            });
+        }
     }
     if let Some(r) = frame.session_resumption_update {
         native |= r.has_extensions;

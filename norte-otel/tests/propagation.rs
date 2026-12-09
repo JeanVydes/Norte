@@ -127,3 +127,30 @@ async fn the_flags_of_the_span_are_the_written_ones() -> norte_core::Result<()> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn request_headers_cannot_override_the_new_trace_context() -> norte_core::Result<()> {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = ScriptedTransport::streaming(&[]);
+    let scripted = inner.clone();
+    let otel = norte_otel::OtelTransport::new(Arc::new(inner), sdk.telemetry.clone())
+        .with_propagation(norte_otel::Propagation::TraceContext);
+    let mut original = request()?;
+    original.default_headers.append("Tracestate", "old=1")?;
+    original.headers.append("Traceparent", "stale-context")?;
+    original.headers.append("traceSTATE", "stale=1")?;
+    original.headers.append("x-operation", "kept")?;
+    let _: Vec<_> = otel.send(original).await?.body.collect().await;
+    let requests = scripted.requests();
+    let seen = requests.first().expect("a single send");
+    assert!(
+        seen.profile_headers
+            .get("traceparent")
+            .is_some_and(|value| value.starts_with("00-"))
+    );
+    assert!(!seen.profile_headers.contains_key("tracestate"));
+    assert_eq!(seen.operation_headers.get("traceparent"), None);
+    assert_eq!(seen.operation_headers.get("tracestate"), None);
+    assert_eq!(seen.operation_headers.get("x-operation"), Some("kept"));
+    Ok(())
+}

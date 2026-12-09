@@ -82,6 +82,13 @@ impl Opening {
             span.set_attribute(KeyValue::new(http::RETRY_AFTER, retry_after.as_secs_f64()));
         }
         if let Error::Provider(provider) = error {
+            if let Some(id) = provider
+                .extensions
+                .get("request_id")
+                .and_then(|value| value.as_str())
+            {
+                span.set_attribute(KeyValue::new(http::REQUEST_ID, id.to_owned()));
+            }
             if provider.transport_retries > 0 {
                 span.set_attribute(KeyValue::new(
                     norte::HTTP_TRANSPORT_RETRIES,

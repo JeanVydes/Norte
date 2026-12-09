@@ -16,7 +16,7 @@ use std::error::Error;
 
 use base64::Engine as _;
 use futures_util::StreamExt;
-use norte::http::{AuthScheme, VendorProfile};
+use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
 use norte::openai::{OpenAiChat, WIRE_CHAT, openai_endpoints};
 use norte::{
     Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model,

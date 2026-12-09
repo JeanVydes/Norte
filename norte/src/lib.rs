@@ -162,6 +162,6 @@ mod tests {
             ProviderId::new("openai").expect("a provider"),
             ModelId::new("my-model").expect("a model"),
         );
-        assert_eq!(reference.to_string(), "openai/gpt-5");
+        assert_eq!(reference.to_string(), "openai/my-model");
     }
 }

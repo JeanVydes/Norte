@@ -1,7 +1,7 @@
 //! The native `OpenAI` vendor, as a named constructor: one per wire.
 //!
 //! Named constructors pair a protocol with the native vendor configuration.
-//! Compatible hosts can supply their own [`VendorProfile`] to [`WireAdapter::new`],
+//! Compatible hosts can supply their own [`norte_http::VendorProfile`] to [`norte_http::WireAdapter::new`],
 //! using [`openai_endpoints`] as a starting point. Endpoint availability
 //! describes a configured route, not a capability of a particular model.
 

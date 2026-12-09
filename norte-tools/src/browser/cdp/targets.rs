@@ -8,6 +8,35 @@ use super::session::CdpSession;
 use crate::browser::error::tool_fail;
 use crate::browser::limits::BrowserLimits;
 
+/// The largest answer the browser endpoint may send for one control call.
+///
+/// The endpoint is local and its answers are small descriptions of tabs; the
+/// bound exists so a hostile or broken endpoint cannot make the tool buffer
+/// without end.
+pub(super) const MAX_BROWSER_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Reads a browser endpoint answer as `JSON`, bounded.
+///
+/// `reqwest`'s own `json()` reads the whole body first, so the body is read
+/// chunk by chunk here and refused past the bound.
+pub(super) async fn bounded_json(response: reqwest::Response, what: &str) -> Result<Value> {
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| tool_fail(format!("Cannot read {what}: {error}")))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_BROWSER_RESPONSE_BYTES {
+            return Err(tool_fail(format!(
+                "{what} is larger than the {MAX_BROWSER_RESPONSE_BYTES} byte limit"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|error| tool_fail(format!("Invalid {what}: {error}")))
+}
+
 /// One page target the browser endpoint reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::browser) struct Tab {
@@ -28,12 +57,21 @@ pub(in crate::browser) async fn list_targets(
         .send()
         .await
         .map_err(|error| tool_fail(format!("Cannot list browser tabs: {error}")))?;
-    let targets: Vec<Value> = response
-        .error_for_status()
-        .map_err(|error| tool_fail(format!("Browser tab list failed: {error}")))?
-        .json()
-        .await
-        .map_err(|error| tool_fail(format!("Invalid tabs list JSON from browser: {error}")))?;
+    let value = bounded_json(
+        response
+            .error_for_status()
+            .map_err(|error| tool_fail(format!("Browser tab list failed: {error}")))?,
+        "tabs list JSON from browser",
+    )
+    .await?;
+    let targets: Vec<Value> = match value {
+        Value::Array(targets) => targets,
+        other => {
+            return Err(tool_fail(format!(
+                "the browser tab list is not an array: {other}"
+            )));
+        }
+    };
     Ok(targets
         .iter()
         .filter(|target| {
@@ -134,12 +172,13 @@ pub(in crate::browser) async fn open_tab(
         .send()
         .await
         .map_err(|error| tool_fail(format!("Failed to open a tab: {error}")))?;
-    let value: Value = response
-        .error_for_status()
-        .map_err(|error| tool_fail(format!("Opening a tab failed: {error}")))?
-        .json()
-        .await
-        .map_err(|error| tool_fail(format!("Invalid new tab response: {error}")))?;
+    let value = bounded_json(
+        response
+            .error_for_status()
+            .map_err(|error| tool_fail(format!("Opening a tab failed: {error}")))?,
+        "new tab response",
+    )
+    .await?;
     let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
     Ok(Tab {
         id: field("id").to_owned(),

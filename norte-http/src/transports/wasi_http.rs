@@ -46,8 +46,8 @@ impl WasiHttpTransport {
     /// capability error for a multipart body, which this port has no boundary
     /// to assemble.
     pub async fn send_blocking(&self, request: HttpRequest) -> Result<HttpResponse> {
-        let mut url = request.url()?;
-        if let Some((name, value)) = request.profile.auth.query_param() {
+        let mut url = request.url.clone();
+        if let Some((name, value)) = request.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
         let options = types::RequestOptions::new();
@@ -57,7 +57,6 @@ impl WasiHttpTransport {
         }
         let fields = types::Fields::new();
         let headers = request
-            .profile
             .auth
             .headers()?
             .into_iter()
@@ -65,13 +64,11 @@ impl WasiHttpTransport {
                 let value = value.to_str().unwrap_or_default().as_bytes().to_vec();
                 (name.to_string(), value)
             })
-            .chain(
-                request
-                    .profile
-                    .headers
+            .chain(request.default_headers.iter().flat_map(|(name, values)| {
+                values
                     .iter()
-                    .map(|(name, value)| (name.clone(), value.as_bytes().to_vec())),
-            )
+                    .map(move |value| (name.as_str().to_owned(), value.as_bytes().to_vec()))
+            }))
             // The accept and content-type of the request itself are headers
             // too: a provider that gets a JSON body without its content type
             // rejects a request that was serialized correctly.
@@ -119,9 +116,12 @@ impl WasiHttpTransport {
                 .collect(),
             body: body_bytes,
         };
-        for (name, value) in
-            crate::aws::apply_auth(&request.profile, &outgoing, chrono::Utc::now())?
-        {
+        for (name, value) in crate::aws::apply_auth(
+            &request.auth,
+            &request.default_headers,
+            &outgoing,
+            chrono::Utc::now(),
+        )? {
             headers.push((name, value.into_bytes()));
         }
         for (name, value) in headers {

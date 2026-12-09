@@ -92,7 +92,10 @@ impl GeminiEmbeddings {
     /// Returns a codec error when the answer carries no embeddings.
     // A JSON number is an `f64` and an embedding is an `f32` by contract, so
     // the narrowing is the point of the conversion, not an accident of it.
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a vendor embedding value is a finite f64 that fits an f32"
+    )]
     pub fn decode_response(&self, body: &Value, method: Method) -> Result<EmbeddingResponse> {
         let values: Vec<&Value> = match method {
             Method::Single => body.get("embedding").into_iter().collect(),
@@ -175,7 +178,7 @@ impl EmbeddingModel for GeminiEmbeddings {
         };
         let sent = self
             .transport
-            .send(HttpRequest::post_json(&self.profile, &path, &body));
+            .send(HttpRequest::post_json(&self.profile, &path, &body)?);
         let answer = norte_http::ported::read_json(sent.await?).await?;
         self.decode_response(&answer, method)
     }

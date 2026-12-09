@@ -49,11 +49,26 @@ impl std::fmt::Debug for VendorProfile {
             .field("provider", &self.provider)
             .field("wire", &self.wire)
             .field("origin", &self.base_url.origin().ascii_serialization())
-            .field("endpoints", &self.endpoints)
+            .field("endpoints", &self.endpoints.keys().collect::<Vec<_>>())
             .field("auth", &self.auth)
             // The names, never the values.
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
-            .field("quirks", &self.quirks)
+            // A host quirk carries fields verbatim, so only their number is
+            // shown: a named quirk is a fixed enum and safe to print.
+            .field(
+                "quirks",
+                &self
+                    .quirks
+                    .iter()
+                    .map(|quirk| {
+                        if quirk.is_host() {
+                            "host".to_owned()
+                        } else {
+                            format!("{quirk:?}")
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            )
             .finish()
     }
 }

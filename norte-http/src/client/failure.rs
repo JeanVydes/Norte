@@ -47,7 +47,13 @@ pub(crate) fn never_reached_provider(error: &Error) -> bool {
 /// Maps a `reqwest` failure onto the neutral error, naming the stage it
 /// happened in so a retry can tell "never reached the provider" from "may
 /// already be running".
-pub(crate) fn transport(error: &reqwest::Error) -> Error {
+///
+/// The URL is removed before the error is turned into text: `reqwest` keeps it
+/// on the error itself, and a URL can carry a credential in its query or a
+/// hosted object's signature in its path. Asking the dependency to drop it is
+/// exact, where trimming the message afterwards would depend on how it happens
+/// to be formatted.
+pub(crate) fn transport(error: reqwest::Error) -> Error {
     let (kind, stage) = if error.is_timeout() {
         (ProviderErrorKind::Transport, "timeout")
     } else if error.is_connect() {
@@ -57,43 +63,29 @@ pub(crate) fn transport(error: &reqwest::Error) -> Error {
     } else {
         (ProviderErrorKind::Transport, "stream")
     };
-    // `reqwest`'s message names the URL it tried, and a URL can carry a
-    // credential in its query or a hosted object's signature in its path. The
-    // neutral error keeps what explains the failure and drops the address:
-    // the caller already knows where it sent the request.
     Error::provider(
-        norte_core::ProviderError::new(kind, redacted(&error.to_string()))
+        norte_core::ProviderError::new(kind, error.without_url().to_string())
             .with_extension(STAGE, Value::from(stage)),
     )
-}
-
-/// The error's message without the URLs it mentions.
-fn redacted(message: &str) -> String {
-    message
-        .split_whitespace()
-        .filter(|word| {
-            let start = word.trim_start_matches(['(', '"', '\'']);
-            !(start.starts_with("http://") || start.starts_with("https://"))
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_url_never_reaches_the_neutral_error() {
-        let message = "error sending request for url (https://api.example.com/v1/files?key=secret)";
-        let redacted = redacted(message);
-        assert!(!redacted.contains("secret"), "{redacted}");
-        assert!(!redacted.contains("https://"), "{redacted}");
-        assert!(redacted.contains("error sending request"), "{redacted}");
-    }
-
-    #[test]
-    fn a_message_without_a_url_is_kept() {
-        assert_eq!(redacted("connection refused"), "connection refused");
+    /// A URL never reaches the neutral error, whatever `reqwest` formats.
+    #[tokio::test]
+    async fn a_url_never_reaches_the_neutral_error() {
+        // A connection to a closed port fails inside reqwest, with its URL on
+        // the error: the real shape, not a hand-written message.
+        let error = reqwest::Client::new()
+            .get("http://127.0.0.1:1/v1/files?key=secret")
+            .send()
+            .await
+            .expect_err("nothing listens on port 1");
+        let mapped = transport(error);
+        let message = mapped.to_string();
+        assert!(!message.contains("secret"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
     }
 }

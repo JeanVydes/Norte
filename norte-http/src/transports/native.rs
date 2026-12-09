@@ -43,16 +43,16 @@ impl NativeTransport {
         &self.client
     }
 
-    /// The builder for one port request: the URL, the auth, the extra headers
-    /// and the query parameter, all from the profile.
+    /// The builder for one port request: the URL, the credential, the headers
+    /// and the query parameter.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidInput`] when the path cannot be joined onto the
-    /// base `URL`, or when an auth header is not a valid header.
+    /// Returns [`Error::InvalidInput`] when an auth header or a header of the
+    /// request is not valid.
     pub fn builder(&self, request: &HttpRequest) -> Result<RequestBuilder> {
-        let mut url = request.url()?;
-        if let Some((name, value)) = request.profile.auth.query_param() {
+        let mut url = request.url.clone();
+        if let Some((name, value)) = request.auth.query_param() {
             url.query_pairs_mut().append_pair(name, value);
         }
         let method = match request.method {
@@ -63,12 +63,15 @@ impl NativeTransport {
             HttpMethod::Delete => Method::DELETE,
         };
         let mut headers: Vec<(String, String)> = request
-            .profile
-            .headers
+            .default_headers
             .iter()
-            .map(|(name, value)| (name.to_lowercase(), value.clone()))
+            .flat_map(|(name, values)| {
+                values
+                    .iter()
+                    .map(move |value| (name.as_str().to_owned(), value.clone()))
+            })
             .collect();
-        // Operation headers come after the profile's: they describe this
+        // Operation headers come after the configured ones: they describe this
         // request, and authentication is applied last over both.
         headers.extend(request.headers.iter().flat_map(|(name, values)| {
             values
@@ -96,7 +99,8 @@ impl NativeTransport {
             body,
         };
         headers.extend(crate::aws::apply_auth(
-            &request.profile,
+            &request.auth,
+            &request.default_headers,
             &outgoing,
             chrono::Utc::now(),
         )?);
@@ -140,7 +144,7 @@ impl NativeTransport {
                 builder
             }
         };
-        let response = builder.send().await.map_err(|error| transport(&error))?;
+        let response = builder.send().await.map_err(transport)?;
         let status = response.status();
         if !status.is_success() {
             let retry_after = response
@@ -166,7 +170,7 @@ impl NativeTransport {
             head,
             body: Box::pin(response.bytes_stream().map(|chunk| match chunk {
                 Ok(bytes) => Ok(bytes),
-                Err(error) => Err(transport(&error)),
+                Err(error) => Err(transport(error)),
             })),
         })
     }
@@ -258,7 +262,7 @@ fn form(fields: Vec<MultipartField>) -> Result<reqwest::multipart::Form> {
 /// Every byte of a response, under the shared cap.
 async fn read_all(mut response: Response) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| transport(&error))? {
+    while let Some(chunk) = response.chunk().await.map_err(transport)? {
         if bytes.len().saturating_add(chunk.len()) > crate::ported::MAX_RESPONSE_BYTES {
             return Err(Error::LimitExceeded {
                 what: "response body".to_owned(),
@@ -271,10 +275,13 @@ async fn read_all(mut response: Response) -> Result<Vec<u8>> {
 }
 
 /// A transport failure, named as such.
-pub(crate) fn transport(error: &reqwest::Error) -> Error {
+pub(crate) fn transport(error: reqwest::Error) -> Error {
     Error::provider(
-        ProviderError::new(ProviderErrorKind::Transport, error.to_string())
-            .with_extension("transport", serde_json::Value::from("reqwest")),
+        ProviderError::new(
+            ProviderErrorKind::Transport,
+            error.without_url().to_string(),
+        )
+        .with_extension("transport", serde_json::Value::from("reqwest")),
     )
 }
 

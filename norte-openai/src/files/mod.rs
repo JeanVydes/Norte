@@ -89,8 +89,8 @@ impl OpenAiFiles {
         ProviderFileRef::new(self.profile.provider.clone(), id)
     }
 
-    fn request(&self, method: HttpMethod, path: String) -> HttpRequest {
-        HttpRequest::empty(&self.profile, method, path)
+    fn request(&self, method: HttpMethod, path: &str) -> Result<HttpRequest> {
+        HttpRequest::on(&self.profile, method, path)
     }
 
     /// One provider file object, as the API reports it.
@@ -178,7 +178,7 @@ impl ProviderFiles for OpenAiFiles {
                 value: duration.as_secs().to_string(),
             });
         }
-        let mut request = self.request(HttpMethod::Post, COLLECTION.to_owned());
+        let mut request = self.request(HttpMethod::Post, COLLECTION)?;
         request.body = Body::Multipart(fields);
         let response = self.transport.send(request).await?;
         let body = read_json(response).await?;
@@ -191,7 +191,7 @@ impl ProviderFiles for OpenAiFiles {
         let path = format!("{COLLECTION}/{}/content", reference.id);
         let request = HttpRequest {
             accept: "application/octet-stream".to_owned(),
-            ..HttpRequest::empty(&self.profile, HttpMethod::Get, path)
+            ..HttpRequest::on(&self.profile, HttpMethod::Get, &path)?
         };
         let response = self.transport.send(request).await?;
         let head = response.head;
@@ -213,7 +213,7 @@ impl ProviderFiles for OpenAiFiles {
         let path = format!("{COLLECTION}/{}", reference.id);
         let response = self
             .transport
-            .send(self.request(HttpMethod::Get, path))
+            .send(self.request(HttpMethod::Get, &path)?)
             .await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
@@ -242,7 +242,7 @@ impl ProviderFiles for OpenAiFiles {
         }
         let response = self
             .transport
-            .send(self.request(HttpMethod::Get, path))
+            .send(self.request(HttpMethod::Get, &path)?)
             .await?;
         let body = read_json(response).await?;
         let files = body
@@ -268,7 +268,7 @@ impl ProviderFiles for OpenAiFiles {
         let path = format!("{COLLECTION}/{}", reference.id);
         let response = self
             .transport
-            .send(self.request(HttpMethod::Delete, path))
+            .send(self.request(HttpMethod::Delete, &path)?)
             .await?;
         let body = read_json(response).await?;
         let deleted = body

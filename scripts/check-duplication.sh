@@ -27,7 +27,7 @@ MAX_PERCENT="${MAX_PERCENT:-2}"
 
 echo "Checking that duplicated code stays under $MAX_PERCENT%"
 
-npx --yes "jscpd@${JSCPD_VERSION:-5}" \
+npx --yes "jscpd@${JSCPD_VERSION:-5.4.3}" \
     --min-lines "$MIN_LINES" \
     --min-tokens "$MIN_TOKENS" \
     --format rust \

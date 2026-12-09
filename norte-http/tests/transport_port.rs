@@ -60,7 +60,7 @@ fn profile() -> norte_core::Result<VendorProfile> {
 }
 
 #[tokio::test]
-async fn a_host_transport_is_enough_to_send_a_json_call() {
+async fn a_host_transport_is_enough_to_send_a_json_call() -> norte_core::Result<()> {
     let transport = Arc::new(Recorded {
         status: 200,
         chunks: vec![r#"{"ok": "#, "true}"],
@@ -72,15 +72,16 @@ async fn a_host_transport_is_enough_to_send_a_json_call() {
             &profile().expect("profile"),
             "chat",
             &json!({ "a": 1 }),
-        ))
+        )?)
         .await
         .expect("answer");
 
     assert_eq!(answer, json!({ "ok": true }), "the chunks are one body");
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_host_transport_is_enough_to_decode_an_sse_stream() {
+async fn a_host_transport_is_enough_to_decode_an_sse_stream() -> norte_core::Result<()> {
     use futures_util::StreamExt;
 
     let transport = Arc::new(Recorded {
@@ -94,7 +95,7 @@ async fn a_host_transport_is_enough_to_decode_an_sse_stream() {
             &profile().expect("profile"),
             "stream",
             &json!({}),
-        ))
+        )?)
         .await
         .expect("stream");
     let events: Vec<_> = stream
@@ -107,4 +108,5 @@ async fn a_host_transport_is_enough_to_decode_an_sse_stream() {
     assert_eq!(events[1].data, "two");
     assert_eq!(events[0].request_id.as_deref(), Some("req-1"));
     assert_eq!(events[0].response_status, Some(200));
+    Ok(())
 }

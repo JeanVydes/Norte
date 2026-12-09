@@ -160,7 +160,7 @@ impl ProviderFiles for AnthropicFiles {
                 value: seconds.to_string(),
             });
         }
-        let mut request = HttpRequest::empty(&self.profile, HttpMethod::Post, COLLECTION);
+        let mut request = HttpRequest::on(&self.profile, HttpMethod::Post, COLLECTION)?;
         request.body = Body::Multipart(fields);
         let response = self.transport.send(request).await?;
         let body = read_json(response).await?;
@@ -171,7 +171,7 @@ impl ProviderFiles for AnthropicFiles {
         self.capabilities
             .check(FileOperation::Download, &self.profile.provider)?;
         let path = format!("{COLLECTION}/{}/content", reference.id);
-        let request = HttpRequest::empty(&self.profile, HttpMethod::Get, path);
+        let request = HttpRequest::on(&self.profile, HttpMethod::Get, &path)?;
         let response = self.transport.send(request).await?;
         let head = response.head;
         Ok(FileDownload {
@@ -192,7 +192,7 @@ impl ProviderFiles for AnthropicFiles {
         let path = format!("{COLLECTION}/{}", reference.id);
         let response = self
             .transport
-            .send(HttpRequest::empty(&self.profile, HttpMethod::Get, path))
+            .send(HttpRequest::on(&self.profile, HttpMethod::Get, &path)?)
             .await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
@@ -229,7 +229,7 @@ impl ProviderFiles for AnthropicFiles {
         }
         let response = self
             .transport
-            .send(HttpRequest::empty(&self.profile, HttpMethod::Get, path))
+            .send(HttpRequest::on(&self.profile, HttpMethod::Get, &path)?)
             .await?;
         let body = read_json(response).await?;
         let files = body
@@ -254,7 +254,7 @@ impl ProviderFiles for AnthropicFiles {
             .check(FileOperation::Delete, &self.profile.provider)?;
         let path = format!("{COLLECTION}/{}", reference.id);
         self.transport
-            .send(HttpRequest::empty(&self.profile, HttpMethod::Delete, path))
+            .send(HttpRequest::on(&self.profile, HttpMethod::Delete, &path)?)
             .await?;
         // The API answers a deletion with no body: the head's success is the
         // confirmation, and nothing more is claimed.

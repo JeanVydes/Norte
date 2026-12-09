@@ -47,7 +47,7 @@ impl UploadProtocol {
         let content_type = request.mime.as_str().to_owned();
         let body = serde_json::json!({ "file": { "displayName": request.filename } });
         let source = request.source;
-        let request = HttpRequest::post_json(profile, &upload_root(profile), &body);
+        let request = HttpRequest::post_json(profile, &upload_root(profile), &body)?;
         let request = request.with_headers([
             ("X-Goog-Upload-Protocol".to_owned(), "resumable".to_owned()),
             ("X-Goog-Upload-Command".to_owned(), "start".to_owned()),
@@ -113,7 +113,7 @@ impl UploadProtocol {
                 bytes: stream,
                 content_length: Some(self.content_length),
             },
-            ..HttpRequest::empty(&anonymous, HttpMethod::Post, self.url)
+            ..HttpRequest::on(&anonymous, HttpMethod::Post, &self.url)?
         };
         let request = request.with_headers([
             ("X-Goog-Upload-Offset".to_owned(), "0".to_owned()),

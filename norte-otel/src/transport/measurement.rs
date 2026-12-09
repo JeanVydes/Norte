@@ -98,9 +98,7 @@ impl HttpOutcome {
 impl Started {
     /// The operation of `request`, with its endpoint read and its clock running.
     pub(super) fn of(request: &HttpRequest) -> Self {
-        let url = request
-            .url()
-            .unwrap_or_else(|_| request.profile.base_url.clone());
+        let url = &request.url;
         let port = url
             .port_or_known_default()
             .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });

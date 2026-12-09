@@ -100,7 +100,10 @@ impl StreamAccumulator {
 
     /// Routes one event to the part it targets, keeping the disjoint operations
     /// (text, reasoning, tools, media) in one visible table.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one match over every event is clearer than a split that hides the table"
+    )]
     fn dispatch(&mut self, event: StreamEvent) -> Result<Option<Part>> {
         match event {
             StreamEvent::TextStart { index } => self.begin(

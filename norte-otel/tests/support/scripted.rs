@@ -48,9 +48,18 @@ pub struct Recorded {
 impl From<&HttpRequest> for Recorded {
     fn from(request: &HttpRequest) -> Self {
         Self {
-            path: request.path.clone(),
+            path: request.url.path().to_owned(),
             accept: request.accept.clone(),
-            profile_headers: request.profile.headers.clone(),
+            profile_headers: request
+                .default_headers
+                .iter()
+                .map(|(name, values)| {
+                    (
+                        name.as_str().to_owned(),
+                        values.first().cloned().unwrap_or_default(),
+                    )
+                })
+                .collect(),
         }
     }
 }
@@ -150,15 +159,10 @@ pub fn profile() -> Result<norte_http::VendorProfile> {
 /// Returns an error when the profile is invalid.
 pub fn request() -> Result<HttpRequest> {
     Ok(HttpRequest {
-        profile: profile()?,
-        method: norte_http::HttpMethod::Post,
-        path: "events".to_owned(),
         body: Body::Bytes {
             content_type: "application/json".to_owned(),
             bytes: Bytes::from_static(b"{\"a\":1}"),
         },
-        accept: "application/json".to_owned(),
-        headers: norte_http::Headers::new(),
-        timeout: None,
+        ..HttpRequest::on(&profile()?, norte_http::HttpMethod::Post, "events")?
     })
 }

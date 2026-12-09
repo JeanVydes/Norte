@@ -137,60 +137,7 @@ impl PortedClient {
     /// Returns whatever the transport returns.
     pub async fn send_sse(&self, request: HttpRequest) -> Result<SseStream> {
         let response = self.transport.send(request).await?;
-        let status = response.head.status;
-        let retry_count = response.head.retry_count;
-        let provider_request_id = Arc::new(response.head.request_id.clone());
-        Ok(Box::pin(futures_util::stream::unfold(
-            Some((
-                response.body,
-                SseDecoder::new(),
-                std::collections::VecDeque::<Result<SseEvent>>::new(),
-                false,
-                provider_request_id,
-            )),
-            move |state| async move {
-                let (mut stream, mut decoder, mut pending, mut attached, request_id) = state?;
-                loop {
-                    if let Some(event) = pending.pop_front() {
-                        let mut event = match event {
-                            Ok(event) => event,
-                            Err(error) => return Some((Err(error), None)),
-                        };
-                        if !attached {
-                            event.response_status = Some(status);
-                            event.transport_retries = Some(retry_count);
-                            event.request_id.clone_from(request_id.as_ref());
-                            attached = true;
-                        }
-                        return Some((
-                            Ok(event),
-                            Some((stream, decoder, pending, attached, request_id)),
-                        ));
-                    }
-                    match stream.next().await {
-                        Some(Ok(bytes)) => pending.extend(decoder.push(&bytes)),
-                        Some(Err(error)) => return Some((Err(error), None)),
-                        None => {
-                            if let Err(error) = decoder.finish() {
-                                return Some((Err(error), None));
-                            }
-                            if !attached {
-                                return Some((
-                                    Ok(SseEvent {
-                                        response_status: Some(status),
-                                        transport_retries: Some(retry_count),
-                                        request_id: request_id.as_ref().clone(),
-                                        ..SseEvent::default()
-                                    }),
-                                    None,
-                                ));
-                            }
-                            return None;
-                        }
-                    }
-                }
-            },
-        )))
+        Ok(Self::decode(response))
     }
 }
 
@@ -208,7 +155,7 @@ pub async fn open_stream(
     path: &str,
     body: &serde_json::Value,
 ) -> Result<SseStream> {
-    let request = HttpRequest::post_json(profile, path, body);
+    let request = HttpRequest::post_json(profile, path, body)?;
     let response = transport.send(request).await?;
     Ok(decode_for(response, profile))
 }
@@ -235,15 +182,7 @@ pub async fn list_models(
         path.push_str("after_id=");
         path.push_str(cursor);
     }
-    let request = HttpRequest {
-        profile: profile.clone(),
-        method: crate::HttpMethod::Get,
-        path,
-        body: crate::Body::Empty,
-        accept: "application/json".to_owned(),
-        headers: norte_types::Headers::new(),
-        timeout: None,
-    };
+    let request = HttpRequest::on(profile, crate::HttpMethod::Get, &path)?;
     let response = transport.send(request).await?;
     let body = read_json(response).await?;
     norte_core::model_catalog::ModelPage::from_value(&body)

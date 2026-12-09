@@ -55,6 +55,10 @@ pub trait FileSystem: Send + Sync {
     /// Replaces `path` with `bytes` as one step: a reader sees the old content
     /// or the new one, never a half-written file.
     ///
+    /// The call runs on the blocking pool, so abandoning the future does not
+    /// undo a write that already started: the write finishes, and only the
+    /// confirmation of it is lost.
+    ///
     /// # Errors
     ///
     /// Returns an I/O error when the write fails.
@@ -92,8 +96,13 @@ pub struct LocalFileSystem;
 /// Runs `operation` on the blocking pool and awaits its answer.
 ///
 /// A join failure means the blocking task panicked or the runtime is shutting
-/// down; either way the operation did not complete, which is reported as an
-/// I/O error rather than hidden.
+/// down. It does not prove the operation had no effect: the task may have
+/// written bytes before it failed. What is lost is a reliable confirmation of
+/// the result, which is reported as an I/O error rather than hidden.
+///
+/// Dropping the future does not cancel the operation either: once it started it
+/// runs to its end on the blocking pool, so a caller that abandons the wait has
+/// abandoned only the wait, not the write.
 #[cfg(not(target_arch = "wasm32"))]
 async fn blocking<T, F>(operation: F) -> Result<T>
 where

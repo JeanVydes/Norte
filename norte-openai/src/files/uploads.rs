@@ -70,7 +70,7 @@ impl OpenAiUploads {
             "purpose": purpose,
             "bytes": bytes,
         });
-        let request = HttpRequest::post_json(&self.profile, "uploads", &body);
+        let request = HttpRequest::post_json(&self.profile, "uploads", &body)?;
         let response = self.transport.send(request).await?;
         let value = read_json(response).await?;
         let id = value
@@ -108,7 +108,7 @@ impl OpenAiUploads {
             mime: "application/octet-stream".to_owned(),
             bytes,
         }];
-        let mut request = HttpRequest::empty(&self.profile, HttpMethod::Post, path);
+        let mut request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?;
         request.body = Body::Multipart(fields);
         let response = self.transport.send(request).await?;
         let value = read_json(response).await?;
@@ -135,7 +135,7 @@ impl OpenAiUploads {
     ) -> Result<FileMetadata> {
         let path = format!("uploads/{}/complete", session.id);
         let body = serde_json::json!({ "part_ids": part_ids });
-        let request = HttpRequest::post_json(&self.profile, &path, &body);
+        let request = HttpRequest::post_json(&self.profile, &path, &body)?;
         let response = self.transport.send(request).await?;
         let value = read_json(response).await?;
         let file = value.get("file").unwrap_or(&value);
@@ -164,7 +164,7 @@ impl OpenAiUploads {
     /// Returns an error when the provider refuses the cancellation.
     pub async fn cancel(&self, session: &UploadSession) -> Result<()> {
         let path = format!("uploads/{}/cancel", session.id);
-        let request = HttpRequest::empty(&self.profile, HttpMethod::Post, path);
+        let request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?;
         self.transport.send(request).await?;
         Ok(())
     }

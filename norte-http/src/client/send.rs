@@ -130,7 +130,7 @@ pub(super) async fn deadline<T>(
 
 /// Sends one request, mapping a non-success status to a provider error.
 pub(super) async fn send(builder: RequestBuilder) -> Result<Response> {
-    let response = builder.send().await.map_err(|error| transport(&error))?;
+    let response = builder.send().await.map_err(transport)?;
     let status = response.status();
     if status.is_success() {
         return Ok(response);

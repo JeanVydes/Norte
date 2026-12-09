@@ -16,7 +16,7 @@ mod body;
 mod failure;
 mod send;
 
-use body::{guard_idle, read_json, request_id};
+use body::{guard_idle, read_bounded, read_json, request_id};
 use failure::transport;
 use send::{deadline, request, send};
 
@@ -51,7 +51,7 @@ impl HttpClient {
         let inner = reqwest::Client::builder()
             .connect_timeout(policy.connect_timeout)
             .build()
-            .map_err(|error| transport(&error))?;
+            .map_err(transport)?;
         Ok(Self { inner, policy })
     }
 
@@ -87,21 +87,6 @@ impl HttpClient {
     ) -> Result<Value> {
         self.send_json(profile, Method::POST, path, Some(body))
             .await
-    }
-
-    /// Sends a request through the port and reads its whole body.
-    ///
-    /// This is the one entry point a host that brings its own
-    /// [`HttpTransport`] needs: retries, deadlines and `SSE` decoding are the
-    /// policy of this implementation, and a host that wants them gets them by
-    /// calling the methods below, not by reimplementing them.
-    ///
-    /// # Errors
-    ///
-    /// Returns whatever the transport returns, and a limit error when the body
-    /// is larger than the response cap ([`crate::ported::MAX_RESPONSE_BYTES`]).
-    pub async fn send_port(&self, request: HttpRequest) -> Result<HttpResponse> {
-        self.send(request).await
     }
 
     /// Sends a `JSON` request and decodes the `JSON` response body.
@@ -200,12 +185,10 @@ impl HttpClient {
         let builder =
             request(self, profile, Method::GET, path)?.header(ACCEPT, "application/octet-stream");
         deadline(self.policy.request_timeout, async {
-            let bytes = send(builder)
-                .await?
-                .bytes()
-                .await
-                .map_err(|error| transport(&error))?;
-            Ok(bytes.to_vec())
+            // Read through the shared cap instead of `bytes()`: a download is
+            // the one answer whose size the provider decides, so it must be
+            // bounded like every other body.
+            read_bounded(send(builder).await?).await
         })
         .await
     }
@@ -249,7 +232,7 @@ impl HttpClient {
             body: Box::pin(
                 response
                     .bytes_stream()
-                    .map(|chunk| chunk.map_err(|error| transport(&error))),
+                    .map(|chunk| chunk.map_err(transport)),
             ),
         };
         Ok(guard_idle(

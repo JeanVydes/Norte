@@ -93,13 +93,13 @@ impl HttpTransport for OtelTransport {
             let mut opening = Opening::new(started, span_context.clone(), self.telemetry.clone());
 
             // The request as the inner transport receives it: the host's, plus
-            // the propagation headers only when enabled. The profile is a
-            // per-request clone, so nothing shared is modified.
+            // the propagation headers only when enabled. The header map is a
+            // per-request value, so nothing shared is modified.
             let request = match self.propagation {
                 Propagation::Disabled => request,
                 Propagation::TraceContext => {
                     let mut request = request;
-                    propagation::inject(&span_context, &mut request.profile.headers);
+                    propagation::inject(&span_context, &mut request.default_headers)?;
                     request
                 }
             };

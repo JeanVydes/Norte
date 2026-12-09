@@ -33,11 +33,7 @@ const REQUEST_ID_HEADERS: [&str; 3] = ["x-request-id", "request-id", "x-goog-req
 pub(crate) async fn read_bounded(response: Response) -> Result<Vec<u8>> {
     let mut body = response;
     let mut bytes = Vec::new();
-    while let Some(chunk) = body
-        .chunk()
-        .await
-        .map_err(|error| super::transport(&error))?
-    {
+    while let Some(chunk) = body.chunk().await.map_err(super::transport)? {
         if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
             return Err(Error::LimitExceeded {
                 what: "response body".to_owned(),

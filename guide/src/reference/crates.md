@@ -1,4 +1,4 @@
-+# Crates
+# Crates
 
 <!-- BEGIN GENERATED: crates -->
 | Crate | Responsibility |

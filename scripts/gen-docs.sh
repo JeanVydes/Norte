@@ -3,11 +3,14 @@
 # AGENTS.md section 15: documentation that can be derived from code is
 # generated from code, never hand-maintained.
 #
-# This script renders two blocks from their single source of truth and writes
+# This script renders documentation tables from their sources and writes
 # them between markers:
 #
 # - the facade's feature table, from `[features]` in norte/Cargo.toml;
-# - the crate table of the guide, from the workspace members.
+# - the workspace crate tables, from Cargo metadata;
+# - the protocol coverage table, from the evidence manifest and fixture paths.
+#
+# Inline guide links are checked locally, including repository source links.
 #
 # `--check` regenerates in memory and fails on any drift, which is what CI runs:
 # a stale generated block fails the build instead of being silently wrong.
@@ -26,6 +29,7 @@ import pathlib
 import re
 import sys
 import tomllib
+from urllib.parse import unquote, urlsplit
 
 check = sys.argv[1] == "1"
 drift = []
@@ -112,6 +116,7 @@ render(pathlib.Path("norte/src/lib.rs"), "features", feature_table(), prefix="//
 render(pathlib.Path("guide/src/reference/crates.md"), "crates", crate_table())
 render(pathlib.Path("README.md"), "crates", readme_crate_table())
 
+repository = manifest("Cargo.toml")["workspace"]["package"]["repository"].rstrip("/")
 rows = ["| Operation | Checked native scope | Fixture source |", "| --- | --- | --- |"]
 for row in pathlib.Path("guide/inference-evidence.tsv").read_text().splitlines():
     operation, scope, paths = row.split("\t")
@@ -120,9 +125,32 @@ for row in pathlib.Path("guide/inference-evidence.tsv").read_text().splitlines()
         path = pathlib.Path(filename)
         if not path.is_file():
             drift.append(f"missing inference fixture: {filename}")
-        refs.append(f"[{path.parts[0]}:{path.stem}](../../../{filename})")
+        refs.append(f"[{path.parts[0]}:{path.stem}]({repository}/blob/main/{filename})")
     rows.append(f"| {operation} | {scope} | {', '.join(refs)} |")
 render(pathlib.Path("guide/src/reference/inference.md"), "inference", "\n".join(rows))
+
+# mdBook publishes only guide/src. A relative URL that resolves in the Git
+# checkout may escape the published guide. Check simple inline Markdown links
+# (including generated fixture links), without requesting any remote resource.
+source = pathlib.Path("guide/src").resolve()
+for page in source.rglob("*.md"):
+    for raw in re.findall(r"\]\(([^()\s]+)\)", page.read_text()):
+        link = urlsplit(raw)
+        if not link.path:
+            continue
+        if not link.scheme and not link.netloc:
+            local = (page.parent / unquote(link.path)).resolve()
+            if not local.is_relative_to(source) or not local.exists():
+                drift.append(f"{page.relative_to(source)}: unpublished guide link: {raw}")
+            continue
+        for kind in ("blob", "tree"):
+            prefix = f"{repository}/{kind}/main/"
+            if raw.startswith(prefix):
+                path = pathlib.Path(unquote(urlsplit(raw.removeprefix(prefix)).path))
+                exists = path.is_file() if kind == "blob" else path.is_dir()
+                if not exists:
+                    drift.append(f"{page.relative_to(source)}: missing repository {kind}: {raw}")
+                break
 
 if drift:
     for entry in drift:

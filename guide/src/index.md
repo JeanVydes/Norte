@@ -23,3 +23,7 @@ Norte is not an agent runtime: it does not choose your model, provision
 storage, or run an authorization policy for you. For version-matched API
 documentation, run `cargo doc -p norte --all-features --no-deps --open` from
 the checkout.
+
+Source and fixture links in this guide point to the repository's main branch.
+For evidence about a particular revision, inspect the same repository path
+at that commit and run the fixture there.

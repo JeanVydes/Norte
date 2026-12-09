@@ -66,10 +66,11 @@ and [wire conventions](guide/src/reference/wire-conventions.md).
 ## Runtime and integrations
 
 Native HTTP, browser Fetch, and WASI Preview 2 HTTP are different transports.
-The browser and WASI ranking checks run against loopback; neither built-in
-port supports multipart requests or duplex inference. Native WebSocket
-support is opt-in. Browser CORS and WASI network permissions still apply;
-don't ship service credentials in a browser client.
+The browser ranking fixture supplies a local Fetch response; the Wasmtime
+ranking fixture sends HTTP to a loopback server. Neither built-in port
+supports multipart requests or duplex inference. Native WebSocket is opt-in.
+Browser CORS and WASI network permissions still apply; don't ship service
+credentials in a browser client.
 
 The host owns tool authorization, conversation state, storage, and cancellation
 policy. Pass scoped Files references or media to operations that accept them.

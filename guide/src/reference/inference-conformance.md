@@ -59,19 +59,19 @@ route metadata is not an authorization or a per-model capability.
   the submission type without giving up pagination or cancellation. Owning a
   job reference does not grant read access to a storage bucket.
 * **Duplex transport.** The [native socket](../../../norte-http/src/duplex.rs)
-  is a UTF-8 message transport for the existing Realtime protocols. It is not
-  an arbitrary binary-preserving WebSocket API. MCP's [RPC supervision](../../../norte-mcp/src/client/reader.rs)
-  includes request/response correlation and stdio framing; it does not have
-  the same shutdown contract as a Realtime session. A binary consumer or an
-  actually shared lifecycle is needed before generalizing either boundary.
-* **Realtime output.** The [socket fixtures](../../../norte/tests/realtime_wires.rs)
-  check per-event PCM MIME/rate when Gemini actually supplies it and no
-  inferred format for an OpenAI audio event. The detailed and ordinary
-  receivers advance the same queue; [existing implementors](../../../norte/tests/realtime_wires/legacy.rs)
-  need not implement the detailed method. Distinguish the captured format
-  from any format configured for microphone input. A [tool-call fixture](../../../norte/tests/realtime_wires/codec.rs)
-  checks replyable opaque IDs on both native protocols without replacing
-  them with locally generated IDs.
+  preserves text and binary WebSocket messages; the selected protocol decides
+  how to interpret them. The [public adapter fixture](../../../norte/tests/realtime_wires/binary.rs)
+  sends text and binary with identical bytes and round-trips non-UTF-8 binary
+  against a local peer. This is not a browser/WebRTC or live-provider test.
+  MCP retains its own [RPC supervision](../../../norte-mcp/src/client/reader.rs)
+  for request correlation, stdio framing, and shutdown.
+* **Realtime output.** One `receive()` advances the session's single cursor.
+  Audio events carry bytes and optional reported format together. The [native
+  wire fixtures](../../../norte/tests/realtime_wires.rs) check per-event PCM
+  MIME/rate when Gemini supplies it and no inferred format on an OpenAI delta.
+  Capture format is not inferred from microphone input settings. A [tool-call
+  fixture](../../../norte/tests/realtime_wires/codec.rs) checks replyable opaque
+  IDs on both native protocols without replacing them with locally generated IDs.
 
 ## Measuring Batch preparation
 

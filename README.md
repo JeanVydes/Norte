@@ -11,95 +11,89 @@
   <img src="https://img.shields.io/badge/edition-2024-blue.svg" alt="Edition: 2024">
 </p>
 
-**Provider-neutral model and tool APIs for Rust.** Norte gives applications a
-shared message model, typed capabilities, provider adapters, and streaming
-events. It also offers optional tool, media, and MCP integrations. Your
-application controls conversation history, tool loops, sessions, and storage.
+**A protocol-agnostic, multimodal AI inference SDK for Rust.** Use a typed
+operation in your application and choose the wire that implements it at the
+boundary. Norte doesn't require a model catalog, a gateway, or an agent runtime.
+You supply the deployment, model, capabilities, and execution policy.
 
-## Features
+## What can I run?
 
-- Stream model responses through one provider-neutral API.
-- Use OpenAI, Anthropic, and Google adapters, or connect OpenAI-compatible
-  endpoints through the OpenAI adapter.
-- Declare model capabilities and supported parameters explicitly.
-- Add tools, image input and output, and MCP support through opt-in features.
-- Keep runtime policy and conversation persistence in your application.
+| If you need to… | Use… |
+| --- | --- |
+| Generate or stream a response | Typed messages and events, structured outputs, tool calls, and reasoning continuity where the wire supports them. |
+| Search, rank, or assess | Embeddings for representation, reranking for ordering, and separate ports for classification, moderation, or native decisions such as System One. |
+| Prepare or run work asynchronously | Native token counting where available; native Batch for submit, status, and results. The host decides when to poll and where to store artifacts. |
+| Work with media | Image generation and edits; speech transcription, translation, and synthesis; sound effects and music; Cloud Veo video generation and clip extension. |
+| Interact in realtime | A native duplex session for OpenAI Realtime or Gemini Live. Receive audio with the format the wire actually reports, if any. |
 
-Norte does not include a model catalogue. Applications supply model IDs and
-capabilities from their own configuration or trusted catalogue.
+A deployment that speaks Chat Completions does **not** automatically support
+Batch, decisions, or embeddings. The [operation and runtime matrix](guide/src/reference/inference.md)
+names individual wires, links the fixtures, and calls out unsupported cases.
 
-## Install
+## First request
 
-Add Norte to your `Cargo.toml`:
+From a checkout, run the [Chat Completions recipe](examples/cookbook/examples/model.rs).
+Set `NORTE_BASE_URL` to a trusted compatible API base (including its version
+prefix, not the full operation URL), `NORTE_MODEL` to a model ID your deployment
+serves, and `NORTE_API_KEY` through your shell or secret manager. These are
+inputs to the **example**, not a credential-discovery convention in Norte.
 
-```toml
-[dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte", branch = "main", features = ["openai"] }
-futures-util = "0.3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```sh
+cargo run --manifest-path examples/cookbook/Cargo.toml --example model
 ```
 
-The `openai` feature is enabled by default. Add `anthropic` or `gemini` for
-those providers. Optional integrations include `tools`, `media`, and `mcp`.
-The `full` feature enables all provider and integration features.
+It sends one streaming text request and prints the answer or refusal. A real
+endpoint needs access and may bill the call. To try a local example without a
+model, run the same command with `--example tools` instead.
+See [getting started](guide/src/getting-started.md) to select Cargo features.
 
-## Make a request
+## Connect a deployment
 
-This program spells out the vendor it talks to, sends one request, and
-prints the stream events. Create a binary crate, add the dependencies above to
-its `Cargo.toml`, save the complete program as `src/main.rs` and run
-`cargo run`. Nothing is read from the environment: the endpoint, the model and
-the key are constants, so replace `API_KEY` with a real key.
+A **vendor** is the deployment your application addresses. A **wire** is the
+protocol it speaks. Several vendors can speak Chat Completions; one vendor
+can expose Chat Completions and Responses as distinct wires. A
+`VendorProfile` binds identity and wire to an origin, routes, authentication,
+and typed deviations from the standard wire. Named presets are optional.
 
-```rust
-use std::error::Error;
+A **model** is identified by a host-supplied `ModelRef`. Its declared
+capabilities say what it can accept. An **operation** is the contract your
+code calls: for example, a ranker returns the ordering of input documents,
+not generated text that the caller must parse. Use a profile override for a
+different route or a supported quirk; implement the appropriate port for a
+genuinely different protocol. See the [custom deployment fixture](norte-openai/tests/preset_surfaces.rs)
+and [wire conventions](guide/src/reference/wire-conventions.md).
 
-use futures_util::StreamExt;
-use norte::http::{AuthScheme, VendorProfile};
-use norte::openai::{OpenAiResponses, WIRE_RESPONSES, openai_endpoints};
-use norte::{Capabilities, Message, Modality, Model, ModelRequest};
+## Runtime and integrations
 
-const ENDPOINT: &str = "https://api.openai.com/v1";
-const MODEL: &str = "gpt-6.2-sol";
-const API_KEY: &str = "sk-REPLACE_ME";
+Native HTTP, browser Fetch, and WASI Preview 2 HTTP are different transports.
+The browser and WASI ranking checks run against loopback; neither built-in
+port supports multipart requests or duplex inference. Native WebSocket
+support is opt-in. Browser CORS and WASI network permissions still apply;
+don't ship service credentials in a browser client.
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let capabilities = Capabilities::builder()
-        .input(Modality::Text)
-        .output(Modality::Text)
-        .build();
-    // The vendor is data: where to send requests, which path each operation
-    // lives at, how to authenticate them and which wire to speak. Any
-    // OpenAI-compatible endpoint is these values.
-    let profile = VendorProfile::new("openai".parse()?, WIRE_RESPONSES.parse()?, ENDPOINT)?
-        .with_endpoints(openai_endpoints())
-        .with_auth(AuthScheme::bearer(API_KEY));
-    let model = OpenAiResponses::new(
-        format!("openai/{MODEL}").parse()?,
-        profile,
-        capabilities,
-    )?;
-    let request = ModelRequest::new(
-        model.reference().clone(),
-        vec![Message::user("What is a prompt cache?")],
-    );
+The host owns tool authorization, conversation state, storage, and cancellation
+policy. Pass scoped Files references or media to operations that accept them.
+Use MCP for interoperable tools, resources, and prompts. Optional
+[OpenTelemetry](norte-otel/) instruments logical operations and HTTP activity;
+provider usage is reported when supplied, not estimated from text.
 
-    let mut stream = model.stream(request).await?;
-    while let Some(event) = stream.next().await {
-        println!("{:?}", event?);
-    }
+## Learn and verify
 
-    Ok(())
-}
-```
+- [Guide](guide/src/index.md) · [Cookbook](examples/cookbook/README.md) · [Architecture and ownership](guide/src/architecture.md)
+- [Contract checks and their limits](guide/src/reference/inference-conformance.md) · [Local benchmarks](benchmarks/README.md)
+- [Published API reference](https://docs.rs/norte/) · Build rustdoc for this checkout with `cargo doc -p norte --all-features --no-deps`.
+- [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-The [model example](examples/cookbook/examples/model.rs) shows the same flow
-with an explicit endpoint profile. The [cookbook](examples/cookbook/README.md)
-also includes tool loops, chat history, image input and output, and scripted
-models for tests.
+A native fixture checks encoding and decoding; a loopback runtime test also
+exercises the transport. Neither establishes live service entitlement or current
+provider behavior. See the [CI workflow](.github/workflows/rust.yml) for the
+toolchains and gates that run on a change.
 
-## Crates
+## Workspace
+
+The facade selects features. Shared vocabulary lives in `norte-types`, public
+ports in `norte-core`, and transport and framing in `norte-http`. The native
+wire crates own their protocol types and codecs; integrations are opt-in.
 
 <!-- BEGIN GENERATED: crates -->
 | Crate | Purpose |
@@ -123,20 +117,6 @@ models for tests.
 | [`norte-mcp`](norte-mcp/) | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools. |
 | [`norte-testing`](norte-testing/) | Scripted models, fixture replay and conformance suites for testing AI agent code. |
 <!-- END GENERATED: crates -->
-
-## Documentation
-
-- [Inference capability and runtime matrix](guide/src/reference/inference.md)
-- [User guide](https://jeanvydes.github.io/Norte/)
-- [API reference](https://docs.rs/norte/)
-- [Contributing](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
-- [Cookbook](examples/cookbook/README.md)
-- [Benchmarks](benchmarks/README.md)
-
-Run the workspace checks with `cargo fmt --all -- --check`,
-`cargo clippy --workspace --all-targets -- -D warnings`, and
-`cargo test --workspace`.
 
 ## License
 

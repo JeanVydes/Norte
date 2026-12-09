@@ -11,23 +11,24 @@ They speak to the `Model` port or the turn loop directly, without an engine.
 
 ## Run
 
-The recipes that call a model spell the endpoint, the model and the key out as
-constants at the top of the file, so one can be copied and run without setting
-anything in the environment:
+From the repository root, the first streaming Chat Completions recipe is:
 
 ```sh
-cargo run -p norte-cookbook --example model
+cargo run --manifest-path examples/cookbook/Cargo.toml --example model
 ```
 
-The model is `openai/gpt-6.2-sol` on OpenRouter, and the key is a placeholder:
-replace `API_KEY` with a real one, or the provider answers with an
-authentication error. `tools` needs no key and calls no model.
+Supply a trusted API base (including its version prefix) in `NORTE_BASE_URL`,
+your deployment's native model ID in `NORTE_MODEL`, and a bearer credential
+in `NORTE_API_KEY`. This recipe sends one real request and prints the answer or
+refusal; your deployment may charge for it. Don't put the key in source.
+Use `--example tools` for a no-network, no-key introduction. Other recipes
+have their own configuration: inspect their inputs before running them.
 
 ## Recipes
 
 | Example | What it shows |
 | --- | --- |
-| `model` | One request against a real provider, every event printed. |
+| `model` | One streamed text request to your configured deployment. |
 | `turn` | The turn loop reduced to its bones: history as a `Vec<Message>`. |
 | `tool_loop` | A complete tool loop: the recipe a host copies to write its own. |
 | `chat` | A whole conversation: several turns, tools and a bounded retry. |

@@ -1,23 +1,25 @@
 # Norte
 
-Norte is a Rust library for calling language models through a shared API. It
-provides typed messages and tool calls, provider adapters, capability checks,
-and streams of model events.
+Norte is a protocol-agnostic, multimodal inference SDK for Rust. Application
+code calls a typed operation. At the application boundary, bind a compatible
+wire, a host-selected model, and the deployment that serves it.
 
-Norte is not an agent runtime. It does not create sessions, manage conversation
-history, dispatch tools in a loop, or persist application state. The host
-application decides how those pieces fit together.
+For example, a reranker returns document indices and scores; your search code
+need not know which HTTP wire supplied them. A text-generation wire alone
+cannot provide a native reranker. Use the [operation and runtime matrix](reference/inference.md)
+to see which combinations have implementations and which have local evidence.
 
-## What Norte provides
+| What do you want to do? | Start here |
+| --- | --- |
+| Send a first streaming text request | [Getting started](getting-started.md) |
+| Choose an operation or transport | [Inference operations and portability](reference/inference.md) |
+| Interpret a confidence, refusal, or moderation verdict | [Assessment semantics](reference/assessments.md) |
+| Connect a deployment or implement a wire | [Wire conventions](reference/wire-conventions.md) |
+| Decide who owns credentials, media, tools, and sessions | [Architecture and ownership](architecture.md) |
+| Assess what a fixture actually proves | [Inference contract checks](reference/inference-conformance.md) |
+| Find the crate that owns a type or adapter | [Workspace crates](reference/crates.md) |
 
-- A provider-neutral [`Model`](https://docs.rs/norte-core/latest/norte_core/trait.Model.html)
-  interface and request types.
-- OpenAI, Anthropic, and Gemini adapters.
-- Typed capabilities and request validation.
-- Streaming events, tools, media types, and opt-in integration helpers.
-
-## Where to go
-
-- New to the API: [Getting started](getting-started.md).
-- Public crates: [Crates](reference/crates.md).
-- Full API: [Rustdoc](https://docs.rs/norte/).
+Norte is not an agent runtime: it does not choose your model, provision
+storage, or run an authorization policy for you. For version-matched API
+documentation, run `cargo doc -p norte --all-features --no-deps --open` from
+the checkout.

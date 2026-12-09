@@ -1,56 +1,49 @@
-//! One request to a model, with no engine at all.
-//!
-//! `Model` is a port, and the engine is only one of its clients. This recipe
-//! builds the provider and the model, prints the body the adapter sends, and
-//! then prints every `StreamEvent` as it arrives. Nothing is assembled,
-//! committed or sent back.
-//!
-//! ```sh
-//! cargo run -p norte-cookbook --example model
-//! ```
+//! Stream a text answer from a host-configured Chat Completions endpoint.
+//! See the cookbook README for the environment and command.
 
-use std::error::Error;
+use std::{env, error::Error};
 
 use futures_util::StreamExt;
 use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
 use norte::openai::{OpenAiChat, WIRE_CHAT, openai_endpoints};
-use norte::{Capabilities, Message, Modality, Model, ModelRequest, StreamingGranularity};
-
-/// The endpoint, model and key this recipe talks to, spelled out so the file
-/// can be copied and run without setting anything in the environment. A real
-/// host reads them from its own configuration; a placeholder key is what a
-/// recipe can ship, and the provider answers it with an authentication error.
-const MODEL: &str = "openai/gpt-6.2-sol";
-const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-const API_KEY: &str = "sk-or-REPLACE_ME";
+use norte::{
+    Capabilities, Message, Modality, Model, ModelRef, ModelRequest, StreamEvent,
+    StreamingGranularity,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    // The prefix is a host-chosen identity, not part of the native model ID.
+    let reference: ModelRef = format!("deployment/{}", env::var("NORTE_MODEL")?).parse()?;
+    let profile = VendorProfile::new(
+        reference.provider.clone(),
+        WIRE_CHAT.parse()?,
+        &env::var("NORTE_BASE_URL")?,
+    )?
+    .with_endpoints(openai_endpoints())
+    .with_auth(AuthScheme::bearer(env::var("NORTE_API_KEY")?));
     let model = OpenAiChat::new(
-        format!("openrouter/{MODEL}").parse()?,
-        VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
-            .with_endpoints(openai_endpoints())
-            .with_auth(AuthScheme::bearer(API_KEY)),
+        reference,
+        profile,
         Capabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
             .streaming(StreamingGranularity::Delta)
             .build(),
     )?;
-
-    let mut stream = model
-        .stream(ModelRequest::new(
-            model.reference().clone(),
-            vec![
-                Message::system("Answer in one sentence."),
-                Message::user("What is a prompt cache?"),
-            ],
-        ))
-        .await?;
-
+    let request = ModelRequest::new(
+        model.reference().clone(),
+        vec![Message::user("What is a prompt cache?")],
+    );
+    let mut stream = model.stream(request).await?;
     while let Some(event) = stream.next().await {
-        println!("{:?}", event?);
+        match event? {
+            StreamEvent::TextDelta { text, .. } | StreamEvent::RefusalDelta { text, .. } => {
+                print!("{text}")
+            }
+            _ => {}
+        }
     }
-
+    println!();
     Ok(())
 }

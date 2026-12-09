@@ -32,6 +32,8 @@ pub mod model;
 pub mod model_catalog;
 /// A continuity for a wire that has none.
 pub mod no_continuity;
+/// Independent inference operations, remote jobs, and execution modes.
+pub mod operation;
 /// Media preprocessing before a request is built.
 pub mod preprocess;
 /// Stream events and the accumulator that folds them into parts.

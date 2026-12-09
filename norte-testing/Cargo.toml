@@ -45,6 +45,7 @@ norte-gemini = { workspace = true }
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "deny"
+deprecated = "deny"
 
 # A fixture panics on a caller bug, which is what a wrong `provider/model`
 # string in a test is: the panic lints are for code that handles input, and
@@ -60,5 +61,4 @@ unimplemented = "deny"
 unreachable = "deny"
 indexing_slicing = "deny"
 arithmetic_side_effects = "deny"
-deprecated = "deny"
 allow_attributes_without_reason = "deny"

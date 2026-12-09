@@ -93,8 +93,10 @@ impl ImagePreprocessor {
 }
 
 fn scaled(dimension: u32, longest: u32, target: u32) -> u32 {
-    let numerator = u64::from(dimension) * u64::from(target) + u64::from(longest) / 2;
-    let value = numerator / u64::from(longest);
+    let numerator = u64::from(dimension)
+        .saturating_mul(u64::from(target))
+        .saturating_add(u64::from(longest) / 2);
+    let value = numerator.checked_div(u64::from(longest)).unwrap_or(1);
     u32::try_from(value.max(1)).unwrap_or(u32::MAX)
 }
 
@@ -120,17 +122,18 @@ impl MediaPreprocessor for ImagePreprocessor {
         };
         let mut encoded = self.encode(&current)?;
 
-        let mut attempts = 0;
-        while encoded.len() > self.max_bytes && attempts < 8 {
+        for _ in 0..8 {
+            if encoded.len() <= self.max_bytes {
+                break;
+            }
             let (width, height) = (current.width(), current.height());
-            let next_width = (width - width / 4).max(1);
-            let next_height = (height - height / 4).max(1);
+            let next_width = width.saturating_sub(width / 4).max(1);
+            let next_height = height.saturating_sub(height / 4).max(1);
             if next_width == width && next_height == height {
                 break;
             }
             current = current.resize_exact(next_width, next_height, FilterType::Lanczos3);
             encoded = self.encode(&current)?;
-            attempts += 1;
         }
 
         let mime = MimeType::new(self.output.mime())?;

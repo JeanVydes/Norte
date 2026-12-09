@@ -3,7 +3,7 @@
 use norte_core::{Error, ExtensionPart, Part, ReasoningVisibility, Result, StreamEvent};
 use serde_json::Value;
 
-use crate::json::{opt_str, str_field, u32_field};
+use norte_core::wire::{opt_str, str_field, u32_field};
 
 use super::decoder::Decoder;
 use super::reasoning::ReasoningState;
@@ -11,7 +11,7 @@ use super::values::{block_citations, citation_of};
 
 impl Decoder {
     pub(super) fn block_start(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "index")?;
+        let index = u32_field("anthropic", value, "index")?;
         let block = value
             .get("content_block")
             .ok_or_else(|| Error::Codec("anthropic wire: missing content_block".to_owned()))?;
@@ -54,17 +54,17 @@ impl Decoder {
     }
 
     pub(super) fn block_delta(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "index")?;
+        let index = u32_field("anthropic", value, "index")?;
         let delta = value
             .get("delta")
             .ok_or_else(|| Error::Codec("anthropic wire: missing delta".to_owned()))?;
         match opt_str(delta, "type") {
             Some("text_delta") => Ok(vec![StreamEvent::TextDelta {
                 index,
-                text: str_field(delta, "text")?.to_owned(),
+                text: str_field("anthropic", delta, "text")?.to_owned(),
             }]),
             Some("input_json_delta") => {
-                let partial = str_field(delta, "partial_json")?.to_owned();
+                let partial = str_field("anthropic", delta, "partial_json")?.to_owned();
                 if let Some(call_id) = self.calls.get(&index).copied() {
                     Ok(vec![StreamEvent::ToolCallDelta {
                         index,
@@ -94,7 +94,7 @@ impl Decoder {
     }
 
     pub(super) fn block_stop(&mut self, value: &Value) -> Result<Vec<StreamEvent>> {
-        let index = u32_field(value, "index")?;
+        let index = u32_field("anthropic", value, "index")?;
         if let Some(event) = self.reasoning_stop(index)? {
             return Ok(vec![event]);
         }

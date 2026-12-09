@@ -60,6 +60,7 @@ Optimize for: **correctness, a single source of truth, minimal LOC, type safety.
 
 - **Organize by domain, not by technical layer.** Group by feature/concept (`billing/`, `auth/`, `orders/`), each owning its types, logic, and errors. Avoid global `types.rs`, `utils.rs`, `helpers.rs`, `models.rs` dumping grounds.
 - **Small files.** Target under ~300 lines per file. Split a file when it holds more than one responsibility. Split large modules into submodules (`mod.rs` or `module.rs` + `module/`).
+  - The benchmarks are the one exception: each is a standalone binary with its own scenario, not library code, and `scripts/check-file-length.sh` leaves them out.
 - **Small functions.** One function, one job. Target under ~40 lines.
 - Keep module APIs narrow: default to private, use `pub(crate)` over `pub`, expose a minimal interface.
 - Dependencies flow in one direction. No circular dependencies between domains.

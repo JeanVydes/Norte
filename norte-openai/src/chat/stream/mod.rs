@@ -12,7 +12,6 @@ use serde_json::Value;
 
 use self::chunk::{chat_citation, finish_reason, push_logprobs, stream_error};
 use crate::continuity::OpenAiContinuity;
-use crate::json::opt_str;
 
 use self::audio::AudioStream;
 use self::reasoning::{Reads, ReasoningReader};
@@ -197,8 +196,8 @@ impl Decoder {
 
     /// The metadata and usage a chunk carries outside its choices.
     fn envelope(&mut self, value: &Value, events: &mut Vec<StreamEvent>) {
-        let model = opt_str(value, "model").filter(|model| !model.is_empty());
-        let response_id = opt_str(value, "id").filter(|id| !id.is_empty());
+        let model = norte_core::wire::opt_str(value, "model").filter(|model| !model.is_empty());
+        let response_id = norte_core::wire::opt_str(value, "id").filter(|id| !id.is_empty());
         if model.is_some() || response_id.is_some() {
             events.push(StreamEvent::ResponseMetadata {
                 http_status: None,
@@ -216,7 +215,9 @@ impl Decoder {
     fn delta(&mut self, delta: &Value, events: &mut Vec<StreamEvent>) -> Result<()> {
         let reads = self.reasoning.read(delta);
         self.emit(reads, events)?;
-        if let Some(text) = opt_str(delta, "refusal").filter(|text| !text.is_empty()) {
+        if let Some(text) =
+            norte_core::wire::opt_str(delta, "refusal").filter(|text| !text.is_empty())
+        {
             events.push(StreamEvent::RefusalDelta {
                 index: REFUSAL_INDEX,
                 text: text.to_owned(),

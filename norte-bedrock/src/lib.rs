@@ -18,7 +18,6 @@ pub mod continuity;
 /// The `Converse` surface: request encoding, stream decoding and its types.
 pub mod converse;
 /// Helpers for reading and writing the wire bodies.
-pub mod json;
 pub mod presets;
 
 pub use continuity::{BedrockContinuity, BedrockContinuityPayload};

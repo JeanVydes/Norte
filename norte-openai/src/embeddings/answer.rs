@@ -32,7 +32,7 @@ pub(super) fn decode_vector(value: &Value) -> Result<Vec<f32>> {
     let encoded = value
         .as_str()
         .ok_or_else(|| codec("a vector is neither an array nor a base64 string"))?;
-    let bytes = crate::json::base64_decode(encoded)?;
+    let bytes = norte_core::wire::base64_decode("openai", encoded)?;
     if bytes.len() % 4 != 0 {
         return Err(codec("a base64 vector is not a whole number of floats"));
     }

@@ -15,7 +15,6 @@ use serde_json::Value;
 
 use crate::WIRE_MESSAGES;
 use crate::continuity::AnthropicContinuity;
-use crate::json::base64_encode;
 
 mod cache;
 mod calls;

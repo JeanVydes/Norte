@@ -35,7 +35,8 @@ impl Decoder {
                 let payload = BedrockContinuityPayload::Reasoning {
                     text: (!text.is_empty()).then_some(text),
                     signature: (!signature.is_empty()).then_some(signature),
-                    redacted: (!redacted.is_empty()).then(|| crate::json::base64_encode(&redacted)),
+                    redacted: (!redacted.is_empty())
+                        .then(|| norte_core::wire::base64_encode(&redacted)),
                 };
                 Ok(vec![StreamEvent::Continuity {
                     index,

@@ -1,11 +1,11 @@
 //! The `contents` of a request: the conversation, its parts and the vendor
 //! parts continuity replay restores.
 
+use norte_core::wire::{base64_encode, opt_str};
 use norte_core::{CallId, Error, MediaPart, MediaSource, Message, ModelRef, Part, Result, Role};
 use serde_json::Value;
 
 use crate::continuity::GeminiContinuity;
-use crate::json::{base64_encode, opt_str};
 
 use super::types::{
     Blob, Content, ContentRole, FileData, FileReference, FunctionCall, FunctionCallPart,

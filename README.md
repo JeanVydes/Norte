@@ -101,18 +101,23 @@ models for tests.
 
 ## Crates
 
+<!-- BEGIN GENERATED: crates -->
 | Crate | Purpose |
 | --- | --- |
-| [`norte`](norte/) | Facade with optional provider and helper features. |
-| [`norte-core`](norte-core/) | Messages, model requests, events, capabilities, and tool contracts. |
-| [`norte-openai`](norte-openai/) | OpenAI Responses and Chat Completions adapters. |
-| [`norte-anthropic`](norte-anthropic/) | Anthropic Messages adapter. |
-| [`norte-gemini`](norte-gemini/) | Google Gemini adapter. |
-| [`norte-bedrock`](norte-bedrock/) | Amazon Bedrock Converse adapter. |
-| [`norte-http`](norte-http/) | Shared HTTP transport and vendor profiles. |
-| [`norte-tools`](norte-tools/) | Optional built-in tools. |
-| [`norte-mcp`](norte-mcp/) | Optional MCP client integration. |
-| [`norte-testing`](norte-testing/) | Scripted models and test support. |
+| [`norte`](norte/) | The Norte facade: provider adapters, streaming model requests, and optional tool integrations. |
+| [`norte-macros`](norte-macros/) | Attribute macros that turn plain Rust functions into typed, schema-described tools. |
+| [`norte-core`](norte-core/) | Norte core: model requests, typed conversation data, streaming, tools, and adapter contracts. |
+| [`norte-types`](norte-types/) | Shared types for Norte model capabilities and wire deviations. |
+| [`norte-http`](norte-http/) | HTTP transport for AI provider clients: vendor profiles, auth schemes, retry policy and SSE decoding. |
+| [`norte-anthropic`](norte-anthropic/) | Anthropic client: the Messages API with streaming, tool use, citations and prompt caching. |
+| [`norte-openai`](norte-openai/) | OpenAI client: the Responses and Chat Completions APIs with streaming, tool calls and reasoning. |
+| [`norte-gemini`](norte-gemini/) | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content. |
+| [`norte-bedrock`](norte-bedrock/) | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity. |
+| [`norte-otel`](norte-otel/) | Optional OpenTelemetry instrumentation for Norte: GenAI and HTTP spans and metrics over the existing ports. |
+| [`norte-tools`](norte-tools/) | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited. |
+| [`norte-mcp`](norte-mcp/) | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools. |
+| [`norte-testing`](norte-testing/) | Scripted models, fixture replay and conformance suites for testing AI agent code. |
+<!-- END GENERATED: crates -->
 
 ## Documentation
 

@@ -10,8 +10,6 @@ use serde_json::Value;
 
 use norte_core::ReasoningVisibility;
 
-use crate::json::opt_str;
-
 /// Whether the item carries a summary the vendor wrote, or the reasoning
 /// itself, redacted.
 pub(super) fn reasoning_visibility(item: &Value) -> ReasoningVisibility {
@@ -29,7 +27,7 @@ pub(super) fn summary_text(item: &Value) -> String {
         .map(|parts| {
             parts
                 .iter()
-                .filter_map(|part| opt_str(part, "text"))
+                .filter_map(|part| norte_core::wire::opt_str(part, "text"))
                 .collect::<Vec<_>>()
                 .join("\n")
         })
@@ -41,8 +39,8 @@ fn has_summary(item: &Value) -> bool {
     item.get("summary")
         .and_then(Value::as_array)
         .is_some_and(|parts| {
-            parts
-                .iter()
-                .any(|part| opt_str(part, "text").is_some_and(|text| !text.is_empty()))
+            parts.iter().any(|part| {
+                norte_core::wire::opt_str(part, "text").is_some_and(|text| !text.is_empty())
+            })
         })
 }

@@ -67,6 +67,17 @@ jobs:
       - name: Check every source file
         run: bash scripts/check-file-length.sh
 
+  duplication:
+    name: Duplicated Code (AGENTS.md 16)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check the duplication budget
+        run: bash scripts/check-duplication.sh
+
   deny:
     name: Licenses, Advisories and Bans (AGENTS.md 16)
     runs-on: ubuntu-latest

@@ -8,7 +8,6 @@ use norte_http::{SseStream, decode_model_stream};
 use serde_json::Value;
 
 use crate::continuity::GeminiContinuity;
-use crate::json::opt_str;
 
 mod citations;
 mod parts;
@@ -115,7 +114,7 @@ impl Decoder {
     fn prompt_feedback(&mut self, value: &Value) {
         let blocked = value
             .get("promptFeedback")
-            .and_then(|feedback| opt_str(feedback, "blockReason"))
+            .and_then(|feedback| norte_core::wire::opt_str(feedback, "blockReason"))
             .is_some_and(|reason| !reason.is_empty() && reason != "BLOCK_REASON_UNSPECIFIED");
         if blocked && !self.finished {
             self.finished = true;
@@ -139,7 +138,7 @@ impl Decoder {
                     self.part(part, events)?;
                 }
             }
-            if let Some(reason) = opt_str(&candidate, "finishReason") {
+            if let Some(reason) = norte_core::wire::opt_str(&candidate, "finishReason") {
                 if !matches!(reason, "" | "FINISH_REASON_UNSPECIFIED") && !self.finished {
                     self.finished = true;
                     self.pending_finish = Some(self.finish_reason(reason));

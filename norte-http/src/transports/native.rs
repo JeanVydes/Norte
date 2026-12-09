@@ -158,7 +158,7 @@ impl NativeTransport {
         }
         let head = HttpHead {
             status: status.as_u16(),
-            request_id: Self::request_id(response.headers()),
+            request_id: request_id(response.headers()),
             retry_count: 0,
             headers: headers_of(response.headers()),
         };
@@ -170,17 +170,17 @@ impl NativeTransport {
             })),
         })
     }
+}
 
-    /// The provider's request id, whichever of its usual headers carries it.
-    fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
-        REQUEST_ID_HEADERS.iter().find_map(|name| {
-            headers
-                .get(*name)
-                .and_then(|value| value.to_str().ok())
-                .filter(|value| !value.is_empty())
-                .map(ToOwned::to_owned)
-        })
-    }
+/// The provider's request id, whichever of its usual headers carries it.
+fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    REQUEST_ID_HEADERS.iter().find_map(|name| {
+        headers
+            .get(*name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+    })
 }
 
 impl HttpTransport for NativeTransport {

@@ -15,7 +15,6 @@ use norte_core::{CallId, Result, StreamEvent};
 use serde_json::Value;
 
 use crate::continuity::OpenAiContinuity;
-use crate::json::opt_str;
 
 use super::path::camino;
 
@@ -83,7 +82,7 @@ impl ToolCalls {
         call: &Value,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
-        let vendor = opt_str(call, "id");
+        let vendor = norte_core::wire::opt_str(call, "id");
         let key = match call.get("index").and_then(Value::as_u64) {
             Some(index) => u32::try_from(index).unwrap_or(u32::MAX),
             None if self.index_optional => self.correlate(vendor)?,
@@ -167,8 +166,8 @@ impl ToolCalls {
     /// and arguments without an id or index, onto a tool call so it is never
     /// dropped.
     pub(super) fn read_legacy(&mut self, call: &Value, events: &mut Vec<StreamEvent>) {
-        let name = opt_str(call, "name");
-        let arguments = opt_str(call, "arguments").unwrap_or("");
+        let name = norte_core::wire::opt_str(call, "name");
+        let arguments = norte_core::wire::opt_str(call, "arguments").unwrap_or("");
         let call_id = if let Some(state) = &mut self.legacy {
             let call_id = state.call_id;
             if let Some(name) = name.filter(|_| !state.named) {

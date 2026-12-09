@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use crate::continuity::AnthropicContinuity;
-use crate::json::opt_str;
 
 use super::{CallId, Message, Part};
 
@@ -22,7 +21,7 @@ pub(super) fn call_index(continuity: &AnthropicContinuity, messages: &[Message])
             let Ok(value) = continuity.decode(token) else {
                 continue;
             };
-            let Some(vendor) = opt_str(&value, "tool_use_id") else {
+            let Some(vendor) = norte_core::wire::opt_str(&value, "tool_use_id") else {
                 continue;
             };
             index.insert(call.call_id, vendor.to_owned());

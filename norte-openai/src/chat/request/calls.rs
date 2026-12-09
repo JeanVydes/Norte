@@ -15,7 +15,6 @@ use norte_core::{CallId, Message, Part};
 use serde_json::Value;
 
 use crate::continuity::OpenAiContinuity;
-use crate::json::opt_str;
 
 /// The decoded continuity token of each call, by the neutral id of the call.
 pub(super) type CallIndex = BTreeMap<CallId, Value>;
@@ -47,7 +46,7 @@ pub(super) fn call_index(continuity: &OpenAiContinuity, messages: &[Message]) ->
 pub(super) fn vendor_call(calls: &CallIndex, id: CallId) -> String {
     calls
         .get(&id)
-        .and_then(|token| opt_str(token, "call_id"))
+        .and_then(|token| norte_core::wire::opt_str(token, "call_id"))
         .map_or_else(|| id.to_string(), ToOwned::to_owned)
 }
 

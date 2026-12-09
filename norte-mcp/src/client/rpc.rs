@@ -16,6 +16,7 @@ use crate::protocol::{
 };
 
 use super::McpClient;
+use super::pending::PendingRequest;
 
 impl McpClient {
     /// Sends a request and waits for its response.
@@ -26,18 +27,13 @@ impl McpClient {
     /// write failure, and an RPC error when the peer answers with one.
     pub async fn request(&self, method: &str, params: Option<Value>) -> McpResult<Value> {
         let id = RequestId::Number(self.next_id.fetch_add(1, Ordering::Relaxed));
-        let (sender, receiver) = oneshot::channel();
-        self.pending.lock().await.insert(id.clone(), sender);
-        let request = Request::new(id.clone(), method, params);
-        if let Err(error) = self.transport.send(Message::Request(request)).await {
-            self.pending.lock().await.remove(&id);
-            return Err(error);
-        }
-        let result = self.await_response(&id, receiver).await;
-        if result.is_err() {
-            self.pending.lock().await.remove(&id);
-        }
-        result
+        // The guard owns the registration: if this future is dropped while it
+        // waits, the entry is removed with it instead of leaking until the
+        // connection ends.
+        let (guard, receiver) = PendingRequest::register(&self.pending, id.clone());
+        let request = Request::new(id, method, params);
+        self.transport.send(Message::Request(request)).await?;
+        self.await_response(guard.id(), receiver).await
     }
 
     async fn await_response(
@@ -215,7 +211,11 @@ impl McpClient {
     {
         let mut items = Vec::new();
         let mut cursor: Option<String> = None;
-        loop {
+        // Every cursor seen, so a server that repeats one cannot make this
+        // loop forever, and the page count bounds a server that mints new
+        // ones without end.
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..self.max_pages {
             let params = match &cursor {
                 Some(cursor) => Some(serde_json::to_value(PaginatedParams {
                     cursor: Some(cursor.clone()),
@@ -226,9 +226,20 @@ impl McpClient {
             let (mut page, next) = extract(value)?;
             items.append(&mut page);
             match next {
-                Some(next) => cursor = Some(next),
+                Some(next) => {
+                    if !seen.insert(next.clone()) {
+                        return Err(McpError::Protocol(format!(
+                            "{method} repeated the cursor `{next}`"
+                        )));
+                    }
+                    cursor = Some(next);
+                }
                 None => return Ok(items),
             }
         }
+        Err(McpError::Protocol(format!(
+            "{method} did not end after {} pages",
+            self.max_pages
+        )))
     }
 }

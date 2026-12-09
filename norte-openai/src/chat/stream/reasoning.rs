@@ -13,8 +13,6 @@
 use norte_http::{Quirk, Quirks, ReasoningFormat};
 use serde_json::Value;
 
-use crate::json::opt_str;
-
 /// What one delta carried, already separated.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Reads {
@@ -63,7 +61,7 @@ impl ReasoningReader {
     pub(super) fn read(&mut self, delta: &Value) -> Reads {
         match self.format.clone() {
             Some(ReasoningFormat::InlineTags { opening, closing }) => {
-                let content = opt_str(delta, "content").unwrap_or_default();
+                let content = norte_core::wire::opt_str(delta, "content").unwrap_or_default();
                 self.tagged(content, &opening, &closing)
             }
             format => blocks(delta, format.as_ref()),
@@ -167,11 +165,11 @@ fn split_partial<'a>(text: &'a str, marker: &str) -> (&'a str, &'a str) {
 /// keep the answer in `content`, and a marker that names one never silences the
 /// other.
 fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
-    let text = opt_str(delta, "content").map(ToOwned::to_owned);
+    let text = norte_core::wire::opt_str(delta, "content").map(ToOwned::to_owned);
     match format {
         Some(ReasoningFormat::Field { name }) => Reads {
             text,
-            reasoning: opt_str(delta, name)
+            reasoning: norte_core::wire::opt_str(delta, name)
                 .filter(|reasoning| !reasoning.is_empty())
                 .map(ToOwned::to_owned)
                 .into_iter()
@@ -184,7 +182,7 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
             let blocks: Vec<Value> = entries(delta, field, |_| true).cloned().collect();
             let reasoning = blocks
                 .iter()
-                .filter_map(|block| opt_str(block, "text"))
+                .filter_map(|block| norte_core::wire::opt_str(block, "text"))
                 .filter(|part| !part.is_empty())
                 .map(ToOwned::to_owned)
                 .collect();
@@ -201,8 +199,8 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
                 .flatten()
                 .map(|block| {
                     (
-                        opt_str(block, "type") == Some(block_type.as_str()),
-                        opt_str(block, "text").unwrap_or_default(),
+                        norte_core::wire::opt_str(block, "type") == Some(block_type.as_str()),
+                        norte_core::wire::opt_str(block, "text").unwrap_or_default(),
                     )
                 })
                 .filter(|(_, text)| !text.is_empty())
@@ -226,8 +224,8 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
         Some(ReasoningFormat::InlineTags { .. }) => Reads::default(),
         None => Reads {
             text,
-            reasoning: opt_str(delta, "reasoning_content")
-                .or_else(|| opt_str(delta, "reasoning"))
+            reasoning: norte_core::wire::opt_str(delta, "reasoning_content")
+                .or_else(|| norte_core::wire::opt_str(delta, "reasoning"))
                 .map(ToOwned::to_owned)
                 .into_iter()
                 .collect(),

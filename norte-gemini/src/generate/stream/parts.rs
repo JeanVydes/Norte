@@ -1,6 +1,7 @@
 //! The per-part decoding of a Gemini stream event: text, reasoning, tool calls,
 //! provider-executed code and media.
 
+use norte_core::wire::{base64_decode, opt_str};
 use norte_core::{
     CallId, ExtensionPart, MediaPart, MediaSource, Part, ReasoningVisibility, Result, StreamEvent,
 };
@@ -8,7 +9,6 @@ use serde_json::{Value, json};
 
 use super::Decoder;
 use super::values::{media_kind, media_metadata, mime_of, provider_tool};
-use crate::json::{base64_decode, opt_str};
 
 impl Decoder {
     pub(super) fn part(&mut self, part: &Value, events: &mut Vec<StreamEvent>) -> Result<()> {
@@ -205,7 +205,7 @@ impl Decoder {
         data: &Value,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
-        let bytes = base64_decode(opt_str(data, "data").unwrap_or_default())?;
+        let bytes = base64_decode("gemini", opt_str(data, "data").unwrap_or_default())?;
         let mime = mime_of(data)?;
         let index = self.alloc();
         events.push(StreamEvent::MediaStart {

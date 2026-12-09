@@ -7,7 +7,6 @@
 use norte_core::{Error, StreamEvent, TokenLogprob};
 use serde_json::Value;
 
-use crate::json::opt_str;
 use crate::stream_shared::{provider_error, token_logprob};
 
 /// Surfaces the probabilities the vendor reported for one output-text delta
@@ -21,13 +20,13 @@ pub(super) fn logprobs_event(value: &Value, index: u32) -> Option<StreamEvent> {
 pub(super) fn failed_error(value: &Value) -> Error {
     let response = value.get("response").unwrap_or(value);
     let error = response.get("error").unwrap_or(response);
-    let message = opt_str(error, "message").unwrap_or("openai response failed");
-    provider_error(message, opt_str(error, "code"))
+    let message = norte_core::wire::opt_str(error, "message").unwrap_or("openai response failed");
+    provider_error(message, norte_core::wire::opt_str(error, "code"))
 }
 
 pub(super) fn stream_error(value: &Value) -> Error {
     provider_error(
-        opt_str(value, "message").unwrap_or("openai stream error"),
-        opt_str(value, "code"),
+        norte_core::wire::opt_str(value, "message").unwrap_or("openai stream error"),
+        norte_core::wire::opt_str(value, "code"),
     )
 }

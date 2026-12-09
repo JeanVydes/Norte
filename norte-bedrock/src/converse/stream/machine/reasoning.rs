@@ -16,7 +16,6 @@ use norte_core::{Error, Result, StreamEvent};
 
 use super::super::super::types::events::ReasoningDelta;
 use super::Decoder;
-use crate::json::base64_decode;
 
 impl Decoder {
     /// One reasoning fragment: text, signature or redacted bytes.
@@ -43,7 +42,7 @@ impl Decoder {
             }
         };
         let redacted_bytes = match member {
-            Some("redactedContent") => Some(base64_decode(fragment)?),
+            Some("redactedContent") => Some(norte_core::wire::base64_decode("bedrock", fragment)?),
             _ => None,
         };
         let charged = redacted_bytes.as_ref().map_or(fragment.len(), Vec::len);

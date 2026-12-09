@@ -181,7 +181,7 @@ impl Decoder {
             reported = true;
         }
         if let Some(usage) = &metadata.usage {
-            crate::json::merge(&mut self.reported, usage);
+            norte_core::wire::merge(&mut self.reported, usage);
             reported = true;
         }
         if reported {

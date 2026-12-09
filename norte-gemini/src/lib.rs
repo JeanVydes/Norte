@@ -11,7 +11,6 @@ pub mod files;
 /// The generateContent surface.
 pub mod generate;
 /// Helpers for reading and writing the wire bodies.
-pub mod json;
 pub mod presets;
 
 pub use continuity::GeminiContinuity;

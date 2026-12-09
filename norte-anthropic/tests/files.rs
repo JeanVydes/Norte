@@ -102,6 +102,7 @@ async fn a_download_is_refused_for_a_file_the_provider_does_not_serve() -> Resul
         status: "400 Bad Request",
         headers: vec![("content-type".to_owned(), "application/json".to_owned())],
         body: br#"{"type":"error","error":{"type":"invalid_request_error","message":"file is not downloadable","details":{"error_code":"file_not_downloadable"}}}"#.to_vec(),
+        split_at: None,
     }]);
     let error = files(&server.base)?
         .download(&reference("file_abc")?)

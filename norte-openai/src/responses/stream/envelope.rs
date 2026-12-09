@@ -7,13 +7,11 @@
 use norte_core::{Citation, CitationSource, ProviderId, Usage, VendorUsage};
 use serde_json::Value;
 
-use crate::json::opt_str;
-
 /// The metadata event a `response.created` carries.
 pub(crate) fn response_model_metadata(value: &Value) -> Vec<norte_core::StreamEvent> {
     let response = value.get("response").unwrap_or(value);
-    let model = opt_str(response, "model").filter(|model| !model.is_empty());
-    let id = opt_str(response, "id").filter(|id| !id.is_empty());
+    let model = norte_core::wire::opt_str(response, "model").filter(|model| !model.is_empty());
+    let id = norte_core::wire::opt_str(response, "id").filter(|id| !id.is_empty());
     if model.is_none() && id.is_none() {
         return Vec::new();
     }
@@ -28,13 +26,13 @@ pub(crate) fn response_model_metadata(value: &Value) -> Vec<norte_core::StreamEv
 
 /// Maps one output-text annotation onto the neutral [`Citation`].
 pub(super) fn citation_of(annotation: &Value) -> Citation {
-    match opt_str(annotation, "type").unwrap_or_default() {
+    match norte_core::wire::opt_str(annotation, "type").unwrap_or_default() {
         "url_citation" => Citation {
-            source: opt_str(annotation, "url").map_or_else(
+            source: norte_core::wire::opt_str(annotation, "url").map_or_else(
                 || extension_citation(annotation),
                 |url| CitationSource::Url(url.to_owned()),
             ),
-            title: opt_str(annotation, "title").map(ToOwned::to_owned),
+            title: norte_core::wire::opt_str(annotation, "title").map(ToOwned::to_owned),
         },
         "file_citation" | "container_file_citation" | "file_path" => file_citation(annotation),
         _ => Citation {
@@ -45,10 +43,11 @@ pub(super) fn citation_of(annotation: &Value) -> Citation {
 }
 
 fn file_citation(annotation: &Value) -> Citation {
-    let title = opt_str(annotation, "filename").map(ToOwned::to_owned);
-    if let (Some(file_id), Ok(provider)) =
-        (opt_str(annotation, "file_id"), ProviderId::new("openai"))
-    {
+    let title = norte_core::wire::opt_str(annotation, "filename").map(ToOwned::to_owned);
+    if let (Some(file_id), Ok(provider)) = (
+        norte_core::wire::opt_str(annotation, "file_id"),
+        ProviderId::new("openai"),
+    ) {
         Citation {
             source: CitationSource::ProviderFile {
                 provider,

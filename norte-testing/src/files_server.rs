@@ -57,6 +57,12 @@ pub struct Answer {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Vec<u8>,
+    /// Where to pause while writing the body, so a client sees two chunks.
+    ///
+    /// A body written in one call usually arrives in one chunk, which would
+    /// hide a decoder that mishandles a split. Writing half, flushing, waiting
+    /// and writing the rest reproduces what a slow network does.
+    pub split_at: Option<usize>,
 }
 
 impl Answer {
@@ -67,6 +73,7 @@ impl Answer {
             status: "200 OK",
             headers: vec![("content-type".to_owned(), "application/json".to_owned())],
             body: body.as_bytes().to_vec(),
+            split_at: None,
         }
     }
 
@@ -80,6 +87,7 @@ impl Answer {
                 "application/octet-stream".to_owned(),
             )],
             body: body.to_vec(),
+            split_at: None,
         }
     }
 
@@ -90,6 +98,7 @@ impl Answer {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            split_at: None,
         }
     }
 
@@ -97,6 +106,13 @@ impl Answer {
     #[must_use]
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// The same answer, written in two chunks split at `offset` bytes.
+    #[must_use]
+    pub fn split_at(mut self, offset: usize) -> Self {
+        self.split_at = Some(offset);
         self
     }
 }
@@ -249,7 +265,18 @@ fn serve(stream: TcpStream, seen: &Mutex<Vec<Recorded>>, script: &Script) {
             answer.body.len()
         );
         let _ = writer.write_all(head.as_bytes());
-        let _ = writer.write_all(&answer.body);
+        match answer.split_at {
+            Some(offset) if offset < answer.body.len() => {
+                let (first, rest) = answer.body.split_at(offset);
+                let _ = writer.write_all(first);
+                let _ = writer.flush();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let _ = writer.write_all(rest);
+            }
+            _ => {
+                let _ = writer.write_all(&answer.body);
+            }
+        }
         let _ = writer.flush();
         // The answer says `Connection: close`, so the connection ends here.
     }

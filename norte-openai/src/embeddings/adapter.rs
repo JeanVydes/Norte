@@ -18,7 +18,6 @@ use serde_json::Value;
 use std::sync::Arc;
 
 use crate::WIRE_EMBEDDINGS;
-use crate::json::opt_str;
 use norte_core::no_continuity::NoContinuity;
 
 use super::types;
@@ -210,7 +209,7 @@ impl OpenAiEmbeddings {
             }
         }
 
-        let model = opt_str(body, "model")
+        let model = norte_core::wire::opt_str(body, "model")
             .and_then(|name| ModelId::new(name).ok())
             .map_or_else(
                 || self.reference.clone(),

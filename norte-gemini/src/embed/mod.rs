@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 use norte_core::no_continuity::NoContinuity;
 
 use crate::WIRE_GENERATE;
-use crate::json::base64_encode;
 
 /// The `Gemini` embedding adapter.
 ///
@@ -275,7 +274,7 @@ fn media_part(media: &MediaPart) -> Result<Value> {
         MediaSource::Inline(bytes) => Ok(json!({
             "inlineData": {
                 "mimeType": media.mime.as_str(),
-                "data": base64_encode(bytes),
+                "data": norte_core::wire::base64_encode(bytes),
             }
         })),
         _ => Err(Error::InvalidInput(

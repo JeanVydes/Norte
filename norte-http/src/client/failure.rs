@@ -57,8 +57,43 @@ pub(crate) fn transport(error: &reqwest::Error) -> Error {
     } else {
         (ProviderErrorKind::Transport, "stream")
     };
+    // `reqwest`'s message names the URL it tried, and a URL can carry a
+    // credential in its query or a hosted object's signature in its path. The
+    // neutral error keeps what explains the failure and drops the address:
+    // the caller already knows where it sent the request.
     Error::provider(
-        norte_core::ProviderError::new(kind, error.to_string())
+        norte_core::ProviderError::new(kind, redacted(&error.to_string()))
             .with_extension(STAGE, Value::from(stage)),
     )
+}
+
+/// The error's message without the URLs it mentions.
+fn redacted(message: &str) -> String {
+    message
+        .split_whitespace()
+        .filter(|word| {
+            let start = word.trim_start_matches(['(', '"', '\'']);
+            !(start.starts_with("http://") || start.starts_with("https://"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_url_never_reaches_the_neutral_error() {
+        let message = "error sending request for url (https://api.example.com/v1/files?key=secret)";
+        let redacted = redacted(message);
+        assert!(!redacted.contains("secret"), "{redacted}");
+        assert!(!redacted.contains("https://"), "{redacted}");
+        assert!(redacted.contains("error sending request"), "{redacted}");
+    }
+
+    #[test]
+    fn a_message_without_a_url_is_kept() {
+        assert_eq!(redacted("connection refused"), "connection refused");
+    }
 }

@@ -40,6 +40,8 @@ pub mod stream;
 pub mod sync;
 /// Tool declarations, the registry and execution.
 pub mod tool;
+/// The pieces every wire body is read with: base64 and `JSON` fields.
+pub mod wire;
 
 pub use blob::BlobStore;
 pub use capability::{

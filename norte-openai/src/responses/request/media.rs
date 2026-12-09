@@ -7,7 +7,6 @@
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, Result};
 
 use super::super::types::{ContentBlock, InputBlock};
-use crate::json::data_url;
 
 /// One media part as a content block.
 pub(super) fn media_block(media: &MediaPart) -> Result<ContentBlock> {
@@ -20,7 +19,10 @@ pub(super) fn media_block(media: &MediaPart) -> Result<ContentBlock> {
 
 fn image_block(media: &MediaPart) -> Result<ContentBlock> {
     let (image_url, file_id) = match &media.source {
-        MediaSource::Inline(bytes) => (Some(data_url(media.mime.as_str(), bytes)), None),
+        MediaSource::Inline(bytes) => (
+            Some(norte_core::wire::data_url(media.mime.as_str(), bytes)),
+            None,
+        ),
         MediaSource::Url(url) => (Some(url.clone()), None),
         MediaSource::ProviderFile(reference) => (None, Some(reference.reference.id.clone())),
         _ => return Err(unresolved_media()),
@@ -33,7 +35,11 @@ fn image_block(media: &MediaPart) -> Result<ContentBlock> {
 
 fn file_block(media: &MediaPart) -> Result<ContentBlock> {
     let (file_data, file_url, file_id) = match &media.source {
-        MediaSource::Inline(bytes) => (Some(data_url(media.mime.as_str(), bytes)), None, None),
+        MediaSource::Inline(bytes) => (
+            Some(norte_core::wire::data_url(media.mime.as_str(), bytes)),
+            None,
+            None,
+        ),
         MediaSource::Url(url) => (None, Some(url.clone()), None),
         MediaSource::ProviderFile(reference) => (None, None, Some(reference.reference.id.clone())),
         _ => return Err(unresolved_media()),

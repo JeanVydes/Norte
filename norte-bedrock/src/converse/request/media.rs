@@ -11,7 +11,6 @@ use norte_core::{Error, MediaKind, MediaPart, MediaSource, ModelRef, Result};
 use super::super::types::messages::{
     ContentBlock, Media, MediaKind as WireMediaKind, MediaSource as WireSource, S3Location,
 };
-use crate::json::base64_encode;
 
 /// The format name of a media type, which is its subtype: `image/png` is `png`.
 fn format_of(mime: &str) -> Result<String> {
@@ -49,7 +48,7 @@ pub(crate) fn media_block(model: &ModelRef, media: &MediaPart) -> Result<Content
         }
     };
     let source = match &media.source {
-        MediaSource::Inline(bytes) => WireSource::Bytes(base64_encode(bytes)),
+        MediaSource::Inline(bytes) => WireSource::Bytes(norte_core::wire::base64_encode(bytes)),
         MediaSource::Url(url) if url.starts_with("s3://") => {
             WireSource::S3Location(S3Location { uri: url.clone() })
         }

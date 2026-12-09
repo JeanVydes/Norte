@@ -129,10 +129,7 @@ impl HttpRequest {
     /// Returns [`norte_core::Error::InvalidInput`] when the joined `URL` is
     /// invalid.
     pub fn url(&self) -> Result<url::Url> {
-        match url::Url::parse(&self.path) {
-            Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(url),
-            _ => self.profile.endpoint(&self.path),
-        }
+        self.profile.endpoint(&self.path)
     }
 
     /// Bounds how long the response may take.

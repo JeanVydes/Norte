@@ -6,7 +6,6 @@ use serde_json::Value;
 
 use super::Decoder;
 use super::values::uri_only;
-use crate::json::opt_str;
 
 impl Decoder {
     /// Surfaces search / maps grounding as neutral `URL` citations on the text
@@ -37,7 +36,7 @@ impl Decoder {
             let Some(context) = context else {
                 continue;
             };
-            let Some(uri) = opt_str(context, "uri") else {
+            let Some(uri) = norte_core::wire::opt_str(context, "uri") else {
                 continue;
             };
             if !seen.insert(uri.to_owned()) {
@@ -47,7 +46,7 @@ impl Decoder {
                 index,
                 citation: Citation {
                     source: CitationSource::Url(uri.to_owned()),
-                    title: opt_str(context, "title").map(ToOwned::to_owned),
+                    title: norte_core::wire::opt_str(context, "title").map(ToOwned::to_owned),
                 },
             });
         }
@@ -78,7 +77,7 @@ impl Decoder {
             if !seen.insert(source.to_string()) {
                 continue;
             }
-            let title = opt_str(source, "title").map(ToOwned::to_owned);
+            let title = norte_core::wire::opt_str(source, "title").map(ToOwned::to_owned);
             let citation = match uri_only(source) {
                 Some(uri) => Citation {
                     source: CitationSource::Url(uri.to_owned()),

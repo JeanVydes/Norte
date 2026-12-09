@@ -246,13 +246,11 @@ impl Drop for Call {
         // and no provider failure are invented.
         self.done = true;
         let elapsed = self.started.elapsed();
+        let outcome = Outcome::OpenCancelled;
         let span = self.span_context.span();
+        span.set_attribute(KeyValue::new(norte::OUTCOME, outcome.as_str()));
         span.end();
-        self.record(
-            &Outcome::OpenCancelled,
-            &Err(norte_core::Error::Cancelled),
-            elapsed,
-        );
+        self.record(&outcome, &Err(norte_core::Error::Cancelled), elapsed);
     }
 }
 

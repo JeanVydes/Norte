@@ -1,5 +1,6 @@
-//! A cancelled embedding call: a future dropped while it waits is not a call
-//! that happened, and the drop must not leave a span open or a metric behind.
+//! A cancelled embedding call: a future dropped while it waits still happened
+//! (it took time and started a request), so it is measured once as cancelled,
+//! without usage, dimensions or a provider failure it did not have.
 
 #[path = "support/metrics.rs"]
 mod metrics;
@@ -42,7 +43,7 @@ fn request() -> Result<EmbeddingRequest> {
 }
 
 #[tokio::test]
-async fn a_cancelled_embedding_is_not_a_recorded_call() -> Result<()> {
+async fn a_cancelled_embedding_is_measured_once_as_cancelled() -> Result<()> {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
     let model: Arc<dyn EmbeddingModel> = Arc::new(Never("openai/text-embedding-3-small".parse()?));
     let decorator = norte_otel::OtelEmbeddingModel::new(model, sdk.telemetry.clone());
@@ -50,11 +51,39 @@ async fn a_cancelled_embedding_is_not_a_recorded_call() -> Result<()> {
     let polled = futures_util::poll!(Box::pin(call));
     assert!(matches!(polled, std::task::Poll::Pending));
     drop(polled);
+
+    let duration = sdk
+        .metrics()
+        .into_iter()
+        .find(|metric| metric.name == "gen_ai.client.embeddings.duration")
+        .expect("a cancelled call took time, so it is measured");
+    assert_eq!(duration.points.len(), 1, "exactly once");
+    let attributes = &duration.points[0].attributes;
+    let named = |key: &str| {
+        attributes
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(named("norte.outcome"), Some("open_cancelled"));
+    assert_eq!(
+        named("error.type"),
+        None,
+        "a cancellation is not a provider failure"
+    );
+    assert_eq!(named("norte.provider"), Some("openai"));
+    // No usage or width is invented for a call that never answered.
     assert!(
         sdk.metrics()
             .iter()
-            .all(|metric| metric.name != "gen_ai.client.embeddings.duration"),
-        "a call that never answered is not a measured call"
+            .all(|metric| metric.name != "gen_ai.client.embeddings.operation.input_tokens")
+    );
+    let span = &sdk.spans()[0];
+    assert!(
+        span.attributes
+            .iter()
+            .all(|kv| kv.key.as_str() != "norte.embeddings.returned_dimensions"),
+        "no vector came back"
     );
     Ok(())
 }

@@ -61,6 +61,38 @@ pub struct HttpMeasurement {
     pub body_bytes: u64,
     /// The normalized error classification, when it failed.
     pub error: Option<String>,
+    /// How the operation ended, a bounded class.
+    pub outcome: HttpOutcome,
+}
+
+/// How one HTTP operation ended, as the span and the metrics both label it.
+///
+/// It is the HTTP operation's own outcome, not the model's: a 200 whose body
+/// was read to the end is a success even if the model later fails, and an
+/// abandoned body is not a provider error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HttpOutcome {
+    /// The body was read to its end.
+    Completed,
+    /// The body, the send or the status failed.
+    Failed,
+    /// The body was dropped before its end.
+    Abandoned,
+    /// The opening future was dropped before a response.
+    Cancelled,
+}
+
+impl HttpOutcome {
+    /// The bounded attribute value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Abandoned => "abandoned",
+            Self::Cancelled => "cancelled",
+        }
+    }
 }
 
 impl Started {
@@ -128,6 +160,27 @@ impl Started {
             retry_after,
             body_bytes: 0,
             error: Some(kind.to_owned()),
+            outcome: HttpOutcome::Failed,
+        }
+    }
+
+    /// The operation whose future was dropped before it answered: it took
+    /// time, and it is not a provider failure.
+    pub(super) fn cancelled(self) -> HttpMeasurement {
+        HttpMeasurement {
+            duration: self.clock.elapsed(),
+            time_to_headers: None,
+            time_to_first_body_chunk: None,
+            method: self.method,
+            address: self.address,
+            port: self.port,
+            scheme: self.scheme,
+            status: None,
+            retries: None,
+            retry_after: None,
+            body_bytes: 0,
+            error: None,
+            outcome: HttpOutcome::Cancelled,
         }
     }
 
@@ -144,11 +197,16 @@ impl Started {
     pub(super) fn measured(&self, observation: &Observation) -> HttpMeasurement {
         // The status is a failure of the HTTP operation even when the body
         // was read normally and the transport returned it as `Ok`.
-        let error = observation
-            .outcome()
+        let observed = observation.outcome();
+        let error = observed
             .error_type()
             .map(ToOwned::to_owned)
             .or_else(|| self.status.and_then(status_error));
+        let outcome = match (error.is_some(), observed) {
+            (true, _) => HttpOutcome::Failed,
+            (false, crate::state::Outcome::Completed) => HttpOutcome::Completed,
+            (false, _) => HttpOutcome::Abandoned,
+        };
         HttpMeasurement {
             duration: self.clock.elapsed(),
             time_to_headers: self.time_to_headers,
@@ -162,6 +220,7 @@ impl Started {
             retry_after: self.retry_after,
             body_bytes: observation.body_bytes(),
             error,
+            outcome,
         }
     }
 }

@@ -19,7 +19,7 @@ use opentelemetry::trace::{SpanKind, TraceContextExt, Tracer};
 use opentelemetry::{Context, KeyValue};
 
 use crate::semconv::{ERROR_TYPE, gen_ai};
-use crate::state::{Observation, Outcome};
+use crate::state::Observation;
 use crate::stream::InstrumentedStream;
 use crate::telemetry::Telemetry;
 use attributes::{error_type, parameter_attributes, reasoning_attributes, span_name, status};
@@ -143,7 +143,9 @@ impl Layer for OtelLayer {
                                 .record(gap.as_secs_f64(), &event_attributes);
                         }
                     }
-                    Err(error) => observation.finish(Outcome::Failed(error_type(error))),
+                    // Recorded, not finalized: the stream may keep yielding,
+                    // and the wrapper stays transparent until it ends.
+                    Err(error) => observation.mark_failed(error_type(error)),
                 }
             },
             finish,

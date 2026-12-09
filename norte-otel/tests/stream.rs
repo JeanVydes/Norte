@@ -62,7 +62,7 @@ fn observed(
         stream::iter(source),
         |observation: &mut Observation, item: &std::result::Result<StreamEvent, Error>| match item {
             Ok(event) => observation.event(event),
-            Err(error) => observation.finish(Outcome::Failed(error.to_string())),
+            Err(error) => observation.mark_failed(error.to_string()),
         },
         move |observation: &Observation| {
             if let Ok(mut slot) = kept.lock() {
@@ -189,31 +189,6 @@ async fn constructing_the_wrapper_polls_nothing() {
 }
 
 #[tokio::test]
-async fn a_backpressured_poll_stays_pending() {
-    // The source is pending until the test releases it: the wrapper must pass
-    // that on instead of draining the source eagerly.
-    let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = released.clone();
-    let source = stream::poll_fn(move |_| {
-        if flag.load(std::sync::atomic::Ordering::SeqCst) {
-            Poll::Ready(Some(1))
-        } else {
-            Poll::Pending
-        }
-    });
-    let mut wrapper = InstrumentedStream::new(
-        source,
-        |_: &mut Observation, _: &i32| {},
-        |_: &Observation| {},
-    );
-    let pending = futures_util::poll!(wrapper.next());
-    assert!(matches!(pending, Poll::Pending));
-    released.store(true, std::sync::atomic::Ordering::SeqCst);
-    let item = wrapper.next().await;
-    assert_eq!(item, Some(1));
-}
-
-#[tokio::test]
 async fn the_chunk_counts_follow_the_convention_not_the_tokens() {
     let (wrapper, slot) = observed(vec![
         // One chunk carrying several tokens is one chunk.
@@ -282,4 +257,38 @@ async fn the_observation_holds_no_content() {
         .expect("observed");
     let rendered = format!("{observation:?}");
     assert!(!rendered.contains(&text), "content in the observation");
+}
+
+#[tokio::test]
+async fn an_error_does_not_freeze_the_duration_before_the_end() {
+    // The stream yields an error, waits, then yields more content and usage:
+    // the final duration must cover all of it, so a later content time can
+    // never be greater than the elapsed one.
+    let source = vec![
+        Err(Error::provider(ProviderError::new(
+            ProviderErrorKind::Transport,
+            "dropped",
+        ))),
+        Ok(StreamEvent::TextDelta {
+            index: 0,
+            text: "after".to_owned(),
+        }),
+        Ok(StreamEvent::Usage(usage(1, 2))),
+    ];
+    let (wrapper, slot) = observed(source);
+    let _: Vec<_> = wrapper.collect().await;
+    let observation = slot
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .expect("finalized");
+    let last = observation.last_content().expect("content after the error");
+    assert!(
+        last <= observation.elapsed(),
+        "content at {last:?} is inside the operation of {:?}",
+        observation.elapsed()
+    );
+    let frozen = observation.elapsed();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(observation.elapsed(), frozen, "and it is stable afterwards");
 }

@@ -108,3 +108,44 @@ async fn the_outcome_is_a_bounded_dimension() -> norte_core::Result<()> {
     assert_eq!(named(&attributes, "norte.outcome"), Some("completed"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_resolved_model_is_not_a_dimension_when_the_model_is_disabled() -> norte_core::Result<()>
+{
+    let attributes = duration_attributes(norte_otel::OtelConfig::new(), || {
+        vec![
+            Ok(norte_core::StreamEvent::ResponseMetadata {
+                http_status: None,
+                retry_count: None,
+                resolved_model: Some("gpt-5-2025".to_owned()),
+                provider_request_id: None,
+                provider_response_id: None,
+            }),
+            Ok(finish()),
+        ]
+    })
+    .await?;
+    assert_eq!(named(&attributes, "gen_ai.request.model"), None);
+    assert_eq!(
+        named(&attributes, "gen_ai.response.model"),
+        None,
+        "disabling model dimensions disables both of them: {attributes:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_standard_provider_override_replaces_the_host_id_on_metrics() -> norte_core::Result<()> {
+    // Deliberate: with a standard name the metric dimension is that name, so
+    // several host profiles that are the same commercial provider aggregate
+    // together. The span keeps both identities; a metric keeps one to stay
+    // bounded.
+    let attributes = duration_attributes(
+        norte_otel::OtelConfig::new().with_provider_name("openai"),
+        || vec![Ok(finish())],
+    )
+    .await?;
+    assert_eq!(named(&attributes, "gen_ai.provider.name"), Some("openai"));
+    assert_eq!(named(&attributes, "norte.provider"), None);
+    Ok(())
+}

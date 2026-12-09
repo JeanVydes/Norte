@@ -7,10 +7,15 @@
 //! for field.
 //!
 //! The same identity policy as inference applies: the standard provider name
-//! only when the host configured one, the host's own id under `norte.provider`
-//! otherwise, and the requested model as a metric dimension only when the host
-//! asked for it. What the convention does not define is named under `norte.`,
-//! never under `gen_ai.`.
+//! when the host configured one and the host's own id under `norte.provider`
+//! on the span, the standard name alone as the metric dimension when there is
+//! one (so profiles of the same commercial provider aggregate together), and
+//! the model dimensions only when the host asked for them. What the convention
+//! does not define is named under `norte.`, never under `gen_ai.`.
+//!
+//! A call that is dropped while it waits is still accounted for: it started,
+//! it took time, so its duration is recorded once, as a cancelled operation,
+//! without usage, dimensions or a provider failure it did not have.
 
 use std::sync::Arc;
 
@@ -24,6 +29,7 @@ use web_time::Instant;
 use crate::config::OtelConfig;
 use crate::instruments::Instruments;
 use crate::semconv::{ERROR_TYPE, SPAN_EMBEDDINGS, gen_ai, norte};
+use crate::state::Outcome;
 use crate::telemetry::Telemetry;
 
 /// An embedding model that records one span and its metrics per call.
@@ -83,8 +89,36 @@ impl EmbeddingModel for OtelEmbeddingModel {
 
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
         let asked = Asked::of(&request);
-        let config = self.telemetry.config();
-        let tracer = self.telemetry.tracer();
+        let mut call = Call::new(&asked, &self.telemetry);
+        let answer = {
+            use opentelemetry::context::FutureExt as _;
+            self.inner
+                .embed(request)
+                .with_context(call.span_context.clone())
+                .await
+        };
+        call.finished(&answer);
+        answer
+    }
+}
+
+/// One embedding call in flight: its span, its clock, and the identity its
+/// metric is labelled with.
+///
+/// Dropping it before [`Self::finished`] (a cancelled call) records the
+/// duration and the cancelled outcome once, so a dropped future is accounted
+/// for like a completed one.
+struct Call {
+    asked: Asked,
+    started: Instant,
+    span_context: Context,
+    telemetry: Telemetry,
+    done: bool,
+}
+
+impl Call {
+    fn new(asked: &Asked, telemetry: &Telemetry) -> Self {
+        let tracer = telemetry.tracer();
         let parent = Context::current();
         let mut attributes = vec![
             KeyValue::new(gen_ai::OPERATION_NAME, "embeddings"),
@@ -103,7 +137,7 @@ impl EmbeddingModel for OtelEmbeddingModel {
                 i64::from(dimensions),
             ));
         }
-        if let Some(name) = &config.provider_name {
+        if let Some(name) = &telemetry.config().provider_name {
             attributes.push(KeyValue::new(gen_ai::PROVIDER_NAME, name.clone()));
         }
         let span = tracer
@@ -111,47 +145,112 @@ impl EmbeddingModel for OtelEmbeddingModel {
             .with_kind(SpanKind::Client)
             .with_attributes(attributes)
             .start_with_context(tracer, &parent);
-        let span_context = parent.with_span(span);
-        let started = Instant::now();
-        let answer = {
-            use opentelemetry::context::FutureExt as _;
-            self.inner
-                .embed(request)
-                .with_context(span_context.clone())
-                .await
+        Self {
+            asked: Asked {
+                reference: asked.reference.clone(),
+                inputs: asked.inputs,
+                dimensions: asked.dimensions,
+            },
+            started: Instant::now(),
+            span_context: parent.with_span(span),
+            telemetry: telemetry.clone(),
+            done: false,
+        }
+    }
+
+    /// Ends the call with the answer it got, exactly once.
+    fn finished(&mut self, answer: &Result<EmbeddingResponse>) {
+        if self.done {
+            return;
+        }
+        self.done = true;
+        let elapsed = self.started.elapsed();
+        let span = self.span_context.span();
+        let outcome = match answer {
+            Ok(response) => {
+                if let Some(width) = uniform_width(response) {
+                    span.set_attribute(KeyValue::new(
+                        norte::EMBEDDING_RETURNED_DIMENSIONS,
+                        i64::try_from(width).unwrap_or(i64::MAX),
+                    ));
+                }
+                if let Some(tokens) = response.usage.input_tokens {
+                    span.set_attribute(KeyValue::new(
+                        gen_ai::USAGE_INPUT_TOKENS,
+                        i64::try_from(tokens).unwrap_or(i64::MAX),
+                    ));
+                }
+                Outcome::Completed
+            }
+            Err(error) => {
+                let kind = crate::transport::error_kind(error);
+                span.set_attribute(KeyValue::new(ERROR_TYPE, kind.clone()));
+                span.set_status(Status::error(String::new()));
+                Outcome::Failed(kind)
+            }
         };
-        let elapsed = started.elapsed();
-        end_span(&span_context, &answer);
-        self.record(&asked, &answer, elapsed);
-        answer
+        span.end();
+        self.record(&outcome, answer, elapsed);
+    }
+
+    /// Records the duration, and the tokens only when the call answered.
+    fn record(
+        &self,
+        outcome: &Outcome,
+        answer: &Result<EmbeddingResponse>,
+        elapsed: std::time::Duration,
+    ) {
+        let instruments: &Instruments = self.telemetry.instruments();
+        let config: &OtelConfig = self.telemetry.config();
+        let mut attributes = vec![KeyValue::new(gen_ai::OPERATION_NAME, "embeddings")];
+        push_provider(&mut attributes, config, &self.asked.reference);
+        if config.model_in_metrics {
+            attributes.push(KeyValue::new(
+                gen_ai::REQUEST_MODEL,
+                self.asked.reference.model.to_string(),
+            ));
+        }
+        if let Ok(response) = answer {
+            if config.model_in_metrics {
+                attributes.push(KeyValue::new(
+                    gen_ai::RESPONSE_MODEL,
+                    response.model.model.to_string(),
+                ));
+            }
+        }
+        if let Some(kind) = outcome.error_type() {
+            attributes.push(KeyValue::new(ERROR_TYPE, kind.to_owned()));
+        }
+        attributes.push(KeyValue::new(norte::OUTCOME, outcome.as_str()));
+        instruments
+            .embeddings_duration
+            .record(elapsed.as_secs_f64(), &attributes);
+        if let Ok(response) = answer {
+            if let Some(tokens) = response.usage.input_tokens {
+                instruments.embeddings_input_tokens.add(tokens, &attributes);
+            }
+        }
     }
 }
 
-/// Ends the embedding span with what the answer said.
-fn end_span(span_context: &Context, answer: &Result<EmbeddingResponse>) {
-    let span = span_context.span();
-    match answer {
-        Ok(response) => {
-            if let Some(width) = uniform_width(response) {
-                span.set_attribute(KeyValue::new(
-                    norte::EMBEDDING_RETURNED_DIMENSIONS,
-                    i64::try_from(width).unwrap_or(i64::MAX),
-                ));
-            }
-            if let Some(tokens) = response.usage.input_tokens {
-                span.set_attribute(KeyValue::new(
-                    gen_ai::USAGE_INPUT_TOKENS,
-                    i64::try_from(tokens).unwrap_or(i64::MAX),
-                ));
-            }
+impl Drop for Call {
+    fn drop(&mut self) {
+        if self.done {
+            return;
         }
-        Err(error) => {
-            let kind = crate::transport::error_kind(error);
-            span.set_attribute(KeyValue::new(ERROR_TYPE, kind));
-            span.set_status(Status::error(String::new()));
-        }
+        // The future was dropped while it waited: the call happened and took
+        // time, so it is measured once, as cancelled. No usage, no dimensions
+        // and no provider failure are invented.
+        self.done = true;
+        let elapsed = self.started.elapsed();
+        let span = self.span_context.span();
+        span.end();
+        self.record(
+            &Outcome::OpenCancelled,
+            &Err(norte_core::Error::Cancelled),
+            elapsed,
+        );
     }
-    span.end();
 }
 
 /// The width of the vectors, when every one of them has the same.
@@ -165,45 +264,6 @@ fn uniform_width(response: &EmbeddingResponse) -> Option<usize> {
         .map(|embedding| embedding.vector.len());
     let first = widths.next()?;
     widths.all(|width| width == first).then_some(first)
-}
-
-impl OtelEmbeddingModel {
-    /// Records the duration and tokens of one embedding call.
-    fn record(
-        &self,
-        asked: &Asked,
-        answer: &Result<EmbeddingResponse>,
-        elapsed: std::time::Duration,
-    ) {
-        let instruments: &Instruments = self.telemetry.instruments();
-        let config: &OtelConfig = self.telemetry.config();
-        let mut attributes = vec![KeyValue::new(gen_ai::OPERATION_NAME, "embeddings")];
-        push_provider(&mut attributes, config, &asked.reference);
-        if config.model_in_metrics {
-            attributes.push(KeyValue::new(
-                gen_ai::REQUEST_MODEL,
-                asked.reference.model.to_string(),
-            ));
-        }
-        match answer {
-            Ok(response) => attributes.push(KeyValue::new(
-                gen_ai::RESPONSE_MODEL,
-                response.model.model.to_string(),
-            )),
-            Err(error) => attributes.push(KeyValue::new(
-                ERROR_TYPE,
-                crate::transport::error_kind(error),
-            )),
-        }
-        instruments
-            .embeddings_duration
-            .record(elapsed.as_secs_f64(), &attributes);
-        if let Ok(response) = answer {
-            if let Some(tokens) = response.usage.input_tokens {
-                instruments.embeddings_input_tokens.add(tokens, &attributes);
-            }
-        }
-    }
 }
 
 /// The provider dimension: the standard name when the host gave one, the

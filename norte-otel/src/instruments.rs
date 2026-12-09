@@ -164,6 +164,12 @@ impl Instruments {
         if let Some(error) = &measurement.error {
             attributes.push(KeyValue::new(ERROR_TYPE, error.clone()));
         }
+        attributes.push(KeyValue::new(norte::OUTCOME, measurement.outcome.as_str()));
+        // Every attribute is set before the first measurement: an instrument
+        // captures the attribute set it is recorded with.
+        if let Some(retry_after) = measurement.retry_after {
+            attributes.push(KeyValue::new(http::RETRY_AFTER, retry_after.as_secs_f64()));
+        }
         self.http_duration
             .record(measurement.duration.as_secs_f64(), &attributes);
         if let Some(headers) = measurement.time_to_headers {

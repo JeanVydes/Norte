@@ -100,20 +100,16 @@ impl OperationIdentity {
     /// The bounded dimensions of the metrics of this operation.
     ///
     /// The provider is the standard name when the host gave one, and the host's
-    /// own id otherwise: never a vendor this crate invented. The requested
-    /// model is a dimension only when the host turned it on, because it raises
-    /// the cardinality of every metric it is on.
+    /// own id otherwise: never a vendor this crate invented. Every model
+    /// dimension, requested or resolved, is present only when the host turned
+    /// them on, because each raises the cardinality of every metric it is on.
     pub(crate) fn attributes(&self, observation: &Observation) -> Vec<KeyValue> {
-        let mut attributes = vec![KeyValue::new(gen_ai::OPERATION_NAME, self.operation)];
-        match &self.standard_provider {
-            Some(name) => attributes.push(KeyValue::new(gen_ai::PROVIDER_NAME, name.clone())),
-            None => attributes.push(KeyValue::new(norte::PROVIDER, self.provider.clone())),
-        }
+        let mut attributes = self.event_attributes();
         if self.model_in_metrics {
             attributes.push(KeyValue::new(gen_ai::REQUEST_MODEL, self.model.clone()));
-        }
-        if let Some(model) = observation.resolved_model() {
-            attributes.push(KeyValue::new(gen_ai::RESPONSE_MODEL, model.to_owned()));
+            if let Some(model) = observation.resolved_model() {
+                attributes.push(KeyValue::new(gen_ai::RESPONSE_MODEL, model.to_owned()));
+            }
         }
         let outcome = observation.outcome();
         if let Some(kind) = outcome.error_type() {

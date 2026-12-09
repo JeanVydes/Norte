@@ -1,5 +1,8 @@
-//! The context a stream wrapper carries: attached for the poll of the source
-//! only, and never left attached around the callbacks that follow it.
+//! What one poll of the wrapper does: attach the operation's context for the
+//! poll of the source only, pass backpressure through, and leave the caller's
+//! context attached around the callbacks that follow.
+
+use std::task::Poll;
 
 use futures_util::{StreamExt, stream};
 use norte_otel::{InstrumentedStream, Observation};
@@ -43,4 +46,29 @@ async fn the_callbacks_run_in_the_callers_context() {
         vec![false, false],
         "neither callback saw the operation's context"
     );
+}
+
+#[tokio::test]
+async fn a_backpressured_poll_stays_pending() {
+    // The source is pending until the test releases it: the wrapper must pass
+    // that on instead of draining the source eagerly.
+    let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = released.clone();
+    let source = stream::poll_fn(move |_| {
+        if flag.load(std::sync::atomic::Ordering::SeqCst) {
+            Poll::Ready(Some(1))
+        } else {
+            Poll::Pending
+        }
+    });
+    let mut wrapper = InstrumentedStream::new(
+        source,
+        |_: &mut Observation, _: &i32| {},
+        |_: &Observation| {},
+    );
+    let pending = futures_util::poll!(wrapper.next());
+    assert!(matches!(pending, Poll::Pending));
+    released.store(true, std::sync::atomic::Ordering::SeqCst);
+    let item = wrapper.next().await;
+    assert_eq!(item, Some(1));
 }

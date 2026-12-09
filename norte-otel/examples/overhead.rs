@@ -11,6 +11,10 @@
 //! total events) so the per-event figure can be recomputed from the output, and
 //! separates a no-op observer from an active one: the first is the wrapper's
 //! cost, the second adds what recording an event costs.
+//!
+//! What it does not measure is the OpenTelemetry SDK: no tracer, no meter and
+//! no exporter run here, so the figures are the wrapper's and the observation's
+//! own cost, never the cost of exporting telemetry.
 
 use std::hint::black_box;
 

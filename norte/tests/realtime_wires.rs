@@ -114,6 +114,37 @@ async fn openai_uses_a_real_duplex_session_and_wakes_retained_senders() -> Resul
     Ok(())
 }
 #[tokio::test]
+async fn audio_session_does_not_infer_openai_output_format() -> Result<()> {
+    let (listener, profile, model) = fixture().await?;
+    let task = tokio::spawn(async move {
+        let mut s = peer(listener).await?;
+        init(&mut s).await?;
+        assert_eq!(read(&mut s).await?["type"], "response.create");
+        send(
+            &mut s,
+            json!({"type":"response.output_audio.delta","delta":"AgM="}),
+        )
+        .await?;
+        s.close(None).await.map_err(|e| Error::Other(e.to_string()))
+    });
+    let mut session = SocketConnector::new(
+        norte::openai::realtime::SessionEvents,
+        profile,
+        model,
+        SessionLimits::default(),
+    )
+    .open(&RealtimeConfig::new(LiveOutput::Audio))
+    .await?;
+    let _ = session.receive().await?;
+    session.sender().try_send(Cmd::Respond)?;
+    let audio = session.receive_detailed().await?.expect("provider audio");
+    assert!(matches!(audio.frame().events.as_slice(), [Event::Audio(bytes)] if bytes == &[2,3]));
+    assert!(audio.audio_format(0).is_none());
+    assert!(session.receive().await?.is_none());
+    task.await.expect("fixture peer")?;
+    Ok(())
+}
+#[tokio::test]
 async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()> {
     let (listener, profile, model) = fixture().await?;
     let peer = tokio::spawn(async move {
@@ -129,7 +160,7 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
             audio["realtimeInput"]["audio"]["mimeType"],
             "audio/pcm;rate=16000"
         );
-        send(&mut s,json!({"serverContent":{"modelTurn":{"parts":[{"thought":true,"text":"internal annotation"},{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAE="}}]},"turnComplete":true},"usageMetadata":{"promptTokenCount":2,"responseTokenCount":1}})).await.expect("fixture peer");
+        send(&mut s,json!({"serverContent":{"modelTurn":{"parts":[{"thought":true,"text":"internal annotation"},{"inlineData":{"mimeType":"Audio/PCM; vendor=1; RATE = 24000","data":"AAE="}},{"inlineData":{"mimeType":"audio/pcm;rate=16000","data":"AgM="}},{"inlineData":{"mimeType":"audio/pcm;rate=32000;rate=16000","data":"BAU="}}]},"turnComplete":true},"usageMetadata":{"promptTokenCount":2,"responseTokenCount":1}})).await.expect("fixture peer");
         send(
             &mut s,
             json!({"sessionResumptionUpdate":{"resumable":true,"newHandle":"next"}}),
@@ -159,7 +190,35 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
         pcm: vec![0, 1],
         rate: 16000,
     })?;
-    let frame = session.receive().await?.expect("turn");
+    let observed = session.receive_detailed().await?.expect("turn");
+    let chunks: Vec<_> = observed
+        .frame()
+        .events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| {
+            if let Event::Audio(bytes) = event {
+                let format = observed.audio_format(index).expect("inline audio format");
+                Some((
+                    bytes.as_slice(),
+                    format.mime().as_str(),
+                    format.sample_rate_hz().map(std::num::NonZeroU32::get),
+                ))
+            } else {
+                assert!(observed.audio_format(index).is_none());
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        chunks,
+        [
+            (&[0, 1][..], "Audio/PCM", Some(24000)),
+            (&[2, 3][..], "audio/pcm", Some(16000)),
+            (&[4, 5][..], "audio/pcm", None)
+        ]
+    );
+    let frame = observed.into_frame();
     assert!(!frame.events.iter().any(|e| matches!(e, Event::Text(_))));
     assert!(
         frame
@@ -222,3 +281,6 @@ async fn queue_overflow_is_reported_once_and_close_releases_all_handles() -> Res
 
 #[path = "realtime_wires/codec.rs"]
 mod codec;
+
+#[path = "realtime_wires/legacy.rs"]
+mod legacy;

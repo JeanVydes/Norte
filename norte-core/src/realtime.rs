@@ -3,6 +3,8 @@
 use crate::{Result, ToolSpec, Usage};
 use std::sync::Arc;
 
+mod observation;
+pub use observation::{DetailedRealtimeFrame, RealtimeAudioFormat};
 mod resume;
 pub use resume::ResumeHandle;
 
@@ -101,7 +103,8 @@ pub enum RealtimeCommand {
 pub enum RealtimeEvent {
     /// Generated text or transcript delta.
     Text(String),
-    /// Generated audio in the session's negotiated format.
+    /// Generated audio. Use [`RealtimeSession::receive_detailed`] for its
+    /// format when reported by the wire.
     Audio(Vec<u8>),
     /// Generated audio transcript delta, not assistant text.
     Transcript(String),
@@ -172,6 +175,15 @@ pub trait RealtimeSession: Send {
     /// # Errors
     /// Returns the terminal protocol/transport failure once, then ends.
     async fn receive(&mut self) -> Result<Option<RealtimeFrame>>;
+    /// Read the next frame from the **same cursor** as [`Self::receive`], also
+    /// carrying any reported per-event audio format. Older implementations
+    /// automatically return their original frame with no extra metadata.
+    ///
+    /// # Errors
+    /// Has the same cancellation and terminal error contract as [`Self::receive`].
+    async fn receive_detailed(&mut self) -> Result<Option<DetailedRealtimeFrame>> {
+        Ok(self.receive().await?.map(Into::into))
+    }
     /// Stop locally, join any workers, and invalidate every sender. Local close
     /// is not a provider-confirmed cancellation of external work.
     async fn shutdown(&mut self);

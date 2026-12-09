@@ -145,6 +145,9 @@ pub mod norte {
     pub const HTTP_RECEIVED_BODY_BYTES: &str = "norte.http.received_body_bytes";
     /// The connection retries the transport performed.
     pub const HTTP_TRANSPORT_RETRIES: &str = "norte.http.transport_retries";
+    /// The wait a provider asked for before a retry, in seconds: the value of a
+    /// histogram, never a metric dimension.
+    pub const HTTP_RETRY_AFTER: &str = "norte.http.retry_after";
     /// The embedding input tokens.
     pub const EMBEDDING_INPUT_TOKENS: &str = "norte.embeddings.input_tokens";
 }

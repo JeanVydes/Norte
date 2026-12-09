@@ -12,7 +12,7 @@ use crate::state::Observation;
 use crate::stream::InstrumentedStream;
 use crate::telemetry::Telemetry;
 use crate::transport::error_kind;
-use crate::transport::measurement::{Response, Started, error_status};
+use crate::transport::measurement::{HttpOutcome, Response, Started, error_status};
 use crate::transport::status_error;
 
 /// Wraps the body so the span ends when it does, with the bytes it delivered.
@@ -81,6 +81,15 @@ impl Opening {
         if let Some(retry_after) = error.retry_after() {
             span.set_attribute(KeyValue::new(http::RETRY_AFTER, retry_after.as_secs_f64()));
         }
+        if let Error::Provider(provider) = error {
+            if provider.transport_retries > 0 {
+                span.set_attribute(KeyValue::new(
+                    norte::HTTP_TRANSPORT_RETRIES,
+                    i64::from(provider.transport_retries),
+                ));
+            }
+        }
+        span.set_attribute(KeyValue::new(norte::OUTCOME, HttpOutcome::Failed.as_str()));
         span.set_status(Status::error(String::new()));
         span.end();
         let measurement = started.failed(error, &kind);
@@ -128,10 +137,10 @@ impl Opening {
                 span.set_attribute(KeyValue::new(ERROR_TYPE, error.to_owned()));
                 span.set_status(Status::error(String::new()));
             }
+            let measurement = started.measured(observation);
+            span.set_attribute(KeyValue::new(norte::OUTCOME, measurement.outcome.as_str()));
             span.end();
-            telemetry
-                .instruments()
-                .record_http(&started.measured(observation));
+            telemetry.instruments().record_http(&measurement);
         });
         finish
     }
@@ -145,8 +154,9 @@ impl Drop for Opening {
             return;
         };
         let span = self.span_context.span();
-        span.end();
         let measurement = started.cancelled();
+        span.set_attribute(KeyValue::new(norte::OUTCOME, measurement.outcome.as_str()));
+        span.end();
         self.telemetry.instruments().record_http(&measurement);
     }
 }

@@ -38,8 +38,9 @@ pub struct Instruments {
     pub reasoning_tokens: Counter<u64>,
     /// Embeddings duration, in seconds.
     pub embeddings_duration: Histogram<f64>,
-    /// Embedding input tokens.
-    pub embeddings_input_tokens: Counter<u64>,
+    /// Embedding input tokens, per embeddings operation: the convention
+    /// defines it as a histogram, not a counter.
+    pub embeddings_input_tokens: Histogram<u64>,
     /// One logical HTTP operation's duration, in seconds.
     pub http_duration: Histogram<f64>,
     /// Time from sending to the response headers, in seconds.
@@ -50,6 +51,8 @@ pub struct Instruments {
     pub http_body_bytes: Counter<u64>,
     /// Connection retries the transport performed.
     pub http_transport_retries: Counter<u64>,
+    /// The wait a provider asked for before a retry, in seconds.
+    pub http_retry_after: Histogram<f64>,
     /// Model streams abandoned before their end.
     pub stream_abandoned: Counter<u64>,
 }
@@ -107,7 +110,7 @@ impl Instruments {
                 .with_description("GenAI client embeddings operation duration")
                 .build(),
             embeddings_input_tokens: meter
-                .u64_counter(metrics::EMBEDDINGS_INPUT_TOKENS)
+                .u64_histogram(metrics::EMBEDDINGS_INPUT_TOKENS)
                 .with_unit("{token}")
                 .with_description("Embedding input tokens reported by the provider")
                 .build(),
@@ -135,6 +138,11 @@ impl Instruments {
                 .u64_counter(norte::HTTP_TRANSPORT_RETRIES)
                 .with_unit("{retry}")
                 .with_description("Connection retries performed by the transport")
+                .build(),
+            http_retry_after: meter
+                .f64_histogram(norte::HTTP_RETRY_AFTER)
+                .with_unit("s")
+                .with_description("The wait a provider asked for before a retry")
                 .build(),
             stream_abandoned: meter
                 .u64_counter(norte::STREAM_ABANDONED)
@@ -167,9 +175,6 @@ impl Instruments {
         attributes.push(KeyValue::new(norte::OUTCOME, measurement.outcome.as_str()));
         // Every attribute is set before the first measurement: an instrument
         // captures the attribute set it is recorded with.
-        if let Some(retry_after) = measurement.retry_after {
-            attributes.push(KeyValue::new(http::RETRY_AFTER, retry_after.as_secs_f64()));
-        }
         self.http_duration
             .record(measurement.duration.as_secs_f64(), &attributes);
         if let Some(headers) = measurement.time_to_headers {
@@ -189,6 +194,12 @@ impl Instruments {
                 self.http_transport_retries
                     .add(u64::from(retries), &attributes);
             }
+        }
+        // The wait is a measurement, not a dimension: as an attribute it would
+        // create a new series for every value the provider asks for.
+        if let Some(retry_after) = measurement.retry_after {
+            self.http_retry_after
+                .record(retry_after.as_secs_f64(), &attributes);
         }
     }
 

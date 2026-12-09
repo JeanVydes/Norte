@@ -86,13 +86,18 @@ impl OperationIdentity {
     }
 
     /// The bounded dimensions of an interval recorded while the operation is
-    /// still running: the operation and the provider identity, and no outcome,
-    /// which is not known yet and would be a lie in flight.
+    /// still running: the operation, the provider identity and, when the host
+    /// allowed it, the requested model. No outcome: it is not known yet, and
+    /// would be a lie in flight. The resolved model is not here either, since
+    /// it may not have arrived at the first interval.
     pub(crate) fn event_attributes(&self) -> Vec<KeyValue> {
         let mut attributes = vec![KeyValue::new(gen_ai::OPERATION_NAME, self.operation)];
         match &self.standard_provider {
             Some(name) => attributes.push(KeyValue::new(gen_ai::PROVIDER_NAME, name.clone())),
             None => attributes.push(KeyValue::new(norte::PROVIDER, self.provider.clone())),
+        }
+        if self.model_in_metrics {
+            attributes.push(KeyValue::new(gen_ai::REQUEST_MODEL, self.model.clone()));
         }
         attributes
     }
@@ -106,7 +111,6 @@ impl OperationIdentity {
     pub(crate) fn attributes(&self, observation: &Observation) -> Vec<KeyValue> {
         let mut attributes = self.event_attributes();
         if self.model_in_metrics {
-            attributes.push(KeyValue::new(gen_ai::REQUEST_MODEL, self.model.clone()));
             if let Some(model) = observation.resolved_model() {
                 attributes.push(KeyValue::new(gen_ai::RESPONSE_MODEL, model.to_owned()));
             }
@@ -168,7 +172,10 @@ pub(crate) fn reasoning_attributes(request: &ModelRequest) -> Option<KeyValue> {
 
 /// The attributes that only the end of an operation knows.
 pub(crate) fn response_attributes(observation: &Observation) -> Vec<KeyValue> {
-    let mut attributes = Vec::new();
+    let mut attributes = vec![KeyValue::new(
+        norte::OUTCOME,
+        observation.outcome().as_str(),
+    )];
     if let Some(model) = observation.resolved_model() {
         attributes.push(KeyValue::new(gen_ai::RESPONSE_MODEL, model.to_owned()));
     }

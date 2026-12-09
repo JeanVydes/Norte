@@ -19,13 +19,19 @@ two-request protocol on loopback, assert a refused start reports the HTTP status
 transfer and check both compact and pretty debug formatting.
 
 The [Batch result fixtures](https://github.com/JeanVydes/Norte/blob/main/norte/tests/injected_ports/batch_results.rs)
-use one consumer for a Messages job, an authorized OpenAI file body and a
-Gemini operation. `Items` may contain correlated failures or be empty.
-`Snapshot` carries the real job phase and any output reference when the
-operation does not return inline rows; it is neither an empty result nor
-an instruction to download. For an externally stored result, acquire the
-body through the owning Files/storage client and bind the native row decoder
-once at composition. This port does not provision, poll or fetch from S3.
+exercise one `BatchResults<Source = JobRef, Output = Message>` consumer on
+both Messages and Gemini inline generation jobs. Successful rows retain their
+model origin; failed rows retain their IDs and native outcomes. A known empty
+inline response yields `Items` with zero rows; `Snapshot` retains the job
+phase and any external output reference. A snapshot is not an instruction to
+poll or download.
+
+An authorized OpenAI file body has a different source and row type: the host
+obtains it through Files and binds the native JSONL decoder. If a Gemini result
+cannot faithfully be represented as one message (for example, several
+candidates sharing response-level usage), use the native records rather than
+guessing how to allocate usage. The [projection fixtures](https://github.com/JeanVydes/Norte/blob/main/norte/tests/injected_ports/generation_edges.rs)
+exercise this distinction. The host still owns S3 access and file materialization.
 
 The [OpenAI Batch manifest fixtures](https://github.com/JeanVydes/Norte/blob/main/norte-openai/tests/batch_manifest.rs)
 capture direct Chat, Embeddings and Moderations HTTP requests on loopback and
@@ -72,6 +78,33 @@ route metadata is not an authorization or a per-model capability.
   Capture format is not inferred from microphone input settings. A [tool-call
   fixture](https://github.com/JeanVydes/Norte/blob/main/norte/tests/realtime_wires/codec.rs) checks replyable opaque
   IDs on both native protocols without replacing them with locally generated IDs.
+
+## Reproduce a streaming conformance receipt
+
+The [stream contract runner](https://github.com/JeanVydes/Norte/blob/main/norte-testing/tests/stream_contract.rs)
+calls the same public `Model` port on Chat Completions and Messages. A local
+HTTP peer sends scripted SSE, split either within a UTF-8 character or between
+CR and LF. The public framer also receives those exact two slices: TCP itself
+does not guarantee packet or read boundaries.
+
+Each wire is checked twice at each split: a native stop yields the expected
+text and exactly one normal finish; EOF before the stop preserves the text
+and yields one decode error, not success. These are the declared default
+termination rules of the two wires, not a rule for every protocol.
+
+From the workspace root, with the locked dependencies available:
+
+```sh
+mkdir -p target/conformance
+cargo test --locked -p norte-testing --test stream_contract -- --nocapture > target/conformance/stream.log &&
+  grep '^{' target/conformance/stream.log > target/conformance/stream.json
+git rev-parse HEAD
+```
+
+The single JSON record identifies the exercised runtime, OS, architecture,
+scripted peer, wire and cases that passed. Keep it with the tested revision.
+It does not measure throughput or certify provider behavior, browsers, WASI,
+alternate termination quirks, or arbitrary UTF-8 splits.
 
 ## Measuring Batch preparation
 

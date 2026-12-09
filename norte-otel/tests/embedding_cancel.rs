@@ -78,11 +78,23 @@ async fn a_cancelled_embedding_is_measured_once_as_cancelled() -> Result<()> {
             .iter()
             .all(|metric| metric.name != "gen_ai.client.embeddings.operation.input_tokens")
     );
+    // The span says the same thing as the metric: the operation was
+    // cancelled, not completed and not failed by the provider.
     let span = &sdk.spans()[0];
-    assert!(
+    let attribute = |key: &str| {
         span.attributes
             .iter()
-            .all(|kv| kv.key.as_str() != "norte.embeddings.returned_dimensions"),
+            .find(|kv| kv.key.as_str() == key)
+            .map(|kv| kv.value.to_string())
+    };
+    assert_eq!(
+        attribute("norte.outcome").as_deref(),
+        Some("open_cancelled")
+    );
+    assert_eq!(attribute("error.type"), None);
+    assert_eq!(
+        attribute("norte.embeddings.returned_dimensions"),
+        None,
         "no vector came back"
     );
     Ok(())

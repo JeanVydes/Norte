@@ -189,6 +189,7 @@ impl Call {
                 Outcome::Failed(kind)
             }
         };
+        span.set_attribute(KeyValue::new(norte::OUTCOME, outcome.as_str()));
         span.end();
         self.record(&outcome, answer, elapsed);
     }
@@ -227,7 +228,9 @@ impl Call {
             .record(elapsed.as_secs_f64(), &attributes);
         if let Ok(response) = answer {
             if let Some(tokens) = response.usage.input_tokens {
-                instruments.embeddings_input_tokens.add(tokens, &attributes);
+                instruments
+                    .embeddings_input_tokens
+                    .record(tokens, &attributes);
             }
         }
     }

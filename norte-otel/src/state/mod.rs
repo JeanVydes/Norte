@@ -8,13 +8,15 @@
 //! Its memory is bounded by count, not by bytes, and independent of the number
 //! of stream deltas: the firsts are one value each, one usage snapshot is kept,
 //! and the finish reasons are capped. What is not a byte bound is what the
-//! source contract makes finite: one `Usage` (whose vendor map is the frame
-//! Norte's HTTP decoder limits to 8 MiB, since a `StreamEvent` comes from one
-//! frame), one resolved model, one request id and one response id per
-//! operation, each a string the provider chose. `Usage` is a snapshot: the
-//! neutral contract says a usage event is the provider's whole count so far,
-//! not an increment, so the last one wins and a stream that said `1000/50`,
-//! `1000/100`, `1000/150` reports `1000/150`, never `3000/300`.
+//! source contract makes finite: one `Usage`, one resolved model, one request
+//! id and one response id per operation, each a string the provider chose.
+//! How large those values can be is the producer's guarantee, not this crate's:
+//! a stream decoded by Norte's HTTP framing is bounded by its 8 MiB frame
+//! limit, but any `Model` may produce `StreamEvent`s directly, without passing
+//! through it, and its own limits are what apply then. `Usage` is a snapshot:
+//! the neutral contract says a usage event is the provider's whole count so
+//! far, not an increment, so the last one wins and a stream that said
+//! `1000/50`, `1000/100`, `1000/150` reports `1000/150`, never `3000/300`.
 //!
 //! The clock starts where the operation starts, not where the stream is handed
 //! back, so the time a provider spends before its first byte is measured. Once

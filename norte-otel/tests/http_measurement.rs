@@ -260,9 +260,20 @@ async fn retry_after_of_a_failure_is_on_the_span_and_the_metric() {
         Some("429")
     );
     assert_eq!(attribute("norte.http.retry_after").as_deref(), Some("7"));
+    assert_eq!(
+        attribute("norte.http.transport_retries").as_deref(),
+        Some("2"),
+        "the failure's retries reach the span too"
+    );
+    assert_eq!(attribute("norte.outcome").as_deref(), Some("failed"));
+    // The wait is a measurement, not a dimension: it never adds a series to
+    // the duration metric.
     let (attributes, _) = points(&sdk, "http.client.request.duration")
         .first()
         .cloned()
         .unwrap_or_default();
-    assert_eq!(named(&attributes, "norte.http.retry_after"), Some("7"));
+    assert_eq!(named(&attributes, "norte.http.retry_after"), None);
+    let waits = points(&sdk, "norte.http.retry_after");
+    assert_eq!(waits.len(), 1, "it is recorded as its own histogram");
+    assert!((waits[0].1 - 7.0).abs() < f64::EPSILON);
 }

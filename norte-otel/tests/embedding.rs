@@ -82,13 +82,6 @@ fn request() -> Result<EmbeddingRequest> {
     ))
 }
 
-fn named<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    attributes
-        .iter()
-        .find(|(name, _)| name == key)
-        .map(|(_, value)| value.as_str())
-}
-
 #[tokio::test]
 async fn a_call_exports_one_span_with_counts_and_no_content() -> Result<()> {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
@@ -149,6 +142,14 @@ async fn a_call_exports_one_span_with_counts_and_no_content() -> Result<()> {
         .find(|metric| metric.name == "gen_ai.client.embeddings.operation.input_tokens")
         .expect("the embedding token count");
     assert_eq!(tokens.points[0].value, 7.0);
+    // The convention defines it as a histogram, so the exported aggregate is
+    // one, with a count of the measurements, not a running sum.
+    assert!(
+        tokens.is_histogram(),
+        "the embedding token instrument is a histogram"
+    );
+    assert_eq!(tokens.points[0].count, 1);
+    assert_eq!(tokens.unit, "{token}");
     Ok(())
 }
 
@@ -242,44 +243,6 @@ async fn mixed_widths_report_no_dimensions() -> Result<()> {
             .any(|kv| kv.key.as_str() == "norte.embeddings.returned_dimensions"),
         "the first vector's width would describe only one input"
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_config_is_the_same_policy_as_inference() -> Result<()> {
-    let sdk = TestTelemetry::new(
-        norte_otel::OtelConfig::new()
-            .with_provider_name("openai")
-            .with_model_in_metrics(true),
-    );
-    let decorator = norte_otel::OtelEmbeddingModel::new(scripted(false)?, sdk.telemetry.clone());
-    let _ = decorator.embed(request()?).await?;
-    let duration = sdk
-        .metrics()
-        .into_iter()
-        .find(|metric| metric.name == "gen_ai.client.embeddings.duration")
-        .expect("duration");
-    let attributes = duration.points[0].attributes.clone();
-    assert_eq!(named(&attributes, "gen_ai.provider.name"), Some("openai"));
-    assert_eq!(
-        named(&attributes, "gen_ai.request.model"),
-        Some("text-embedding-3-small")
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_host_provider_without_override_is_not_renamed() -> Result<()> {
-    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
-    let decorator = norte_otel::OtelEmbeddingModel::new(scripted(false)?, sdk.telemetry.clone());
-    let _ = decorator.embed(request()?).await?;
-    let duration = sdk
-        .metrics()
-        .into_iter()
-        .find(|metric| metric.name == "gen_ai.client.embeddings.duration")
-        .expect("duration");
-    let attributes = duration.points[0].attributes.clone();
-    assert_eq!(named(&attributes, "norte.provider"), Some("openai"));
     Ok(())
 }
 

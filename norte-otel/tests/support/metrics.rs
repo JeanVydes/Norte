@@ -50,6 +50,11 @@ impl TestTelemetry {
 )]
 fn snapshot(metric: &opentelemetry_sdk::metrics::data::Metric) -> MetricSnapshot {
     let mut points = Vec::new();
+    let histogram = matches!(
+        metric.data(),
+        AggregatedMetrics::F64(MetricData::Histogram(_))
+            | AggregatedMetrics::U64(MetricData::Histogram(_))
+    );
     match metric.data() {
         AggregatedMetrics::F64(data) => match data {
             MetricData::Histogram(histogram) => {
@@ -72,8 +77,8 @@ fn snapshot(metric: &opentelemetry_sdk::metrics::data::Metric) -> MetricSnapshot
             }
             _ => {}
         },
-        AggregatedMetrics::U64(data) => {
-            if let MetricData::Sum(sum) = data {
+        AggregatedMetrics::U64(data) => match data {
+            MetricData::Sum(sum) => {
                 for point in sum.data_points() {
                     points.push(Point {
                         attributes: attributes(point.attributes()),
@@ -82,13 +87,24 @@ fn snapshot(metric: &opentelemetry_sdk::metrics::data::Metric) -> MetricSnapshot
                     });
                 }
             }
-        }
+            MetricData::Histogram(histogram) => {
+                for point in histogram.data_points() {
+                    points.push(Point {
+                        attributes: attributes(point.attributes()),
+                        value: u64_value(point.sum()),
+                        count: point.count(),
+                    });
+                }
+            }
+            _ => {}
+        },
         AggregatedMetrics::I64(_) => {}
     }
     MetricSnapshot {
         name: metric.name().to_owned(),
         unit: metric.unit().to_owned(),
         points,
+        histogram,
     }
 }
 
@@ -112,7 +128,7 @@ fn attributes<'a>(
         .collect()
 }
 
-/// One metric's name, unit and data points, as exported.
+/// One metric's name, unit, kind and data points, as exported.
 ///
 /// Not every test binary reads every field: each is its own crate, and a
 /// privacy case reads the attributes while a value case reads the value.
@@ -121,6 +137,20 @@ pub struct MetricSnapshot {
     pub name: String,
     pub unit: String,
     pub points: Vec<Point>,
+    histogram: bool,
+}
+
+impl MetricSnapshot {
+    /// Whether the SDK exported this metric as a histogram, whatever its
+    /// numeric type: the kind of instrument a convention requires.
+    #[must_use]
+    #[allow(
+        dead_code,
+        reason = "every test binary includes this module; only some check the kind"
+    )]
+    pub fn is_histogram(&self) -> bool {
+        self.histogram
+    }
 }
 
 /// One data point: its attributes and its value.

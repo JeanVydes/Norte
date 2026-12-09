@@ -7,6 +7,7 @@
 //! so the message still says which wire rejected the payload.
 
 mod bounded;
+pub(crate) use bounded::check_json_bounded;
 pub use bounded::encode_json_bounded;
 
 use base64::Engine as _;

@@ -54,23 +54,28 @@ pub(super) fn write_body(body: &OutgoingBody, request: PreparedBody) -> Result<(
 ///
 /// A read may come back empty because the host has nothing ready yet; that is
 /// not the end of the stream. Only [`StreamError::Closed`] is.
-pub(super) fn read_incoming(incoming: IncomingBody) -> impl Stream<Item = Result<Bytes>> {
-    let state = incoming.stream().ok().map(|stream| (stream, incoming));
-    futures_util::stream::unfold(state, |state| async move {
-        let (stream, incoming) = state?;
-        loop {
-            match stream.blocking_read(64 * 1024) {
-                Ok(bytes) if bytes.is_empty() => {}
-                Ok(bytes) => return Some((Ok(Bytes::from(bytes)), Some((stream, incoming)))),
-                Err(StreamError::Closed) => {
-                    drop(stream);
-                    let _ = types::IncomingBody::finish(incoming);
-                    return None;
+pub(super) fn read_incoming(incoming: IncomingBody) -> Result<impl Stream<Item = Result<Bytes>>> {
+    let stream = incoming
+        .stream()
+        .map_err(|()| transport("the host refused the response body stream"))?;
+    Ok(futures_util::stream::unfold(
+        Some((stream, incoming)),
+        |state| async move {
+            let (stream, incoming) = state?;
+            loop {
+                match stream.blocking_read(64 * 1024) {
+                    Ok(bytes) if bytes.is_empty() => {}
+                    Ok(bytes) => return Some((Ok(Bytes::from(bytes)), Some((stream, incoming)))),
+                    Err(StreamError::Closed) => {
+                        drop(stream);
+                        let _ = types::IncomingBody::finish(incoming);
+                        return None;
+                    }
+                    Err(error) => return Some((Err(stream_error(error)), None)),
                 }
-                Err(error) => return Some((Err(stream_error(error)), None)),
             }
-        }
-    })
+        },
+    ))
 }
 
 pub(super) fn stream_error(error: StreamError) -> Error {

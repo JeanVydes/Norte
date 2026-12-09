@@ -12,5 +12,7 @@ mod deadline_tests;
 mod harness;
 #[path = "client/limits_tests.rs"]
 mod limits_tests;
+#[path = "client/retry_tests.rs"]
+mod retry_tests;
 #[path = "client/transport_tests.rs"]
 mod transport_tests;

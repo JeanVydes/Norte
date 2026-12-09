@@ -14,6 +14,9 @@
 use bytes::Bytes;
 use norte_types::Headers;
 
+mod body;
+use body::settle_body_headers;
+
 use crate::auth::AuthScheme;
 use crate::port::{Body, HttpMethod, HttpRequest};
 
@@ -66,7 +69,22 @@ impl Prepared {
     /// cannot be applied, or when the signature cannot be computed.
     pub fn new(request: HttpRequest) -> norte_core::Result<Self> {
         let mut url = request.url.clone();
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(norte_core::Error::InvalidInput(
+                "an HTTP request requires an HTTP(S) URL".to_owned(),
+            ));
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(norte_core::Error::InvalidInput(
+                "HTTP URL must not contain user information".to_owned(),
+            ));
+        }
         if let Some((name, value)) = request.auth.query_param() {
+            if url.query_pairs().any(|(key, _)| key == name) {
+                return Err(norte_core::Error::InvalidInput(
+                    "duplicate query credential".to_owned(),
+                ));
+            }
             url.query_pairs_mut().append_pair(name, value);
         }
         let mut headers = configured_headers(&request)?;
@@ -91,7 +109,7 @@ impl Prepared {
                 content_length,
                 ..
             } => PreparedBody::Stream {
-                bytes,
+                bytes: body::with_length(bytes, content_length),
                 content_length,
             },
         };
@@ -100,6 +118,12 @@ impl Prepared {
             PreparedBody::Bytes(bytes) => bytes,
             PreparedBody::Empty | PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => &[],
         };
+        // The names the credential owns are replaced, whatever they are: a
+        // custom scheme's header is as authoritative as `authorization`, and a
+        // fixed list of known names would leave the old value beside the new one.
+        for name in request.auth.owned_headers() {
+            headers.remove(&name);
+        }
         let outgoing = crate::aws::Outgoing {
             method: method_name(request.method),
             url: &url,
@@ -125,12 +149,6 @@ impl Prepared {
         };
         let signed = matches!(request.auth, AuthScheme::AwsSigV4(_));
         let auth_values = crate::aws::apply_auth(&request.auth, &outgoing, chrono::Utc::now())?;
-        // The names the credential owns are replaced, whatever they are: a
-        // custom scheme's header is as authoritative as `authorization`, and a
-        // fixed list of known names would leave the old value beside the new one.
-        for name in request.auth.owned_headers() {
-            headers.remove(&name);
-        }
         for (name, value) in auth_values {
             headers
                 .append(name, value)
@@ -139,13 +157,10 @@ impl Prepared {
         // A header that carries one value must have exactly one, whatever layer
         // it came from: two credentials in one request is not a precedence to
         // resolve, it is an ambiguous configuration to refuse.
-        for name in headers
-            .iter()
-            .map(|(name, _)| name.as_str().to_owned())
-            .collect::<Vec<_>>()
-        {
-            let count = headers.get_all(&name).len();
-            if count > 1 && is_single_valued(&name) {
+        for (header, values) in headers.iter() {
+            let name = header.as_str();
+            let count = values.len();
+            if count > 1 && is_single_valued(name) {
                 return Err(norte_core::Error::InvalidInput(format!(
                     "the header `{name}` has {count} values but carries one"
                 )));
@@ -216,44 +231,6 @@ fn configured_headers(request: &HttpRequest) -> norte_core::Result<Headers> {
         }
     }
     Ok(headers)
-}
-
-/// Settles the headers a body decides: its length, and its media type.
-///
-/// The body knows what it carries and the headers may say otherwise, so the
-/// body wins: a `content-type` beside a body of another type is a request that
-/// describes two different things. Multipart is the exception: its type carries
-/// the boundary, which only the transport that assembles it can generate, so the
-/// type is dropped and the transport writes it.
-///
-/// A length that contradicts the bytes is the same kind of lie. It runs before
-/// authentication, because a signature covers the request that is sent,
-/// `content-length` and `content-type` included.
-fn settle_body_headers(
-    headers: &mut Headers,
-    body: &PreparedBody,
-    content_type: Option<String>,
-) -> norte_core::Result<()> {
-    headers.remove("content-length");
-    match body {
-        PreparedBody::Bytes(bytes) => headers
-            .append("content-length", bytes.len().to_string())
-            .map_err(norte_core::Error::from)?,
-        PreparedBody::Stream {
-            content_length: Some(length),
-            ..
-        } => headers
-            .append("content-length", length.to_string())
-            .map_err(norte_core::Error::from)?,
-        PreparedBody::Empty | PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => {}
-    }
-    headers.remove("content-type");
-    if let Some(content_type) = content_type {
-        headers
-            .append("content-type", content_type)
-            .map_err(norte_core::Error::from)?;
-    }
-    Ok(())
 }
 
 /// Whether a header carries one value, so a later layer replaces it instead

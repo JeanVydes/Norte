@@ -10,7 +10,7 @@
 //! sockets, the `TLS` and the DNS: the operating system, the browser, or the
 //! wasm host.
 
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod fetch;
 #[cfg(not(target_family = "wasm"))]
 pub mod native;

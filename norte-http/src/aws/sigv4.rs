@@ -2,8 +2,8 @@
 //!
 //! Reference: the AWS Signature Version 4 process. It signs what is actually
 //! sent, so it runs after the URL is resolved, the body serialized and every
-//! header set, immediately before each attempt. A retry signs again, because
-//! `X-Amz-Date` is part of the string to sign.
+//! header set, immediately before transmission. Native automatic retries skip signed requests;
+//! a new request gets a fresh `X-Amz-Date` and signature.
 //!
 //! The canonicalization is the configuration's, not the service's: the general
 //! AWS rule is the default ([`UriCanonicalization`]), and a service that

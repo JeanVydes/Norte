@@ -103,7 +103,7 @@ fn no_gap_is_not_a_zero_gap() {
 }
 
 #[test]
-fn the_finish_reasons_are_bounded_and_without_repeats() {
+fn the_finish_reasons_are_bounded_and_keep_repeats() {
     let mut observation = Observation::start();
     for _ in 0..3 {
         observation.event(&StreamEvent::Finish(FinishReason::Stop));
@@ -111,7 +111,13 @@ fn the_finish_reasons_are_bounded_and_without_repeats() {
     for _ in 0..20 {
         observation.event(&StreamEvent::Finish(FinishReason::Length));
     }
-    assert_eq!(observation.finish_reasons(), ["stop", "length"]);
+    let reasons = observation.finish_reasons();
+    assert_eq!(reasons.len(), 8, "the count is bounded");
+    assert_eq!(&reasons[..3], ["stop", "stop", "stop"]);
+    assert_eq!(
+        reasons.iter().filter(|reason| *reason == "length").count(),
+        5
+    );
 }
 
 #[test]

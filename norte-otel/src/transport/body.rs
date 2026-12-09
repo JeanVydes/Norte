@@ -7,8 +7,8 @@ use norte_http::BodyStream;
 use opentelemetry::trace::{Status, TraceContextExt};
 use opentelemetry::{Context, KeyValue};
 
-use crate::semconv::{ERROR_TYPE, http};
-use crate::state::{Observation, Outcome};
+use crate::semconv::{ERROR_TYPE, http, norte};
+use crate::state::Observation;
 use crate::stream::InstrumentedStream;
 use crate::telemetry::Telemetry;
 use crate::transport::error_kind;
@@ -26,7 +26,7 @@ pub(super) fn observe_body(
         body,
         |observation: &mut Observation, item: &Result<Bytes>| match item {
             Ok(bytes) => observation.bytes(bytes.len()),
-            Err(error) => observation.finish(Outcome::Failed(error_kind(error))),
+            Err(error) => observation.mark_failed(error_kind(error)),
         },
         finish,
     )
@@ -78,6 +78,9 @@ impl Opening {
         if let Some(status) = error_status(error) {
             span.set_attribute(KeyValue::new(http::RESPONSE_STATUS_CODE, i64::from(status)));
         }
+        if let Some(retry_after) = error.retry_after() {
+            span.set_attribute(KeyValue::new(http::RETRY_AFTER, retry_after.as_secs_f64()));
+        }
         span.set_status(Status::error(String::new()));
         span.end();
         let measurement = started.failed(error, &kind);
@@ -109,8 +112,12 @@ impl Opening {
                 span.set_attribute(KeyValue::new(http::REQUEST_ID, id.clone()));
             }
             if started.retries > 0 {
+                // The port reports how many connection retries the transport
+                // performed inside one logical operation, not the ordinal of
+                // an individual attempt, so it is Norte's own count and not
+                // the convention's per-attempt `http.request.resend_count`.
                 span.set_attribute(KeyValue::new(
-                    http::RESEND_COUNT,
+                    norte::HTTP_TRANSPORT_RETRIES,
                     i64::from(started.retries),
                 ));
             }
@@ -139,7 +146,7 @@ impl Drop for Opening {
         };
         let span = self.span_context.span();
         span.end();
-        let measurement = started.failed(&Error::Cancelled, "cancelled");
+        let measurement = started.cancelled();
         self.telemetry.instruments().record_http(&measurement);
     }
 }

@@ -147,10 +147,14 @@ where
 {
     fn drop(&mut self) {
         if let Some(finish) = self.finish.take() {
-            // A drop before the end is the only thing known here: recording it
-            // explicitly freezes the duration, and an outcome already recorded
-            // (a failure the stream yielded) is kept as the first one.
-            self.observation.finish(Outcome::Abandoned);
+            // A drop before the end is the only thing known here: it finalizes
+            // the duration, and an outcome already recorded (a failure the
+            // stream yielded) is kept as the first one.
+            if self.observation.outcome_recorded() {
+                self.observation.finalize();
+            } else {
+                self.observation.finish(Outcome::Abandoned);
+            }
             finish(&self.observation);
         }
     }

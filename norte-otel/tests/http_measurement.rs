@@ -182,5 +182,87 @@ async fn a_dropped_send_is_measured_once_and_claims_no_headers() {
         "a cancelled send saw no headers"
     );
     let (attributes, _) = duration.first().cloned().unwrap_or_default();
-    assert_eq!(named(&attributes, "error.type"), Some("cancelled"));
+    assert_eq!(
+        named(&attributes, "error.type"),
+        None,
+        "a cancelled send is not a provider failure"
+    );
+    assert_eq!(named(&attributes, "norte.outcome"), Some("cancelled"));
+}
+
+#[tokio::test]
+async fn a_body_dropped_early_is_an_abandoned_outcome() {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = ScriptedTransport::streaming(&["one", "two", "three"]);
+    let response = transport(inner, &sdk)
+        .send(request().expect("request"))
+        .await
+        .expect("response");
+    let mut body = response.body;
+    assert!(body.next().await.is_some());
+    drop(body);
+    let (attributes, _) = points(&sdk, "http.client.request.duration")
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(named(&attributes, "norte.outcome"), Some("abandoned"));
+    assert_eq!(
+        named(&attributes, "error.type"),
+        None,
+        "an abandonment is not a provider error"
+    );
+}
+
+#[tokio::test]
+async fn a_completed_body_is_a_completed_outcome() {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = ScriptedTransport::streaming(&["one"]);
+    let response = transport(inner, &sdk)
+        .send(request().expect("request"))
+        .await
+        .expect("response");
+    let _: Vec<_> = response.body.collect().await;
+    let (attributes, _) = points(&sdk, "http.client.request.duration")
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(named(&attributes, "norte.outcome"), Some("completed"));
+}
+
+#[tokio::test]
+async fn retry_after_of_a_failure_is_on_the_span_and_the_metric() {
+    struct Throttled;
+    #[async_trait::async_trait]
+    impl norte_http::HttpTransport for Throttled {
+        fn send(&self, _: norte_http::HttpRequest) -> norte_http::port::TransportFuture<'_> {
+            Box::pin(async {
+                Err(Error::provider(
+                    ProviderError::new(ProviderErrorKind::RateLimited, "slow down")
+                        .with_status(429)
+                        .with_transport_retries(2)
+                        .with_retry_after(std::time::Duration::from_secs(7)),
+                ))
+            })
+        }
+    }
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let otel = norte_otel::OtelTransport::new(Arc::new(Throttled), sdk.telemetry.clone());
+    assert!(otel.send(request().expect("request")).await.is_err());
+    let span = &sdk.spans()[0];
+    let attribute = |key: &str| {
+        span.attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == key)
+            .map(|kv| kv.value.to_string())
+    };
+    assert_eq!(
+        attribute("http.response.status_code").as_deref(),
+        Some("429")
+    );
+    assert_eq!(attribute("norte.http.retry_after").as_deref(), Some("7"));
+    let (attributes, _) = points(&sdk, "http.client.request.duration")
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(named(&attributes, "norte.http.retry_after"), Some("7"));
 }

@@ -108,6 +108,13 @@ impl Observation {
         self.outcome.clone().unwrap_or(super::Outcome::Abandoned)
     }
 
+    /// Whether an outcome was recorded, which tells a drop after a failure
+    /// from a drop of a stream that never ended.
+    #[must_use]
+    pub fn outcome_recorded(&self) -> bool {
+        self.outcome.is_some()
+    }
+
     /// Observes one chunk of an HTTP body: its length, and when the first
     /// non-empty one arrived, measured from the operation's origin.
     pub fn bytes(&mut self, length: usize) {

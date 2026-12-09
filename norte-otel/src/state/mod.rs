@@ -5,12 +5,16 @@
 //! no text, no tool arguments and no continuity payload, so nothing here grows
 //! with the content a stream carries.
 //!
-//! Its memory is bounded, not strictly constant: the metadata it keeps (the
-//! resolved model, the provider ids, the finish reasons) is capped, but each
-//! kept value is a string whose length the provider decides. `Usage` is a
-//! snapshot: the neutral contract says a usage event is the provider's whole
-//! count so far, not an increment, so the last one wins and a stream that said
-//! `1000/50`, `1000/100`, `1000/150` reports `1000/150`, never `3000/300`.
+//! Its memory is bounded by count, not by bytes, and independent of the number
+//! of stream deltas: the firsts are one value each, one usage snapshot is kept,
+//! and the finish reasons are capped. What is not a byte bound is what the
+//! source contract makes finite: one `Usage` (whose vendor map is the frame
+//! Norte's HTTP decoder limits to 8 MiB, since a `StreamEvent` comes from one
+//! frame), one resolved model, one request id and one response id per
+//! operation, each a string the provider chose. `Usage` is a snapshot: the
+//! neutral contract says a usage event is the provider's whole count so far,
+//! not an increment, so the last one wins and a stream that said `1000/50`,
+//! `1000/100`, `1000/150` reports `1000/150`, never `3000/300`.
 //!
 //! The clock starts where the operation starts, not where the stream is handed
 //! back, so the time a provider spends before its first byte is measured. Once
@@ -28,9 +32,9 @@ use chunk::{is_chunk, reason_name};
 
 /// The most finish reasons kept: one per generation a response may carry.
 ///
-/// The convention expects one entry per returned choice, and a provider that
-/// streams more than this is repeating terminal values, which are deduplicated
-/// before they could reach it.
+/// The convention expects one entry per returned choice, so a response with
+/// more generations than this is beyond what Norte's contract describes; the
+/// count is capped rather than the list growing without end.
 const MAX_FINISH_REASONS: usize = 8;
 
 /// How an operation ended.
@@ -226,24 +230,47 @@ impl Observation {
         }
     }
 
-    /// Keeps one finish reason, without a repeat of a terminal value already
-    /// kept and without growing past [`MAX_FINISH_REASONS`].
+    /// Keeps one finish reason, without growing past [`MAX_FINISH_REASONS`].
+    ///
+    /// Repeats are kept: the convention aligns one entry with each generation,
+    /// and two generations may legitimately end for the same reason. Only the
+    /// count is bounded.
     fn keep_finish_reason(&mut self, reason: String) {
-        if self.finish_reasons.len() < MAX_FINISH_REASONS && !self.finish_reasons.contains(&reason)
-        {
+        if self.finish_reasons.len() < MAX_FINISH_REASONS {
             self.finish_reasons.push(reason);
         }
     }
 
-    /// Records how the operation ended, if it has not been recorded yet.
+    /// Records how the operation ended, if it has not been recorded yet, and
+    /// freezes the duration.
     ///
-    /// The first outcome wins and the duration is frozen with it: an error the
-    /// stream later recovers from is still the first thing known, and a
-    /// finalized observation read much later reports the same duration.
+    /// This is for an operation that is over: an opening that failed or was
+    /// cancelled, a stream that ended or was dropped. The first outcome wins,
+    /// and the duration is frozen with it, so a finalized observation read much
+    /// later reports the same duration.
     pub fn finish(&mut self, outcome: Outcome) {
         if self.outcome.is_none() {
-            self.ended_at = Some(self.start.elapsed());
             self.outcome = Some(outcome);
+        }
+        self.finalize();
+    }
+
+    /// Records a failure the stream yielded, without freezing the duration.
+    ///
+    /// A stream may keep yielding after an error, and the wrapper stays
+    /// transparent, so the operation is still running: its duration must cover
+    /// what comes after the error too. The first outcome wins; the clock is
+    /// stopped by [`Self::finalize`], at the end of the stream or its drop.
+    pub fn mark_failed(&mut self, kind: String) {
+        if self.outcome.is_none() {
+            self.outcome = Some(Outcome::Failed(kind));
+        }
+    }
+
+    /// Stops the clock, if it is still running.
+    pub fn finalize(&mut self) {
+        if self.ended_at.is_none() {
+            self.ended_at = Some(self.start.elapsed());
         }
     }
 }

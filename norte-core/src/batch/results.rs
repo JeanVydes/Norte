@@ -56,7 +56,7 @@ impl<T: Send + 'static> BatchDelivery<T> {
 pub trait BatchResults: Send + Sync {
     /// What authorizes or supplies this read, such as a scoped job reference or an owned body.
     type Source: Send;
-    /// The successful item at this port (such as a portable generation message); item failures and cancellations stay in [`ItemOutcome`](super::ItemOutcome).
+    /// The successful item at this port (such as a portable generation message); item failures and cancellations stay in [`ItemOutcome`].
     type Output: Send;
     /// Open once. A source failure is distinct from a rejected item; dropping
     /// the returned stream releases its body, not the remote job.

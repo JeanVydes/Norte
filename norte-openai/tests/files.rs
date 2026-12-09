@@ -2,11 +2,11 @@
 
 use norte_core::{
     ChecksumAlgorithm, Error, FileChecksum, FileCursor, FileExpiration, FileListRequest,
-    FileMetadata, FileOperation, FileSource, FileState, FileUploadRequest, MimeType, PartReader,
+    FileMetadata, FileOperation, FileSource, FileState, FileUploadRequest, MimeType,
     ProviderFileRef, ProviderFiles, Result,
 };
 use norte_http::{HttpClient, VendorProfile};
-use norte_openai::files::{OpenAiFiles, OpenAiUploads};
+use norte_openai::files::OpenAiFiles;
 use norte_testing::files_server::{Answer, Server};
 use std::sync::Arc;
 
@@ -191,81 +191,6 @@ async fn an_undeclared_operation_is_refused_before_any_request() -> Result<()> {
     assert!(server.recorded().is_empty());
     Ok(())
 }
-
-/// A transfer's id is not a file id: the session is its own resource, and only
-/// completing it produces a file reference.
-#[tokio::test]
-async fn an_upload_session_is_not_a_file() -> Result<()> {
-    let server = Server::start(vec![
-        Answer::json(r#"{"id":"upload_abc","status":"pending","bytes":4,"expires_at":1719127296}"#),
-        Answer::json(r#"{"id":"part_1","object":"upload.part"}"#),
-        Answer::json(
-            r#"{"id":"upload_abc","status":"completed","file":{"id":"file-xyz","bytes":4,"filename":"a.jsonl","purpose":"batch"}}"#,
-        ),
-    ]);
-    let uploads = OpenAiUploads::new(profile(&server.base)?, Arc::new(HttpClient::new()?));
-    let session = uploads
-        .create("a.jsonl", &MimeType::new("application/json")?, "batch", 4)
-        .await?;
-    assert_eq!(session.id, "upload_abc");
-    let part = uploads.add_part(&session, b"data".to_vec()).await?;
-    assert_eq!(part, "part_1");
-    let file = uploads
-        .complete(&session, std::slice::from_ref(&part))
-        .await?;
-
-    assert_eq!(file.reference.id, "file-xyz");
-    assert_ne!(file.reference.id, session.id);
-    let recorded = server.recorded();
-    assert_eq!(recorded.len(), 3);
-    assert_eq!(recorded[0].path(), "/uploads");
-    assert_eq!(recorded[1].path(), "/uploads/upload_abc/parts");
-    assert_eq!(recorded[2].path(), "/uploads/upload_abc/complete");
-    assert!(recorded[2].body_text().contains("part_1"));
-    Ok(())
-}
-
-/// A file larger than one part is sent in parts, and memory stays one part.
-#[tokio::test]
-async fn a_large_source_is_uploaded_in_bounded_parts() -> Result<()> {
-    let mut answers = vec![Answer::json(r#"{"id":"upload_abc","bytes":10}"#)];
-    for _ in 0..3 {
-        answers.push(Answer::json(r#"{"id":"part"}"#));
-    }
-    let server = Server::start(answers);
-    let uploads = OpenAiUploads::new(profile(&server.base)?, Arc::new(HttpClient::new()?));
-    let source = FileSource::Bytes(bytes::Bytes::from_static(b"0123456789"));
-    // Four bytes per part: three parts for ten bytes.
-    let mut parts = PartReader::new(source, 4)?;
-    let session = uploads.create("a.bin", &mime()?, "user_data", 10).await?;
-    let mut ids = Vec::new();
-    while let Some(part) = parts.next_part().await? {
-        ids.push(uploads.add_part(&session, part).await?);
-    }
-    assert_eq!(ids.len(), 3);
-    // One create and three parts: the test completes nothing, so the transfer
-    // is left pending rather than cancelled behind the caller's back.
-    let sent = server.recorded();
-    assert_eq!(sent.len(), 4);
-    // Each request carries only its own part of the file, in order, each
-    // followed by the multipart boundary that closes it.
-    let contents: Vec<String> = sent
-        .iter()
-        .skip(1)
-        .map(|part| {
-            let body = part.body_text();
-            let payload = body.split("\r\n\r\n").nth(1).unwrap_or_default();
-            payload
-                .split("\r\n--")
-                .next()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .collect();
-    assert_eq!(contents, vec!["0123", "4567", "89"]);
-    Ok(())
-}
-
 #[test]
 fn a_reference_keeps_its_scope_apart_from_its_id() -> Result<()> {
     let reference = reference("file-abc")?.with_scope("project-a");

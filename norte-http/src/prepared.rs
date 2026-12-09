@@ -99,15 +99,6 @@ impl Prepared {
                 .append(name, value)
                 .map_err(norte_core::Error::from)?;
         }
-        match &request.body {
-            Body::Bytes { content_type, .. } | Body::Stream { content_type, .. } => {
-                headers.remove("content-type");
-                headers
-                    .append("content-type", content_type.clone())
-                    .map_err(norte_core::Error::from)?;
-            }
-            Body::Empty | Body::Multipart(_) => {}
-        }
         let body = match request.body {
             Body::Empty => PreparedBody::Empty,
             Body::Bytes { bytes, .. } => PreparedBody::Bytes(bytes),
@@ -121,9 +112,7 @@ impl Prepared {
                 content_length,
             },
         };
-        // The signer reads the body it will cover: bytes are hashed, and a
-        // body that is not available up front is a combination the signer
-        // refuses rather than signs with the wrong hash.
+        settle_body_headers(&mut headers, &body)?;
         let signed_body: &[u8] = match &body {
             PreparedBody::Bytes(bytes) => bytes,
             PreparedBody::Empty | PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => &[],
@@ -152,17 +141,32 @@ impl Prepared {
             },
         };
         let signed = matches!(request.auth, AuthScheme::AwsSigV4(_));
-        let auth = crate::aws::apply_auth(&request.auth, &outgoing, chrono::Utc::now())?;
-        for (name, value) in auth {
-            // Authentication is the last word on its own headers: an
-            // `authorization` from the configuration must not travel beside the
-            // one that was just computed.
-            if is_single_valued(&name) {
-                headers.remove(&name);
-            }
+        let auth_values = crate::aws::apply_auth(&request.auth, &outgoing, chrono::Utc::now())?;
+        // The names the credential owns are replaced, whatever they are: a
+        // custom scheme's header is as authoritative as `authorization`, and a
+        // fixed list of known names would leave the old value beside the new one.
+        for name in request.auth.owned_headers() {
+            headers.remove(&name);
+        }
+        for (name, value) in auth_values {
             headers
                 .append(name, value)
                 .map_err(norte_core::Error::from)?;
+        }
+        // A header that carries one value must have exactly one, whatever layer
+        // it came from: two credentials in one request is not a precedence to
+        // resolve, it is an ambiguous configuration to refuse.
+        for name in headers
+            .iter()
+            .map(|(name, _)| name.as_str().to_owned())
+            .collect::<Vec<_>>()
+        {
+            let count = headers.get_all(&name).len();
+            if count > 1 && is_single_valued(&name) {
+                return Err(norte_core::Error::InvalidInput(format!(
+                    "the header `{name}` has {count} values but carries one"
+                )));
+            }
         }
         Ok(Self {
             url,
@@ -186,12 +190,44 @@ impl Prepared {
             .collect()
     }
 
+    /// The body's content type, for a transport that has to write it itself.
+    #[must_use]
+    pub fn content_type(&self) -> Option<&str> {
+        self.headers.get("content-type")
+    }
+
     /// Whether the credential covers the whole request, which is what a
     /// signature does and a static header does not.
     #[must_use]
     pub fn is_signed(&self) -> bool {
         self.signed
     }
+}
+
+/// Settles the headers a body decides: its length, and a multipart type.
+///
+/// A length that contradicts the bytes, or a multipart type without the
+/// boundary the transport generates, is a request that lies about itself. It
+/// runs before authentication, because a signature covers the request that is
+/// sent, `content-length` included.
+fn settle_body_headers(headers: &mut Headers, body: &PreparedBody) -> norte_core::Result<()> {
+    headers.remove("content-length");
+    match body {
+        PreparedBody::Bytes(bytes) => headers
+            .append("content-length", bytes.len().to_string())
+            .map_err(norte_core::Error::from)?,
+        PreparedBody::Stream {
+            content_length: Some(length),
+            ..
+        } => headers
+            .append("content-length", length.to_string())
+            .map_err(norte_core::Error::from)?,
+        PreparedBody::Empty | PreparedBody::Multipart(_) | PreparedBody::Stream { .. } => {}
+    }
+    if matches!(body, PreparedBody::Multipart(_)) {
+        headers.remove("content-type");
+    }
+    Ok(())
 }
 
 /// Whether a header carries one value, so a later layer replaces it instead

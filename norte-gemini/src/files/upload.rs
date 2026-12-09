@@ -84,8 +84,11 @@ impl UploadProtocol {
 
     /// Sends the bytes and finalizes the upload, returning the File resource.
     ///
-    /// The source is streamed, so memory depends on the chunks the source
-    /// produces and never on the file's size.
+    /// A source that is already bytes is sent as bytes: the `WASI` and browser
+    /// transports cannot stream a request body, and there is nothing to gain
+    /// from streaming what is already in memory. A stream is sent chunk by
+    /// chunk, so memory depends on the chunks the source produces and never on
+    /// the file's size.
     ///
     /// # Errors
     ///
@@ -96,26 +99,26 @@ impl UploadProtocol {
         transport: &dyn HttpTransport,
         source: FileSource,
     ) -> Result<serde_json::Value> {
-        let stream: norte_types::ByteStream<norte_core::Error> = match source {
-            FileSource::Bytes(bytes) => {
-                Box::pin(futures_util::stream::once(async move { Ok(bytes) }))
-            }
-            FileSource::Stream(stream) => stream,
-            other => {
-                return Err(Error::InvalidInput(format!(
-                    "gemini files: a source this upload cannot send: {other:?}"
-                )));
-            }
-        };
         // The session URL is a location the API handed out, not the configured
         // origin: it is addressed as given, with no credential of the profile.
         let session_url = url::Url::parse(&self.url)
             .map_err(|error| Error::InvalidInput(format!("gemini files: upload url: {error}")))?;
         let request = HttpRequest {
-            body: Body::Stream {
-                content_type: self.content_type,
-                bytes: stream,
-                content_length: Some(self.content_length),
+            body: match source {
+                FileSource::Bytes(bytes) => Body::Bytes {
+                    content_type: self.content_type,
+                    bytes,
+                },
+                FileSource::Stream(stream) => Body::Stream {
+                    content_type: self.content_type,
+                    bytes: stream,
+                    content_length: Some(self.content_length),
+                },
+                other => {
+                    return Err(Error::InvalidInput(format!(
+                        "gemini files: a source this upload cannot send: {other:?}"
+                    )));
+                }
             },
             ..HttpRequest::to(session_url, HttpMethod::Post)
         };

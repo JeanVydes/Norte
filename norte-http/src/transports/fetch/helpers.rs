@@ -45,13 +45,17 @@ pub(super) fn js(error: JsValue) -> Error {
 /// body is `Send`. So the reader stays on this thread, in a task of its own, and
 /// the bytes cross through a channel, which is what makes the returned stream
 /// `Send` without an `unsafe impl`.
+///
+/// The task ends when the stream is dropped: the next chunk it has no one to
+/// send to is the last one it reads, and it cancels the reader on its way out
+/// instead of leaving the connection open for the rest of the body.
 pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Bytes>> {
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes>>(8);
     let reader = stream
         .get_reader()
         .dyn_into::<ReadableStreamDefaultReader>();
     wasm_bindgen_futures::spawn_local(async move {
-        let Some(reader) = reader.ok() else {
+        let Ok(reader) = reader else {
             return;
         };
         loop {
@@ -66,10 +70,13 @@ pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Byt
                     }
                     let Some(value) = Reflect::get(&result, &JsValue::from_str("value")).ok()
                     else {
+                        cancel(&reader);
                         return;
                     };
                     let bytes = Bytes::from(Uint8Array::new(&value).to_vec());
                     if sender.send(Ok(bytes)).await.is_err() {
+                        // The body was dropped: nobody waits for the rest.
+                        cancel(&reader);
                         return;
                     }
                 }
@@ -81,4 +88,13 @@ pub(super) fn stream_of(stream: ReadableStream) -> impl Stream<Item = Result<Byt
         }
     });
     tokio_stream::wrappers::ReceiverStream::new(receiver)
+}
+
+/// Tells the browser the rest of the body is not wanted, so it can stop the
+/// transfer instead of buffering it for a reader that is gone.
+///
+/// Cancelling is best effort: the stream is being abandoned anyway, and a
+/// browser that refuses it leaves nothing to report to.
+fn cancel(reader: &ReadableStreamDefaultReader) {
+    let _ = reader.cancel();
 }

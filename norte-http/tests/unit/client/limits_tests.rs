@@ -57,10 +57,20 @@ async fn provider_status_and_broken_body_are_not_retried() {
         socket.write_all(response).await.expect("response");
         socket.shutdown().await.expect("close response");
         match opening.await.expect("task") {
-            Ok(mut stream) => {
-                stream.next().await.expect("item").expect_err("broken body");
-                assert!(stream.next().await.is_none());
-            }
+            Ok(mut stream) => match stream.next().await.expect("item") {
+                // A non-success status is an answer now: its metadata reaches
+                // the caller on the first event, and check_status explains it
+                // as the provider error it is.
+                Ok(event) if event.response_status == Some(503) => {
+                    assert_eq!(event.transport_retries, Some(0));
+                }
+                Ok(_) => panic!("the body was broken, so it is not a valid event"),
+                // A truncated body is a transport failure of the read, not a
+                // malformed frame: the connection ended before the bytes did.
+                Err(error) => {
+                    assert_eq!(error.provider_kind(), Some(ProviderErrorKind::Transport));
+                }
+            },
             Err(error) => assert_eq!(error.provider_kind(), Some(ProviderErrorKind::ServerError)),
         }
         assert!(

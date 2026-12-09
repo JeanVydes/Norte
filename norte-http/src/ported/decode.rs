@@ -15,9 +15,12 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use norte_core::Result;
 
+use crate::limit::read_bounded;
 use crate::port::HttpResponse;
 use crate::sse::json::JsonDecoder;
 use crate::sse::{SseDecoder, SseEvent, SseStream};
+use crate::status::status_error;
+use crate::transport::parse_retry_after;
 use crate::{StreamFraming, VendorProfile};
 
 /// What every event of one response carries: the head's metadata.
@@ -81,6 +84,36 @@ pub fn decode_for(response: HttpResponse, profile: &VendorProfile) -> SseStream 
 }
 
 /// Decodes `response`'s body as `SSE` events.
+/// The provider error for a non-success status, as the adapters have always
+/// received it.
+///
+/// The transport hands over every status now, so the meaning is decided here,
+/// once, by the protocol layer: the kind comes from the status and the vendor's
+/// own code, the message from the body, and the delay from the `Retry-After`
+/// header or the body's retry detail. A success is returned unchanged.
+///
+/// It is what a caller uses before decoding a body: an error body is not an
+/// event stream, and decoding it as one would report a framing failure instead
+/// of the vendor's message.
+///
+/// # Errors
+///
+/// Returns the provider error when the status is not a success, and whatever
+/// reading the body returns when it fails while an error is being explained.
+pub async fn check_status(response: HttpResponse) -> Result<HttpResponse> {
+    let status = response.head.status;
+    if (200..300).contains(&status) {
+        return Ok(response);
+    }
+    let retry_after = response
+        .head
+        .header("retry-after")
+        .and_then(parse_retry_after);
+    let bytes = read_bounded(response).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Err(status_error(status, &text, retry_after))
+}
+
 /// Decodes a response body as `SSE` events.
 ///
 /// This is the framing on its own: it knows nothing of a vendor's quirks, and a

@@ -58,6 +58,25 @@ impl AuthScheme {
         }
     }
 
+    /// The header names this scheme owns: the ones it sets, and which no
+    /// configured header may therefore keep a second value of.
+    ///
+    /// `SigV4` owns the signature headers it computes; a header scheme owns the
+    /// one header it names, whatever it is called.
+    #[must_use]
+    pub fn owned_headers(&self) -> Vec<String> {
+        match self {
+            Self::Bearer(_) => vec!["authorization".to_owned()],
+            Self::Header { name, .. } => vec![name.to_ascii_lowercase()],
+            Self::AwsSigV4(_) => vec![
+                "authorization".to_owned(),
+                "x-amz-date".to_owned(),
+                "x-amz-security-token".to_owned(),
+            ],
+            Self::None | Self::Query { .. } => Vec::new(),
+        }
+    }
+
     /// The header this scheme sets, if any.
     ///
     /// # Errors

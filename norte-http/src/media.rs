@@ -5,37 +5,19 @@
 //! which it reaches through the shared transport: a URL is fetched with a
 //! plain `GET`, and a provider file is downloaded or re-uploaded through the
 //! attached file port. It owns no HTTP client of its own.
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::limit::MAX_RESPONSE_BYTES;
 use crate::port::{BodyStream, HttpMethod, HttpRequest, HttpTransport};
 use chrono::Utc;
-use norte_core::sync::lock_or_recover;
 use norte_core::{
     BlobStore, Error, FileSource, FileUploadRequest, MediaAdapter, MediaFile, MediaPart,
     MediaSource, ProviderFileRef, ProviderFiles, Result,
 };
 
-/// How many revived references the cache keeps before the oldest is dropped.
-///
-/// The cache exists so repeated reconstruction of the same media is
-/// byte-stable, not to remember every file a long process ever saw: a bound
-/// keeps a long-lived host from growing without end.
-const RESTORED_CAPACITY: usize = 256;
+mod revival;
 
-/// One entry of the revival cache: the fresh reference and when it expires.
-#[derive(Clone, Debug)]
-struct Restored {
-    reference: ProviderFileRef,
-    expires_at: Option<chrono::DateTime<Utc>>,
-}
-
-impl Restored {
-    fn is_expired(&self, now: chrono::DateTime<Utc>) -> bool {
-        self.expires_at.is_some_and(|expires_at| expires_at <= now)
-    }
-}
+use revival::{Gates, Restored, RestoredCache, revival_key};
 
 /// The default media port, shared by the `HTTP` adapters.
 ///
@@ -52,12 +34,9 @@ impl Restored {
 pub struct HttpMedia {
     transport: Arc<dyn HttpTransport>,
     files: Option<Arc<dyn ProviderFiles>>,
-    restored: Arc<Mutex<BTreeMap<(String, String), Restored>>>,
-    /// Serializes revivals, so two resolutions of the same expired file cannot
-    /// both miss the cache and mint two remote files. It is an async mutex on
-    /// purpose: it is held across the upload, which a synchronous one must not
-    /// be.
-    revival: Arc<tokio::sync::Mutex<()>>,
+    restored: RestoredCache,
+    /// The gates of the revivals in flight, one per file.
+    revival: Gates,
 }
 
 impl Clone for HttpMedia {
@@ -65,8 +44,8 @@ impl Clone for HttpMedia {
         Self {
             transport: Arc::clone(&self.transport),
             files: self.files.clone(),
-            restored: Arc::clone(&self.restored),
-            revival: Arc::clone(&self.revival),
+            restored: self.restored.clone(),
+            revival: self.revival.clone(),
         }
     }
 }
@@ -86,8 +65,8 @@ impl HttpMedia {
         Self {
             transport,
             files: None,
-            restored: Arc::new(Mutex::new(BTreeMap::new())),
-            revival: Arc::new(tokio::sync::Mutex::new(())),
+            restored: RestoredCache::default(),
+            revival: Gates::default(),
         }
     }
 
@@ -143,16 +122,14 @@ impl HttpMedia {
         mime: &norte_core::MimeType,
         filename: &str,
         blobs: &dyn BlobStore,
-    ) -> Result<ProviderFileRef> {
-        let key = (
-            file.reference.provider.as_str().to_owned(),
-            file.reference.id.clone(),
-        );
+    ) -> Result<Restored> {
+        let key = revival_key(&file.reference);
         // The gate is taken before the second look, so a resolution that waited
         // here sees the reference the first one uploaded instead of uploading
-        // it again.
-        let _gate = self.revival.lock().await;
-        if let Some(cached) = self.cached(&key, Utc::now()) {
+        // it again. It is per key: another file is not made to wait.
+        let gate = self.revival.acquire(&key);
+        let held = gate.lock().await;
+        if let Some(cached) = self.restored.get(&key, Utc::now()) {
             return Ok(cached);
         }
         let Some(blob) = file.blob else {
@@ -179,34 +156,10 @@ impl HttpMedia {
             reference: metadata.reference.clone(),
             expires_at: metadata.expires_at,
         };
-        self.remember(key, fresh.clone());
-        Ok(fresh.reference)
-    }
-
-    fn cached(
-        &self,
-        key: &(String, String),
-        now: chrono::DateTime<Utc>,
-    ) -> Option<ProviderFileRef> {
-        let mut restored = lock_or_recover(&self.restored);
-        match restored.get(key) {
-            Some(entry) if !entry.is_expired(now) => Some(entry.reference.clone()),
-            Some(_) => {
-                restored.remove(key);
-                None
-            }
-            None => None,
-        }
-    }
-
-    fn remember(&self, key: (String, String), entry: Restored) {
-        let mut restored = lock_or_recover(&self.restored);
-        if restored.len() >= RESTORED_CAPACITY {
-            if let Some(oldest) = restored.keys().next().cloned() {
-                restored.remove(&oldest);
-            }
-        }
-        restored.insert(key, entry);
+        self.restored.remember(key.clone(), fresh.clone());
+        drop(held);
+        self.revival.release(&key);
+        Ok(fresh)
     }
 }
 
@@ -231,8 +184,10 @@ impl MediaAdapter for HttpMedia {
                     .revive(file, &part.mime, &default_filename(&part.mime), blobs)
                     .await?;
                 Some(MediaSource::ProviderFile(MediaFile {
-                    reference: fresh,
-                    expires_at: None,
+                    reference: fresh.reference,
+                    // The provider's own expiration is kept: it is the only
+                    // thing that says when the fresh reference stops working.
+                    expires_at: fresh.expires_at,
                     blob: file.blob,
                 }))
             }

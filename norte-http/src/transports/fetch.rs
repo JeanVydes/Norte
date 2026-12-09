@@ -14,16 +14,14 @@ use js_sys::Reflect;
 use norte_core::{Error, ProviderError, ProviderErrorKind, Result};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AbortController, AbortSignal, Request, Response};
+use web_sys::{AbortController, Request, Response};
 
 use crate::port::{HttpHead, HttpRequest, HttpResponse, HttpTransport, TransportFuture};
 
 mod helpers;
-mod reader;
 mod request;
 
 use helpers::{js, stream_of};
-use reader::read_text;
 use request::request_with;
 
 /// The headers a provider names its request with, in the order they are tried.
@@ -59,17 +57,22 @@ impl FetchTransport {
 
 impl HttpTransport for FetchTransport {
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
+        let transport = *self;
         // The `JavaScript` objects never leave this thread and never cross the
         // future's boundary: the fetch runs in a local task and the future only
         // awaits a channel, which is `Send`.
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        let transport = *self;
-        let controller = AbortController::new().ok();
-        let signal = controller.as_ref().map(AbortController::signal);
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = sender.send(transport.send_now(request, signal).await);
-        });
         Box::pin(async move {
+            // Nothing is sent before this future is polled: a request dropped
+            // unwatched never reaches the network.
+            let controller = AbortController::new().ok();
+            let signal = controller.as_ref().map(AbortController::signal);
+            // A request that cannot be sent fails here, and no task is created
+            // for it.
+            let request = request_with(request, signal.as_ref())?;
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = sender.send(transport.send_now(request).await);
+            });
             // The guard aborts the request while it is still running: a caller
             // that gives up before the answer gives up on the network.
             let abort = Abort(controller);
@@ -110,38 +113,17 @@ impl Drop for Abort {
 }
 
 impl FetchTransport {
-    async fn send_now(
-        &self,
-        request: HttpRequest,
-        signal: Option<AbortSignal>,
-    ) -> Result<HttpResponse> {
-        let request = request_with(request, signal.as_ref())?;
+    /// Sends an already built browser request, answering with the port's
+    /// response.
+    async fn send_now(&self, request: Request) -> Result<HttpResponse> {
         let response = fetch(&request).await?;
         let status = response.status();
         let request_id = REQUEST_ID_HEADERS
             .iter()
             .find_map(|name| response.headers().get(name).ok().flatten());
-        if !(200..300).contains(&status) {
-            // The error body is read under the same cap as a successful one:
-            // a broken server cannot make the page buffer without end.
-            let (text, complete) = match response.body() {
-                Some(body) => read_text(body).await,
-                None => (String::new(), true),
-            };
-            let text = if complete {
-                text
-            } else {
-                format!("{text} [the error body was cut short]")
-            };
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .ok()
-                .flatten()
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(std::time::Duration::from_secs);
-            return Err(crate::status::status_error(status, &text, retry_after));
-        }
+        // Every status is an answer: the head and the body go to the caller,
+        // which decides what the status means. Only the fetch failing is an
+        // error, and `fetch` already returned it.
         let body = match response.body() {
             // A response with no body is a valid one (`204`, `304`): the caller
             // gets an empty stream rather than an error.

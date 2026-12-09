@@ -6,7 +6,7 @@ use norte_http::port::HttpTransport;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use super::endpoint::call;
+use super::endpoint::{call, call_json};
 use super::session::CdpSession;
 use crate::browser::error::tool_fail;
 use crate::browser::limits::BrowserLimits;
@@ -20,13 +20,26 @@ pub(in crate::browser) struct Tab {
     pub(in crate::browser) ws_url: String,
 }
 
+/// The session in `slot` if it still drives `tab` at this endpoint, and is open.
+///
+/// One function for every check, so two places that decide whether a session is
+/// usable cannot disagree: a session of another tab, another endpoint or a
+/// closed one is not usable, and using it would send commands elsewhere.
+fn usable(slot: Option<&CdpSession>, limits: &BrowserLimits, tab: &Tab) -> Option<CdpSession> {
+    let session = slot?;
+    (session.endpoint() == limits.endpoint.trim_end_matches('/')
+        && session.target_id() == tab.id
+        && !session.is_closed())
+    .then(|| session.clone())
+}
+
 /// The page targets the endpoint has, with browser internals left out.
 pub(in crate::browser) async fn list_targets(
     transport: &Arc<dyn HttpTransport>,
     limits: &BrowserLimits,
 ) -> Result<Vec<Tab>> {
     let url = format!("{}/json/list", limits.endpoint.trim_end_matches('/'));
-    let value = call(transport, limits, HttpMethod::Get, url, "list browser tabs").await?;
+    let value = call_json(transport, limits, HttpMethod::Get, url, "list browser tabs").await?;
     let targets: Vec<Value> = match value {
         Value::Array(targets) => targets,
         other => {
@@ -130,7 +143,7 @@ pub(in crate::browser) async fn open_tab(
         query.push_str(&encode_query(url));
     }
     let url = format!("{}/json/new{query}", limits.endpoint.trim_end_matches('/'));
-    let value = call(transport, limits, HttpMethod::Put, url, "open a tab").await?;
+    let value = call_json(transport, limits, HttpMethod::Put, url, "open a tab").await?;
     let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
     Ok(Tab {
         id: field("id").to_owned(),
@@ -167,22 +180,18 @@ pub(in crate::browser) async fn connect_to(
     // for it would block every other action on this tool.
     let existing = {
         let guard = slot.lock().await;
-        guard.as_ref().and_then(|session| {
-            (session.endpoint() == limits.endpoint.trim_end_matches('/')
-                && session.target_id() == tab.id
-                && !session.is_closed())
-            .then(|| session.clone())
-        })
+        usable(guard.as_ref(), limits, tab)
     };
     let session = if let Some(session) = existing {
         session
     } else {
         let fresh = CdpSession::connect(limits, tab, limits.command_timeout()).await?;
-        // Another call may have connected the same target meanwhile; the
-        // first one stored wins, and both are sessions of the same tab.
+        // Another call may have connected meanwhile, so the slot is read again
+        // with the same check: whatever it holds now must be a session of this
+        // tab, or the fresh one replaces it.
         let mut guard = slot.lock().await;
-        if let Some(session) = guard.as_ref() {
-            session.clone()
+        if let Some(session) = usable(guard.as_ref(), limits, tab) {
+            session
         } else {
             *guard = Some(fresh.clone());
             fresh

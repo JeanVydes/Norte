@@ -164,6 +164,10 @@ async fn read_loop(transport: Arc<dyn Transport>, lifecycle: Lifecycle) {
                 lifecycle.answer(&id, response.into_result());
             }
             Ok(Some(Message::Request(request))) => {
+                // The answer is written in a task of its own: a transport whose
+                // write waits on the same queue this loop reads from would
+                // otherwise deadlock, the loop waiting to write and nothing left
+                // to read. The loop goes on reading what the server sends.
                 tracing::debug!(method = %request.method, "mcp server request is not handled");
                 let error = RpcError::new(
                     METHOD_NOT_FOUND,
@@ -171,9 +175,12 @@ async fn read_loop(transport: Arc<dyn Transport>, lifecycle: Lifecycle) {
                     None,
                 );
                 let answer = Message::Response(Response::error(request.id.clone(), error));
-                if let Err(error) = transport.send(answer).await {
-                    tracing::debug!(%error, "failed to answer an mcp server request");
-                }
+                let transport = Arc::clone(&transport);
+                tokio::spawn(async move {
+                    if let Err(error) = transport.send(answer).await {
+                        tracing::debug!(%error, "failed to answer an mcp server request");
+                    }
+                });
             }
             Ok(Some(Message::Notification(notification))) => {
                 tracing::debug!(method = %notification.method, "mcp server notification");

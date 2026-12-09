@@ -92,12 +92,12 @@ impl OpenAiFiles {
     fn request(&self, method: HttpMethod, path: &str) -> Result<HttpRequest> {
         HttpRequest::on(&self.profile, method, path)
     }
-
     /// One provider file object, as the API reports it.
     ///
     /// Every field is read from the answer; none is filled in when the provider
-    /// stayed silent.
-    fn metadata_of(&self, value: &serde_json::Value) -> Result<FileMetadata> {
+    /// stayed silent. It is here, not in the adapter, so a completed upload reads
+    /// its file the same way a Files call does.
+    pub(super) fn metadata_of(&self, value: &serde_json::Value) -> Result<FileMetadata> {
         let id = value
             .get("id")
             .and_then(serde_json::Value::as_str)

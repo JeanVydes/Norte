@@ -156,7 +156,9 @@ impl HttpClient {
         path: &str,
         body: &Value,
     ) -> Result<SseStream> {
-        let request = HttpRequest::post_json(profile, path, body)?;
+        let mut request = HttpRequest::post_json(profile, path, body)?;
+        // The wire is asked for a stream, so the transport says it accepts one.
+        "text/event-stream".clone_into(&mut request.accept);
         let response = self.send(request).await?;
         Ok(guard_idle(
             crate::ported::decode_for(response, profile),
@@ -169,20 +171,25 @@ impl HttpTransport for HttpClient {
     /// Sends the whole request under this client's policy.
     ///
     /// The policy is the client's reason to exist, so the port path applies it
-    /// like the ad-hoc methods do: the request's own deadline bounds the whole
-    /// exchange, the policy's deadline bounds it when the caller named none, a
-    /// connection that never reached the provider is retried, and the response
-    /// body is guarded against a stalled provider.
+    /// like the ad-hoc methods do: the request's own deadline, or the policy's
+    /// when the caller named none, bounds the wait for the response head; the
+    /// body is guarded against a stalled provider; and a connection that never
+    /// reached the provider is retried with the policy's backoff.
     ///
-    /// It is one attempt of the framing itself: the body is a stream that can
-    /// be consumed once, so it is never re-sent after a failure that may already
-    /// have reached the provider.
+    /// Only that failure is retried. A body is a stream that can be consumed
+    /// once, so a request is never re-sent after a failure that may already
+    /// have reached the provider, and a provider's own error is returned as it
+    /// is, for the protocol above to interpret.
     fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
         Box::pin(async move {
             let timeout = request.timeout.or(self.policy.request_timeout);
             let transport =
                 crate::transports::native::NativeTransport::with_client(self.inner.clone());
-            let response = deadline(timeout, transport.send_once(request)).await?;
+            // The retry lives in the transport, where the builder can be cloned
+            // when the body allows it; this layer owns the deadline and the
+            // idle guard of the body.
+            let response =
+                deadline(timeout, transport.send_with_retry(request, &self.policy)).await?;
             let head = response.head;
             Ok(HttpResponse {
                 head,

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use norte_core::{Error, Result};
+use url::Url;
 
 use super::error::{BrowserErrorCode, tool_fail_code};
 
@@ -107,10 +108,9 @@ impl UrlPolicy {
     ///
     /// Returns a tool failure with the `url_policy` code for an invalid URL,
     /// a scheme outside the allowlist, or a host the policy excludes.
-    pub fn validate(&self, url: &str) -> Result<reqwest::Url> {
+    pub fn validate(&self, url: &str) -> Result<Url> {
         let reject = |reason: String| tool_fail_code(reason, BrowserErrorCode::UrlPolicy);
-        let parsed =
-            reqwest::Url::parse(url).map_err(|error| reject(format!("invalid URL: {error}")))?;
+        let parsed = Url::parse(url).map_err(|error| reject(format!("invalid URL: {error}")))?;
         if url == "about:blank" {
             return Ok(parsed);
         }
@@ -213,7 +213,7 @@ impl BrowserLimits {
     ///
     /// Returns a tool failure with the `url_policy` code when the URL is
     /// outside the policy.
-    pub fn validate_url(&self, url: &str) -> Result<reqwest::Url> {
+    pub fn validate_url(&self, url: &str) -> Result<Url> {
         self.url_policy.validate(url)
     }
 

@@ -4,6 +4,7 @@
 //! transport that never reaches the network, and the media parts the tests
 //! build from them.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::HttpMedia;
@@ -14,8 +15,6 @@ use norte_core::{
     FileMetadata, FileOperation, FilePage, FileUploadRequest, MediaFile, MediaKind, MediaPart,
     MediaSource, MimeType, ProviderFileRef, ProviderFiles, Result,
 };
-
-use super::*;
 
 #[derive(Default)]
 pub struct MemoryBlobs {
@@ -141,6 +140,48 @@ impl ProviderFiles for RecordingFiles {
         );
         self.requests.lock().expect("lock").push(request);
         Ok(FileMetadata::new(reference))
+    }
+
+    async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
+        Ok(FileMetadata::new(reference.clone()))
+    }
+
+    async fn list(&self, _request: FileListRequest) -> Result<FilePage> {
+        Ok(FilePage::default())
+    }
+
+    async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
+        Ok(FileDeleteResult::new(reference.clone(), true))
+    }
+}
+
+/// A port whose uploads expire, to check that the expiration is kept.
+pub struct ExpiringFiles {
+    pub expires_at: DateTime<Utc>,
+}
+
+#[async_trait::async_trait]
+impl ProviderFiles for ExpiringFiles {
+    fn capabilities(&self) -> &FileCapabilities {
+        static CAPABILITIES: std::sync::OnceLock<FileCapabilities> = std::sync::OnceLock::new();
+        CAPABILITIES.get_or_init(|| {
+            FileCapabilities::new()
+                .with_operation(FileOperation::Upload)
+                .with_operation(FileOperation::Download)
+        })
+    }
+
+    async fn download(&self, _reference: &ProviderFileRef) -> Result<FileDownload> {
+        Err(Error::Unsupported {
+            what: "download".to_owned(),
+            provider: provider(),
+        })
+    }
+
+    async fn upload(&self, _request: FileUploadRequest) -> Result<FileMetadata> {
+        let mut metadata = FileMetadata::new(ProviderFileRef::new(provider(), "uploaded"));
+        metadata.expires_at = Some(self.expires_at);
+        Ok(metadata)
     }
 
     async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {

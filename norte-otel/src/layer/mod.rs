@@ -10,27 +10,23 @@
 //! Telemetry never becomes a failure of inference: an exporter's error is not
 //! turned into a model error, and nothing here waits on one.
 
-use std::sync::Arc;
-
-use norte_core::{
-    Continuation, Layer, LayerContext, ModelRequest, ModelStream, Result,
-};
+use norte_core::{Continuation, Layer, LayerContext, ModelRequest, ModelStream, Result};
 use opentelemetry::trace::{SpanKind, Status, TraceContextExt, Tracer};
 use opentelemetry::{Context, KeyValue};
-use tracing::Level;
 
-use super::attributes::{
-    error_type, reasoning_attributes, request_attributes, response_attributes, span_name,
-    usage_attributes,
-};
-use crate::semconv::{ERROR_TYPE, SPAN_INFERENCE, gen_ai};
+use crate::semconv::{ERROR_TYPE, gen_ai};
 use crate::state::{Observation, Outcome};
 use crate::stream::InstrumentedStream;
 use crate::telemetry::Telemetry;
+use attributes::{
+    error_type, reasoning_attributes, request_attributes, response_attributes, span_name,
+};
 
 mod attributes;
 
-/// A layer that records one GenAI inference span and its metrics.
+pub(crate) use attributes::NORTE_PROVIDER;
+
+/// A layer that records one `GenAI` inference span and its metrics.
 ///
 /// It composes with any `LayerStack`: appending it outermost observes the
 /// whole logical call, retries of an inner layer included, while placing it
@@ -72,7 +68,7 @@ impl OtelLayer {
 
 #[async_trait::async_trait]
 impl Layer for OtelLayer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "otel"
     }
 
@@ -83,10 +79,7 @@ impl Layer for OtelLayer {
         next: &dyn Continuation,
     ) -> Result<ModelStream> {
         let mut attributes = request_attributes(&request, self.telemetry.config(), None);
-        attributes.push(KeyValue::new(
-            gen_ai::OPERATION_NAME,
-            self.operation,
-        ));
+        attributes.push(KeyValue::new(gen_ai::OPERATION_NAME, self.operation));
         if self.telemetry.config().session_id {
             attributes.push(KeyValue::new(
                 gen_ai::CONVERSATION_ID,
@@ -117,7 +110,7 @@ impl Layer for OtelLayer {
             Ok(stream) => stream,
             Err(error) => {
                 let kind = error_type(&error);
-                let mut span = span_context.span();
+                let span = span_context.span();
                 span.set_status(Status::error(kind.clone()));
                 span.set_attribute(KeyValue::new(ERROR_TYPE, kind.clone()));
                 span.end();
@@ -129,16 +122,15 @@ impl Layer for OtelLayer {
         let operation = self.operation;
         let observed = InstrumentedStream::new(
             stream,
-            move |observation: &mut Observation, item: &Result<norte_core::StreamEvent>| {
-                match item {
-                    Ok(event) => observation.event(event),
-                    Err(error) => {
-                        observation.finish(Outcome::Failed(error_type(error)));
-                    }
+            move |observation: &mut Observation, item: &Result<norte_core::StreamEvent>| match item
+            {
+                Ok(event) => observation.event(event),
+                Err(error) => {
+                    observation.finish(Outcome::Failed(error_type(error)));
                 }
             },
             move |observation: &Observation| {
-                let mut span = span_context.span();
+                let span = span_context.span();
                 for attribute in response_attributes(observation) {
                     span.set_attribute(attribute);
                 }
@@ -165,6 +157,3 @@ impl OtelLayer {
             .record(&self.telemetry, observation, self.operation);
     }
 }
-
-/// Keeps the `tracing` level named for the crate's logging policy.
-type _Level = Level;

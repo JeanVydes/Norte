@@ -9,105 +9,80 @@
 //! what the request asked for, including the disabled state, and `automatic`
 //! writes nothing at all, because the model is the one deciding then.
 
-use norte_core::ReasoningRequest;
-use norte_http::{FieldValue, ThinkingControl};
-use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
-/// What a control does to the body.
-pub(super) enum Effect {
-    /// The control is the only field this wire reads: the effort is removed.
-    Replaces,
-    /// The control is written beside the effort, which stays.
-    Adds,
+use norte_core::ReasoningRequest;
+use norte_http::{FieldValue, Quirk, Quirks, ThinkingControl};
+use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(in crate::chat) enum Thinking {
+    Budget { thinking: Budget },
+    Object { reasoning: Toggle },
+    Split { reasoning_split: bool },
+    Named(BTreeMap<String, FieldValue>),
 }
 
-/// Applies `control` for `reasoning`, and says what it did to the effort.
-pub(super) fn apply(
-    control: &ThinkingControl,
-    reasoning: ReasoningRequest,
-    body: &mut Map<String, Value>,
-) -> Effect {
-    // `Automatic` means the model decides: writing a control would decide for
-    // it, so every variant leaves the body alone.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub(in crate::chat) enum Budget {
+    Enabled { budget_tokens: u32 },
+}
+#[derive(Clone, Debug, Serialize)]
+pub(in crate::chat) struct Toggle {
+    enabled: bool,
+}
+
+pub(super) fn projection(quirks: &Quirks, reasoning: ReasoningRequest) -> (Option<Thinking>, bool) {
+    let Some(control) = quirks.iter().find_map(|q| match q {
+        Quirk::ThinkingControl(c) => Some(c),
+        _ => None,
+    }) else {
+        return (None, false);
+    };
     if reasoning == ReasoningRequest::Automatic {
-        return match control {
-            ThinkingControl::Field {
-                replaces_effort: false,
-                ..
-            }
-            | ThinkingControl::ReasoningObject
-            | ThinkingControl::ReasoningSplit
-            | ThinkingControl::Budget => Effect::Adds,
-            ThinkingControl::None | ThinkingControl::Field { .. } => Effect::Replaces,
-        };
+        return (None, false);
     }
+    let on = reasoning != ReasoningRequest::Disabled;
     match control {
-        ThinkingControl::None => Effect::Replaces,
+        ThinkingControl::None => (None, true),
         ThinkingControl::Budget => {
-            // The object is the budget itself, so no budget means no thinking:
-            // a zero budget is the wire's own disabled state, not an omission
-            // that would let the model choose. An effort has no budget to write,
-            // and the adapter refuses that combination before reaching here
-            // (`request_body_with_quirks`), so it is not silently downgraded.
-            let budget = match reasoning {
-                ReasoningRequest::Budget(budget) => i64::from(budget),
+            let n = match reasoning {
+                ReasoningRequest::Budget(n) => n,
                 ReasoningRequest::Disabled => 0,
-                _ => return Effect::Replaces,
+                _ => return (None, true),
             };
-            body.insert(
-                "thinking".to_owned(),
-                serde_json::json!({ "type": "enabled", "budget_tokens": budget }),
-            );
-            Effect::Replaces
+            (
+                Some(Thinking::Budget {
+                    thinking: Budget::Enabled { budget_tokens: n },
+                }),
+                true,
+            )
         }
-        ThinkingControl::ReasoningObject => {
-            body.insert(
-                "reasoning".to_owned(),
-                serde_json::json!({ "enabled": !matches!(reasoning, ReasoningRequest::Disabled) }),
-            );
-            Effect::Adds
-        }
-        ThinkingControl::ReasoningSplit => {
-            body.insert(
-                "reasoning_split".to_owned(),
-                Value::Bool(!matches!(reasoning, ReasoningRequest::Disabled)),
-            );
-            Effect::Adds
-        }
+        ThinkingControl::ReasoningObject => (
+            Some(Thinking::Object {
+                reasoning: Toggle { enabled: on },
+            }),
+            false,
+        ),
+        ThinkingControl::ReasoningSplit => (
+            Some(Thinking::Split {
+                reasoning_split: on,
+            }),
+            false,
+        ),
         ThinkingControl::Field {
             name,
             enabled,
             disabled,
             replaces_effort,
         } => {
-            let value = match reasoning {
-                ReasoningRequest::Disabled => disabled.as_ref(),
-                _ => Some(enabled),
-            };
-            match value {
-                Some(value) => {
-                    body.insert(name.clone(), json_of(value));
-                }
-                // A wire with no disabled value turns thinking off by leaving
-                // the field out.
-                None => {
-                    body.remove(name);
-                }
-            }
-            if *replaces_effort {
-                Effect::Replaces
-            } else {
-                Effect::Adds
-            }
+            let value = if on { Some(enabled) } else { disabled.as_ref() };
+            (
+                value.map(|v| Thinking::Named(BTreeMap::from([(name.clone(), v.clone())]))),
+                *replaces_effort,
+            )
         }
-    }
-}
-
-/// The JSON a typed field value is.
-fn json_of(value: &FieldValue) -> Value {
-    match value {
-        FieldValue::Text(text) => Value::String(text.clone()),
-        FieldValue::Flag(flag) => Value::Bool(*flag),
-        FieldValue::Count(count) => Value::from(*count),
     }
 }

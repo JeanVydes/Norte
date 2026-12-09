@@ -55,7 +55,7 @@ impl Model for OpenAiChat {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
-        let body = self.request_body(&request)?;
+        let body = self.prepare(&request, self.profile.quirks(), request::Mode::Stream)?;
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::Inference)?;
@@ -126,13 +126,40 @@ impl WireAdapter for OpenAiChat {
 
     /// The exact JSON body for `request`, with `quirks` applied as if the
     /// profile declared them: what makes a wire's fields follow a quirk is the
-    /// wire's own decision, in `request::build`.
+    /// wire's own decision, in `request::prepare`.
     ///
     /// # Errors
     ///
     /// Returns a codec error when a part cannot be expressed on this wire, or a
     /// capability error when a field the quirks forbid was requested.
     fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
+        Ok(serde_json::to_value(self.prepare(
+            request,
+            quirks,
+            request::Mode::Stream,
+        )?)?)
+    }
+
+    fn continuity(&self) -> &dyn ContinuityAdapter {
+        &self.continuity
+    }
+
+    fn decode_stream(&self, sse: SseStream) -> ModelStream {
+        stream::map(sse, self.continuity.clone(), self.profile.quirks())
+    }
+}
+
+impl OpenAiChat {
+    pub(crate) fn batch_request(&self, request: &ModelRequest) -> Result<impl serde::Serialize> {
+        self.prepare(request, self.profile.quirks(), request::Mode::Batch)
+    }
+
+    fn prepare(
+        &self,
+        request: &ModelRequest,
+        quirks: &Quirks,
+        mode: request::Mode,
+    ) -> Result<crate::request_extensions::Body<types::ChatBody>> {
         self.capabilities.check_request(&self.reference, request)?;
         // A budget is a capability of the wire only when it has a field for it:
         // the thinking control is that field, so a wire without it refuses.
@@ -173,14 +200,6 @@ impl WireAdapter for OpenAiChat {
         } else {
             request
         };
-        request::build(&self.reference, &self.continuity, quirks, request)
-    }
-
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
-    }
-
-    fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone(), self.profile.quirks())
+        request::prepare(&self.reference, &self.continuity, quirks, request, mode)
     }
 }

@@ -1,5 +1,6 @@
 //! Gemini Developer API batch operations (not Vertex AI jobs).
 //! Configure `BatchSubmit` for model-scoped submission, `BatchJobs` for lookup and cancellation, and `BatchList` for pagination. Returned resource names identify jobs; they never supply an authenticated URL.
+mod delivery;
 mod dto;
 mod results;
 use crate::generate::output::Generated;
@@ -8,7 +9,7 @@ mod submit;
 use crate::generate::GeminiGenerate;
 use norte_core::{
     Error, ProviderFileRef, Result,
-    batch::{BatchCounts, BatchItem, BatchJob, BatchPage, ItemId, ItemResult, NativeBatch},
+    batch::{BatchCounts, BatchItem, BatchJob, BatchPage, ItemResult, NativeBatch},
     operation::{InferenceOperation, JobPhase, JobRef},
 };
 use norte_http::{
@@ -16,8 +17,6 @@ use norte_http::{
     ported::{check_status, read_dto},
 };
 pub use results::decode_record;
-
-use std::collections::BTreeSet;
 
 /// Input union supported by `models.batchGenerateContent`.
 pub enum GeminiBatchInput {
@@ -179,24 +178,15 @@ impl GeminiBatch {
     ///
     /// Rejects malformed records or duplicate IDs; does not treat a failed item as success.
     pub async fn inline_results(&self, job: &JobRef) -> Result<Option<Vec<ItemResult<Generated>>>> {
-        let operation = self.operation(job).await?;
-        let Some(items) = operation.response.and_then(|r| r.inlined_responses) else {
-            return Ok(None);
-        };
-        let mut seen = BTreeSet::new();
-        items
-            .inlined_responses
-            .into_iter()
-            .map(|row| {
-                let id = ItemId::new(row.metadata.key)?;
-                if !seen.insert(id.clone()) {
-                    return Err(Error::Codec("duplicate batch result id".into()));
-                }
-                let outcome = row.outcome.decode()?;
-                Ok(ItemResult { id, outcome })
-            })
-            .collect::<Result<Vec<_>>>()
-            .map(Some)
+        use futures_util::TryStreamExt as _;
+        use norte_core::batch::{BatchDelivery, BatchResults, ResultLimits};
+        match self
+            .open_results(job.clone(), ResultLimits::default())
+            .await?
+        {
+            BatchDelivery::Items(items) => items.try_collect().await.map(Some),
+            BatchDelivery::Snapshot(_) => Ok(None),
+        }
     }
 }
 

@@ -2,7 +2,8 @@
 use super::framing as codec;
 use crate::{Endpoint, HttpMethod, HttpRequest, VendorProfile, duplex::NativeSocket};
 use norte_core::realtime::{
-    RealtimeCommand, RealtimeConfig, RealtimeFrame, RealtimeSender, RealtimeSession, TurnDetection,
+    DetailedRealtimeFrame, RealtimeCommand, RealtimeConfig, RealtimeFrame, RealtimeSender,
+    RealtimeSession, TurnDetection,
 };
 use norte_core::{Cancellation, Error, ModelRef, Result};
 use std::{sync::Arc, time::Duration};
@@ -148,7 +149,7 @@ async fn ack(
     stage: codec::HandshakeStage,
     model: &ModelRef,
     scope: Option<&str>,
-) -> Result<RealtimeFrame> {
+) -> Result<DetailedRealtimeFrame> {
     let msg = socket
         .receive()
         .await?
@@ -188,17 +189,13 @@ impl RealtimeSender for Sender {
     }
 }
 struct Owner {
-    negotiated: Option<RealtimeFrame>,
+    negotiated: Option<DetailedRealtimeFrame>,
     sender: Arc<Sender>,
-    events: mpsc::Receiver<RealtimeFrame>,
+    events: mpsc::Receiver<DetailedRealtimeFrame>,
     worker: Option<JoinHandle<Result<()>>>,
 }
-#[async_trait::async_trait]
-impl RealtimeSession for Owner {
-    fn sender(&self) -> Arc<dyn RealtimeSender> {
-        self.sender.clone()
-    }
-    async fn receive(&mut self) -> Result<Option<RealtimeFrame>> {
+impl Owner {
+    async fn next_frame(&mut self) -> Result<Option<DetailedRealtimeFrame>> {
         if let Some(frame) = self.negotiated.take() {
             return Ok(Some(frame));
         }
@@ -211,6 +208,21 @@ impl RealtimeSession for Owner {
             result.map_err(|_| Error::Other("realtime worker stopped unexpectedly".into()))??;
         }
         Ok(None)
+    }
+}
+#[async_trait::async_trait]
+impl RealtimeSession for Owner {
+    fn sender(&self) -> Arc<dyn RealtimeSender> {
+        self.sender.clone()
+    }
+    async fn receive(&mut self) -> Result<Option<RealtimeFrame>> {
+        Ok(self
+            .next_frame()
+            .await?
+            .map(DetailedRealtimeFrame::into_frame))
+    }
+    async fn receive_detailed(&mut self) -> Result<Option<DetailedRealtimeFrame>> {
+        self.next_frame().await
     }
     async fn shutdown(&mut self) {
         self.sender.stop.cancel();

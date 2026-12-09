@@ -1,5 +1,7 @@
 //! Native asynchronous batch inference. Submission is a non-idempotent remote
 //! effect; dropping a caller's future does not cancel an accepted job.
+mod results;
+pub use results::{BatchDelivery, BatchResults, JsonlResults};
 mod control;
 pub use control::{BatchControl, BoundBatch, bind_batch_input};
 mod stream;
@@ -95,11 +97,11 @@ pub trait NativeBatch: Send + Sync {
 }
 
 /// One structured input paired with its caller's correlation key.
-pub struct BatchItem {
+pub struct BatchItem<R = crate::ModelRequest> {
     /// Key echoed by the provider, independent of result ordering.
     pub id: ItemId,
-    /// Neutral generation request, encoded by the selected protocol adapter.
-    pub request: crate::ModelRequest,
+    /// Typed operation input, encoded by the selected protocol adapter.
+    pub request: R,
 }
 
 /// A correlated item; a successful job can still contain failed items.

@@ -106,3 +106,6 @@ async fn one_caller_generates_an_image_on_json_and_multipart_wires() -> Result<(
     assert!(b.one().body_text().contains("name=\"prompt\""));
     Ok(())
 }
+
+#[path = "injected_ports/batch_results.rs"]
+mod batch_results;

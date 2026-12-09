@@ -6,10 +6,13 @@
 //! [`norte_core::Capabilities`]. Two authentications are presets of their own, because a
 //! Bedrock API key and AWS credentials are different values, not a flag.
 
-use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
+use norte_core::{
+    Capabilities, ModelRef, ProviderId, Result, WireFamily, operation::InferenceOperation as Op,
+};
 use norte_http::{
     AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Endpoint, Endpoints, VendorProfile,
     WireAdapter,
+    vendor::{PresetRoute, WirePreset},
 };
 
 use crate::WIRE_CONVERSE;
@@ -31,6 +34,26 @@ const CONVERSE_STREAM: &str = "model/{model}/converse-stream";
 /// The path of the blocking `Converse` call.
 const CONVERSE: &str = "model/{model}/converse";
 
+const RUNTIME: &[PresetRoute<'static>] = &[
+    PresetRoute::new(Endpoint::Inference, CONVERSE_STREAM, Some(Op::Generation)),
+    PresetRoute::new(Endpoint::InferenceBlocking, CONVERSE, Some(Op::Generation)),
+    PresetRoute::new(
+        Endpoint::CountTokens,
+        "model/{model}/count-tokens",
+        Some(Op::CountTokens),
+    ),
+];
+const INVOCATIONS: &str = "model-invocation-job";
+const CONTROL: &[PresetRoute<'static>] = &[
+    PresetRoute::new(Endpoint::BatchSubmit, INVOCATIONS, Some(Op::Batch)),
+    PresetRoute::new(Endpoint::BatchJobs, INVOCATIONS, Some(Op::Batch)),
+    PresetRoute::new(
+        Endpoint::BatchList,
+        "model-invocation-jobs",
+        Some(Op::Batch),
+    ),
+];
+
 /// The region's endpoint.
 #[must_use]
 pub fn bedrock_base_url(region: &str) -> String {
@@ -42,25 +65,54 @@ pub fn bedrock_base_url(region: &str) -> String {
 /// # Errors
 /// Rejects invalid region labels and origins.
 pub fn bedrock_batch_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
+    Ok(control(region)?.profile(auth))
+}
+
+fn regional(
+    region: &str,
+    family: &str,
+    base: &str,
+    routes: &'static [PresetRoute<'static>],
+) -> Result<WirePreset<'static>> {
     if region.is_empty()
         || !region
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         return Err(norte_core::Error::InvalidInput(
-            "invalid Bedrock control-plane region".into(),
+            "invalid Bedrock region label".into(),
         ));
     }
-    Ok(VendorProfile::new(
+    WirePreset::new(
         ProviderId::new(BEDROCK_PROVIDER)?,
-        WireFamily::new("bedrock-batch")?,
-        &format!("https://bedrock.{region}.amazonaws.com"),
-    )?
-    .with_endpoint(Endpoint::BatchSubmit, "model-invocation-job")
-    .with_endpoint(Endpoint::BatchJobs, "model-invocation-job")
-    .with_endpoint(Endpoint::BatchList, "model-invocation-jobs")
-    .with_auth(auth))
+        WireFamily::new(family)?,
+        base,
+        routes,
+    )
 }
+
+fn runtime(region: &str) -> Result<WirePreset<'static>> {
+    regional(region, WIRE_CONVERSE, &bedrock_base_url(region), RUNTIME)
+}
+
+fn control(region: &str) -> Result<WirePreset<'static>> {
+    regional(
+        region,
+        "bedrock-batch",
+        &format!("https://bedrock.{region}.amazonaws.com"),
+        CONTROL,
+    )
+}
+
+/// Inspect the regional runtime and control-plane surfaces without loading credentials.
+/// Each surface binds its own authentication on demand; neither is a model capability.
+///
+/// # Errors
+/// Rejects invalid region labels or service origins.
+pub fn bedrock_presets(region: &str) -> Result<[WirePreset<'static>; 2]> {
+    Ok([runtime(region)?, control(region)?])
+}
+
 /// The profile of `Converse` for `region`, authenticated with `auth`.
 ///
 /// # Errors
@@ -68,12 +120,7 @@ pub fn bedrock_batch_profile_with(region: &str, auth: AuthScheme) -> Result<Vend
 /// Returns an error when the provider id, the wire family or the base `URL` is
 /// invalid.
 pub fn bedrock_converse_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
-    let profile = VendorProfile::new(
-        ProviderId::new(BEDROCK_PROVIDER)?,
-        WireFamily::new(WIRE_CONVERSE)?,
-        &bedrock_base_url(region),
-    )?;
-    Ok(profile.with_endpoints(bedrock_endpoints()).with_auth(auth))
+    Ok(runtime(region)?.profile(auth))
 }
 
 /// The profile of `Converse` for `region`, signed with AWS credentials.
@@ -129,14 +176,10 @@ pub fn bedrock_converse(
 /// own.
 #[must_use]
 pub fn bedrock_endpoints() -> Endpoints {
-    [
-        (Endpoint::Inference, CONVERSE_STREAM),
-        (Endpoint::InferenceBlocking, CONVERSE),
-        (Endpoint::CountTokens, "model/{model}/count-tokens"),
-    ]
-    .into_iter()
-    .map(|(endpoint, path)| (endpoint, path.to_owned()))
-    .collect()
+    RUNTIME
+        .iter()
+        .map(|r| (r.endpoint, r.path.to_owned()))
+        .collect()
 }
 
 #[cfg(test)]

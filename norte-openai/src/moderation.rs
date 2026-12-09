@@ -1,6 +1,7 @@
 //! Native moderation for the configured model.
 use norte_core::domain::media::UrlSource;
 mod codec;
+use crate::assessment_rows::Request;
 use codec::assess;
 use norte_core::{Error, moderation::ModerationPart};
 use norte_core::{
@@ -47,6 +48,32 @@ impl OpenAiModerator {
         })?;
         Ok(Self(binding, images))
     }
+    pub(crate) fn batch_request(
+        &self,
+        req: ModerationInput,
+        limit: usize,
+    ) -> Result<impl Serialize + '_> {
+        let (body, _) = self.prepare(req, limit)?;
+        // Keep the bound configured for the online moderation surface even if
+        // the caller's aggregate batch budget is larger.
+        let bounded = norte_core::batch::BatchBody::new(self.0.byte_limit());
+        bounded.check_item(&body)?;
+        Ok(body)
+    }
+
+    fn prepare(&self, req: ModerationInput, limit: usize) -> Result<(Request<'_, Input>, usize)> {
+        if !self.1 && matches!(req, ModerationInput::Multimodal(_)) {
+            return Err(self.0.unsupported("multimodal moderation"));
+        }
+        let (input, n) = multimodal_input(&self.0, req, limit.min(self.0.byte_limit()))?;
+        Ok((
+            Request {
+                model: self.0.reference().model.as_str(),
+                input,
+            },
+            n,
+        ))
+    }
 }
 #[async_trait::async_trait]
 impl Moderator for OpenAiModerator {
@@ -54,29 +81,35 @@ impl Moderator for OpenAiModerator {
         self.0.reference()
     }
     async fn moderate(&self, req: ModerationInput) -> Result<ModerationResponse> {
-        if !self.1 && matches!(req, ModerationInput::Multimodal(_)) {
-            return Err(self.0.unsupported("multimodal moderation"));
-        }
-        let (ep, input, n) = multimodal_input(&self.0, req)?;
-        assess(&self.0, ep, input, n).await
+        let (body, n) = self.prepare(req, self.0.byte_limit())?;
+        assess(&self.0, Endpoint::Moderation, &body, n).await
     }
 }
 fn multimodal_input(
     binding: &JsonBinding,
     req: ModerationInput,
-) -> Result<(Endpoint, Input, usize)> {
+    limit: usize,
+) -> Result<(Input, usize)> {
     match req {
         ModerationInput::Chats(_) => Err(binding.unsupported("chat moderation")),
         ModerationInput::Texts(values) => {
-            binding.bound(norte_core::assessment::text_sample_bytes(&values)?)?;
+            norte_http::ported::binding::bound(
+                norte_core::assessment::text_sample_bytes(&values)?,
+                limit,
+            )?;
             let n = values.len();
-            Ok((Endpoint::Moderation, Input::Texts(values), n))
+            Ok((Input::Texts(values), n))
         }
         ModerationInput::Multimodal(parts) => {
             if parts.is_empty() {
                 return Err(Error::InvalidInput("empty moderation evidence".into()));
             }
-            let mut size = parts.len();
+            // Reserve the part of the binding budget not available to this manifest.
+            let mut size = binding
+                .byte_limit()
+                .saturating_sub(limit)
+                .saturating_add(parts.len());
+            binding.bound(size)?;
             let mut values = Vec::new();
             for part in parts {
                 let encoded = match part {
@@ -98,7 +131,7 @@ fn multimodal_input(
                 };
                 values.push(encoded);
             }
-            Ok((Endpoint::Moderation, Input::Parts(values), 1))
+            Ok((Input::Parts(values), 1))
         }
     }
 }

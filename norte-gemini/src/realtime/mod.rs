@@ -4,7 +4,9 @@ mod receive;
 mod transmit;
 use norte_core::{
     ModelRef, Result,
-    realtime::{RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame, TurnDetection},
+    realtime::{
+        DetailedRealtimeFrame, RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame, TurnDetection,
+    },
 };
 /// Bidirectional content wire accepting setup, serverContent and toolResponse.
 pub struct BidiContent;
@@ -17,6 +19,15 @@ impl SocketProtocol for BidiContent {
         receive::acknowledged(v)
     }
     fn frame(&self, v: &str, model: &ModelRef, scope: Option<&str>) -> Result<RealtimeFrame> {
+        self.frame_detailed(v, model, scope)
+            .map(DetailedRealtimeFrame::into_frame)
+    }
+    fn frame_detailed(
+        &self,
+        v: &str,
+        model: &ModelRef,
+        scope: Option<&str>,
+    ) -> Result<DetailedRealtimeFrame> {
         receive::gemini(v, model, scope)
     }
     fn setup(&self, model: &ModelRef, config: &RealtimeConfig, max: usize) -> Result<String> {

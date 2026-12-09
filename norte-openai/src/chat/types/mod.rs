@@ -33,7 +33,8 @@ pub(crate) use messages::{
 pub(crate) struct ChatBody {
     pub model: String,
     pub messages: Vec<Message>,
-    pub stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_options: Option<StreamOptions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -44,6 +45,8 @@ pub(crate) struct ChatBody {
     pub parallel_tool_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<Effort>,
+    #[serde(flatten)]
+    pub thinking: Option<super::request::Thinking>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_format: Option<ResponseFormat>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]

@@ -114,6 +114,37 @@ async fn openai_uses_a_real_duplex_session_and_wakes_retained_senders() -> Resul
     Ok(())
 }
 #[tokio::test]
+async fn audio_session_does_not_infer_openai_output_format() -> Result<()> {
+    let (listener, profile, model) = fixture().await?;
+    let task = tokio::spawn(async move {
+        let mut s = peer(listener).await?;
+        init(&mut s).await?;
+        assert_eq!(read(&mut s).await?["type"], "response.create");
+        send(
+            &mut s,
+            json!({"type":"response.output_audio.delta","delta":"AgM="}),
+        )
+        .await?;
+        s.close(None).await.map_err(|e| Error::Other(e.to_string()))
+    });
+    let mut session = SocketConnector::new(
+        norte::openai::realtime::SessionEvents,
+        profile,
+        model,
+        SessionLimits::default(),
+    )
+    .open(&RealtimeConfig::new(LiveOutput::Audio))
+    .await?;
+    let _ = session.receive().await?;
+    session.sender().try_send(Cmd::Respond)?;
+    let audio = session.receive_detailed().await?.expect("provider audio");
+    assert!(matches!(audio.frame().events.as_slice(), [Event::Audio(bytes)] if bytes == &[2,3]));
+    assert!(audio.audio_format(0).is_none());
+    assert!(session.receive().await?.is_none());
+    task.await.expect("fixture peer")?;
+    Ok(())
+}
+#[tokio::test]
 async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()> {
     let (listener, profile, model) = fixture().await?;
     let peer = tokio::spawn(async move {
@@ -129,7 +160,7 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
             audio["realtimeInput"]["audio"]["mimeType"],
             "audio/pcm;rate=16000"
         );
-        send(&mut s,json!({"serverContent":{"modelTurn":{"parts":[{"thought":true,"text":"internal annotation"},{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAE="}}]},"turnComplete":true},"usageMetadata":{"promptTokenCount":2,"responseTokenCount":1}})).await.expect("fixture peer");
+        send(&mut s,json!({"serverContent":{"modelTurn":{"parts":[{"thought":true,"text":"internal annotation"},{"inlineData":{"mimeType":"Audio/PCM; vendor=1; RATE = 24000","data":"AAE="}},{"inlineData":{"mimeType":"audio/pcm;rate=16000","data":"AgM="}},{"inlineData":{"mimeType":"audio/pcm;rate=32000;rate=16000","data":"BAU="}}]},"turnComplete":true},"usageMetadata":{"promptTokenCount":2,"responseTokenCount":1}})).await.expect("fixture peer");
         send(
             &mut s,
             json!({"sessionResumptionUpdate":{"resumable":true,"newHandle":"next"}}),
@@ -159,7 +190,35 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
         pcm: vec![0, 1],
         rate: 16000,
     })?;
-    let frame = session.receive().await?.expect("turn");
+    let observed = session.receive_detailed().await?.expect("turn");
+    let chunks: Vec<_> = observed
+        .frame()
+        .events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| {
+            if let Event::Audio(bytes) = event {
+                let format = observed.audio_format(index).expect("inline audio format");
+                Some((
+                    bytes.as_slice(),
+                    format.mime().as_str(),
+                    format.sample_rate_hz().map(std::num::NonZeroU32::get),
+                ))
+            } else {
+                assert!(observed.audio_format(index).is_none());
+                None
+            }
+        })
+        .collect();
+    assert_eq!(
+        chunks,
+        [
+            (&[0, 1][..], "Audio/PCM", Some(24000)),
+            (&[2, 3][..], "audio/pcm", Some(16000)),
+            (&[4, 5][..], "audio/pcm", None)
+        ]
+    );
+    let frame = observed.into_frame();
     assert!(!frame.events.iter().any(|e| matches!(e, Event::Text(_))));
     assert!(
         frame
@@ -220,81 +279,8 @@ async fn queue_overflow_is_reported_once_and_close_releases_all_handles() -> Res
     Ok(())
 }
 
-#[test]
-fn codec_keeps_unknown_events_but_rejects_malformed_recognized_fields() -> Result<()> {
-    use norte::http::duplex::session::SocketProtocol;
-    let model = ModelRef::new("fixture".parse()?, "host-selected".parse()?);
-    let wire = norte::openai::realtime::SessionEvents;
-    let unknown = r#"{"type":"future.signal","response":{"id":"r7"},"event_id":"e4","vendor":{"flag":false}}"#;
-    let event = wire.frame(unknown, &model, None)?;
-    assert_eq!(event.response_id.as_deref(), Some("r7"));
-    assert_eq!(event.event_id.as_deref(), Some("e4"));
-    assert!(
-        matches!(event.events.as_slice(),[Event::Native(raw)] if raw==&serde_json::from_str::<Value>(unknown)?)
-    );
-    for malformed in [
-        r#"{"type":"response.output_text.delta","delta":8}"#,
-        r#"{"type":"response.done","response":{"status":"completed","usage":{"input_tokens":"8"}}}"#,
-        r#"{"type":"response.output_item.done","item":{"type":"function_call","status":"completed","arguments":"{}"}}"#,
-    ] {
-        assert!(wire.frame(malformed, &model, None).is_err(), "{malformed}");
-    }
-    let live = norte::gemini::realtime::BidiContent;
-    assert!(!live.acknowledged(
-        r#"{"setupComplete":[]}"#,
-        norte::http::duplex::session::framing::HandshakeStage::Configured
-    ));
-    assert!(
-        live.frame(
-            r#"{"serverContent":{"modelTurn":{"parts":"bad"}}}"#,
-            &model,
-            None
-        )
-        .is_err()
-    );
-    let raw = r#"{"serverContent":{"modelTurn":{"role":"model","parts":[{"text":"done"}]}},"usageMetadata":{"promptTokenCount":0,"billable":4}}"#;
-    let event = live.frame(raw, &model, None)?;
-    assert!(
-        event
-            .events
-            .iter()
-            .any(|e| matches!(e,Event::Text(s) if s=="done"))
-    );
-    assert!(event.events.iter().any(|e| matches!(e,Event::Usage(u) if u.input_tokens==Some(0)&&u.vendor.get("billable")==Some(&json!(4)))));
-    assert!(
-        event
-            .events
-            .iter()
-            .any(|e| matches!(e,Event::Native(n) if n.get("serverContent").is_some()))
-    );
-    Ok(())
-}
+#[path = "realtime_wires/codec.rs"]
+mod codec;
 
-#[test]
-fn both_typed_setups_preserve_manual_speech_configuration_and_size_limits() -> Result<()> {
-    use norte::http::duplex::session::SocketProtocol;
-    use norte::realtime::TurnDetection;
-    let model = ModelRef::new("fixture".parse()?, "future-model".parse()?);
-    let mut cfg = RealtimeConfig::new(LiveOutput::Audio);
-    cfg.detection = TurnDetection::Manual;
-    cfg.voice = Some("provider-selected-voice".into());
-    cfg.instructions = Some("Read quietly".into());
-    let open = norte::openai::realtime::SessionEvents;
-    let body: Value = serde_json::from_str(&open.setup(&model, &cfg, 8192)?)?;
-    assert_eq!(
-        body["session"]["audio"],
-        json!({"input":{"turn_detection":null},"output":{"voice":"provider-selected-voice"}})
-    );
-    let live = norte::gemini::realtime::BidiContent;
-    let body: Value = serde_json::from_str(&live.setup(&model, &cfg, 8192)?)?;
-    assert_eq!(
-        body["setup"]["generationConfig"],
-        json!({"responseModalities":["AUDIO"],"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"provider-selected-voice"}}}})
-    );
-    assert_eq!(
-        body["setup"]["realtimeInputConfig"]["automaticActivityDetection"]["disabled"],
-        true
-    );
-    assert!(open.setup(&model, &cfg, 16).is_err() && live.setup(&model, &cfg, 16).is_err());
-    Ok(())
-}
+#[path = "realtime_wires/legacy.rs"]
+mod legacy;

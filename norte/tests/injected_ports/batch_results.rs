@@ -1,0 +1,173 @@
+//! One application-side consumer for native streams, inline jobs, and authorized file bodies.
+use futures_util::TryStreamExt;
+use norte::{
+    Capabilities, Error, ModelRef, ProviderFileRef, ProviderFiles, Result,
+    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_profile},
+    batch::{
+        BatchDelivery, BatchItem, BatchResults, ItemOutcome, ItemResult, JsonlResults,
+        ResultLimits, bind_batch_input,
+    },
+    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_profile},
+    http::{HttpClient, WireAdapter},
+    openai::{batch::decode_record, files::OpenAiFiles, presets::openai_responses_profile},
+    operation::{InferenceOperation, JobPhase, JobRef},
+    testing::files_server::{Answer, Server},
+};
+use std::sync::Arc;
+
+async fn consume<S: Send, T: Send>(
+    port: &dyn BatchResults<Source = S, Output = T>,
+    source: S,
+    limits: ResultLimits,
+) -> Result<Option<Vec<ItemResult<T>>>> {
+    match port.open_results(source, limits).await? {
+        BatchDelivery::Items(items) => items.try_collect().await.map(Some),
+        BatchDelivery::Snapshot(_) => Ok(None),
+    }
+}
+
+fn reference(model: &ModelRef, id: &str) -> Result<JobRef> {
+    JobRef::new(
+        InferenceOperation::Batch,
+        model.provider.clone(),
+        Some("space".into()),
+        id,
+    )
+}
+
+#[derive(serde::Deserialize)]
+struct Completion {
+    id: String,
+}
+
+#[tokio::test]
+async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> Result<()> {
+    let model: ModelRef = "host/my-model".parse()?;
+    let messages = Server::start(vec![Answer::bytes(include_bytes!(
+        "../../../norte-anthropic/fixtures/message-batch-success.jsonl"
+    ))]);
+    let mut profile = anthropic_profile("fixture")?;
+    profile.provider = model.provider.clone();
+    profile.base_url = messages.base.parse().expect("loopback");
+    let model_port = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
+    let native = AnthropicBatch::new(model_port, Some("space".into()));
+    // Submission-input adaptation must not erase the independent result port.
+    let native = bind_batch_input(native, Ok::<Vec<BatchItem>, Error>);
+    let rows = consume(&native, reference(&model, "m1")?, ResultLimits::default())
+        .await?
+        .expect("native message results");
+    assert!(matches!(&rows[0].outcome,ItemOutcome::Succeeded(r) if r.message.text()=="answer"));
+    assert_eq!(messages.one().path(), "/messages/batches/m1/results");
+
+    let files = Server::start(vec![Answer::bytes(
+        br#"{"custom_id":"c","response":{"status_code":200,"body":{"id":"answer1"}}}
+{"custom_id":"bad","error":{"code":"rejected","message":"invalid row"}}"#,
+    )]);
+    let mut profile = openai_responses_profile("fixture")?;
+    profile.provider = model.provider.clone();
+    profile.base_url = files.base.parse().expect("loopback");
+    let port = OpenAiFiles::new(profile, Arc::new(HttpClient::new()?)).with_scope("space");
+    let file = ProviderFileRef::new(model.provider.clone(), "file-1");
+    assert!(matches!(
+        port.download(&file).await,
+        Err(Error::ProviderFileUnavailable { .. })
+    ));
+    let body = port.download(&file.with_scope("space")).await?.body;
+    let rows = consume(
+        &JsonlResults::new(decode_record::<Completion>),
+        body,
+        ResultLimits::default(),
+    )
+    .await?
+    .expect("authorized body");
+    assert!(matches!(&rows[0].outcome,ItemOutcome::Succeeded(r) if r.id=="answer1"));
+    assert!(matches!(&rows[1].outcome,ItemOutcome::Failed{code,..} if code=="rejected"));
+    assert_eq!(files.one().path(), "/files/file-1/content");
+    Ok(())
+}
+
+fn inline(rows: &str) -> Answer {
+    Answer::json(&format!(
+        r#"{{"name":"batches/1","metadata":{{"state":"BATCH_STATE_SUCCEEDED"}},"response":{{"inlinedResponses":{{"inlinedResponses":[{rows}]}}}}}}"#
+    ))
+}
+#[tokio::test]
+async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()> {
+    const ROW: &str =
+        r#"{"metadata":{"key":"r"},"response":{"responseId":"answer1","candidates":[]}}"#;
+    let server = Server::start(vec![
+        inline(ROW),
+        inline(""),
+        inline(ROW),
+        inline(ROW),
+        Answer::json(r#"{"name":"batches/1","metadata":{"state":"BATCH_STATE_RUNNING"}}"#),
+        Answer::json(
+            r#"{"name":"batches/1","metadata":{"state":"BATCH_STATE_SUCCEEDED"},"response":{"responsesFile":"files/result"}}"#,
+        ),
+        Answer::json(r#"{"name":"batches/1","metadata":{"state":"BATCH_STATE_SUCCEEDED"}}"#),
+        inline(&format!("{ROW},{ROW}")),
+        inline(r#"{"metadata":{"key":"r"},"response":42}"#),
+    ]);
+    let model: ModelRef = "host/my-model".parse()?;
+    let mut profile = gemini_profile("fixture")?;
+    profile.provider = model.provider.clone();
+    profile.base_url = server.base.parse().expect("loopback");
+    let port = GeminiBatch::new(
+        GeminiGenerate::new(model.clone(), profile, Capabilities::default())?,
+        Some("space".into()),
+    );
+    let job = reference(&model, "batches/1")?;
+    let exact = ResultLimits {
+        line_bytes: ROW.len(),
+        records: 1,
+    };
+    let rows = consume(&port, job.clone(), exact).await?.expect("inline");
+    assert!(
+        matches!(&rows[0].outcome,ItemOutcome::Succeeded(g) if g.response_id.as_deref()==Some("answer1"))
+    );
+    let zero = ResultLimits {
+        line_bytes: 0,
+        records: 0,
+    };
+    assert!(
+        consume(&port, job.clone(), zero)
+            .await?
+            .expect("known empty array")
+            .is_empty()
+    );
+    for limits in [
+        zero,
+        ResultLimits {
+            line_bytes: ROW.len() - 1,
+            records: 1,
+        },
+    ] {
+        assert!(matches!(
+            consume(&port, job.clone(), limits).await,
+            Err(Error::LimitExceeded { .. })
+        ));
+    }
+    let BatchDelivery::Snapshot(running) = port.open_results(job.clone(), exact).await? else {
+        panic!("job is running")
+    };
+    assert_eq!(running.phase, Some(JobPhase::Running));
+    let BatchDelivery::Snapshot(external) = port.open_results(job.clone(), exact).await? else {
+        panic!("output is a file")
+    };
+    assert_eq!(
+        external.output.expect("scoped file").scope.as_deref(),
+        Some("space")
+    );
+    let BatchDelivery::Snapshot(no_output) = port.open_results(job.clone(), exact).await? else {
+        panic!("no inline body or file was returned")
+    };
+    assert_eq!(no_output.phase, Some(JobPhase::Succeeded));
+    assert!(no_output.output.is_none());
+    assert!(matches!(
+        consume(&port, job.clone(), ResultLimits::default()).await,
+        Err(Error::Codec(_))
+    ));
+    assert!(consume(&port, job, ResultLimits::default()).await.is_err());
+    assert_eq!(server.recorded().len(), 9);
+    Ok(())
+}

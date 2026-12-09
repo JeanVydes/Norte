@@ -42,18 +42,12 @@ pub(super) fn finish(
         .iter()
         .filter(|(k, _)| k.family().map(WireFamily::as_str) == Some(WIRE_RESPONSES));
     let has_extras = keys.clone().next().is_some();
-    if mode != Mode::Stream
-        && keys.clone().any(|(k, _)| {
-            matches!(
-                k.path().and_then(|p| p.split('.').next()),
-                Some("stream" | "stream_options")
-            )
-        })
-    {
-        return Err(Error::Capability {
-            model: model.clone(),
-            feature: "streaming options are not supported on this Responses endpoint".into(),
-        });
+    if mode != Mode::Stream {
+        crate::request_extensions::reject_stream_options(
+            model,
+            WIRE_RESPONSES,
+            &request.extensions,
+        )?;
     }
     if !has_extras && !quirks.contains(&Quirk::NoPromptCacheBreakpoints) {
         return Ok(match mode {

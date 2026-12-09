@@ -8,3 +8,4 @@
 - [Inference operations and portability](reference/inference.md)
   - [Assessment semantics](reference/assessments.md)
   - [Wire conventions](reference/wire-conventions.md)
+  - [Inference contract checks](reference/inference-conformance.md)

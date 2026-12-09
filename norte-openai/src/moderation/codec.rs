@@ -22,18 +22,11 @@ struct Row {
 pub async fn assess(
     binding: &JsonBinding,
     endpoint: Endpoint,
-    input: impl serde::Serialize,
+    request: &Request<'_, impl serde::Serialize>,
     n: usize,
 ) -> Result<ModerationResponse> {
     let rows: Rows<Row> = binding
-        .post(
-            endpoint,
-            &Request {
-                model: binding.reference().model.as_str(),
-                input,
-            },
-            binding.byte_limit(),
-        )
+        .post(endpoint, request, binding.byte_limit())
         .await?;
     rows.check(n)?;
     let results = rows

@@ -5,9 +5,7 @@
 //! ([`messages`]), the tools and their choice ([`tools`]), the media blocks
 //! ([`media`]), the vendor call ids ([`calls`]) and the quirks ([`quirks`]).
 
-use norte_core::{
-    Error, ModelRef, ModelRequest, Result, SESSION_EXTENSION, splice_vendor_extensions,
-};
+use norte_core::{Error, ModelRef, ModelRequest, Result, SESSION_EXTENSION};
 use norte_http::{Quirk, Quirks};
 use serde_json::Value;
 
@@ -23,6 +21,13 @@ mod quirks;
 mod replay;
 mod thinking;
 mod tools;
+pub(super) use thinking::Thinking;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Stream,
+    Batch,
+}
 
 /// Builds the wire body for one `Chat Completions` request.
 ///
@@ -37,20 +42,44 @@ mod tools;
 /// when an explicit request field conflicts with a vendor quirk.
 ///
 /// [`MediaAdapter`]: norte_core::MediaAdapter
-pub(crate) fn build(
+pub(super) fn prepare(
     model: &ModelRef,
     continuity: &OpenAiContinuity,
     quirks: &Quirks,
     request: &ModelRequest,
-) -> Result<Value> {
+    mode: Mode,
+) -> Result<crate::request_extensions::Body<ChatBody>> {
     request.params.validate()?;
+    let (thinking, replaces_effort) = thinking::projection(quirks, request.reasoning);
+    if mode == Mode::Batch {
+        crate::request_extensions::reject_stream_options(model, WIRE_CHAT, &request.extensions)?;
+    }
+    let (thinking, named) = if let Some(Thinking::Named(fields)) = thinking {
+        // Host-defined names cannot override SDK-owned structural fields. In
+        // particular, a preset must not turn a batch row back into a stream.
+        for name in fields.keys() {
+            if crate::request_extensions::is_stream_option(name)
+                || matches!(name.as_str(), "model" | "messages")
+                || (name == "prompt_cache_key" && quirks.contains(&Quirk::NoPromptCacheKey))
+            {
+                return Err(Error::Capability {
+                    model: model.clone(),
+                    feature: format!("invalid named thinking field `{name}`"),
+                });
+            }
+        }
+        (None, Some(fields))
+    } else {
+        (thinking, None)
+    };
     let body = ChatBody {
         model: model.model.as_str().to_owned(),
         messages: messages::build(model, continuity, quirks, &request.messages)?,
-        stream: true,
-        stream_options: (!quirks.contains(&Quirk::NoStreamUsage)).then_some(StreamOptions {
-            include_usage: true,
-        }),
+        stream: (mode == Mode::Stream).then_some(true),
+        stream_options: (mode == Mode::Stream && !quirks.contains(&Quirk::NoStreamUsage))
+            .then_some(StreamOptions {
+                include_usage: true,
+            }),
         tools: if request.tools.is_empty() {
             Vec::new()
         } else {
@@ -59,7 +88,12 @@ pub(crate) fn build(
         tool_choice: tools::choice(model, &request.tools, &request.params)?,
         parallel_tool_calls: (request.params.disable_parallel_tool_use == Some(true))
             .then_some(false),
-        reasoning_effort: quirks::effort(quirks, request.reasoning),
+        thinking,
+        reasoning_effort: if replaces_effort {
+            None
+        } else {
+            quirks::effort(quirks, request.reasoning)
+        },
         response_format: tools::response_format(request.params.output_schema.as_ref()),
         output_limit: quirks::output_limit(quirks, request.params.max_output_tokens),
         temperature: request.params.temperature,
@@ -92,12 +126,12 @@ pub(crate) fn build(
                 .map(ToOwned::to_owned)
         },
     };
-    let mut body = serde_json::to_value(&body)?;
-    let body = body
-        .as_object_mut()
-        .ok_or_else(|| Error::Codec("openai chat: the body is not an object".to_owned()))?;
-    quirks::thinking(quirks, request.reasoning, body);
-    splice_vendor_extensions(model, WIRE_CHAT, &request.extensions, body)?;
-    quirks::validate(model, quirks, body)?;
-    Ok(Value::Object(body.clone()))
+    crate::request_extensions::prepare(
+        body,
+        model,
+        WIRE_CHAT,
+        &request.extensions,
+        named,
+        |fields| quirks::validate(model, quirks, fields),
+    )
 }

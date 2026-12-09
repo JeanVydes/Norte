@@ -1,0 +1,130 @@
+//! A scripted transport: the port, with an answer the test writes.
+//!
+//! It is what the decorator is tested against, because the decorator must not
+//! know which transport it wraps: what it sees is the port's own request and
+//! response, and this is the smallest faithful implementation of them.
+
+use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
+use norte_core::{Error, ProviderErrorKind, Result};
+use norte_http::port::TransportFuture;
+use norte_http::{Body, HttpHead, HttpRequest, HttpResponse, HttpTransport};
+
+/// What the scripted transport answers.
+///
+/// A body error is kept as its kind and message rather than as the `Error`
+/// itself, which is not `Clone`: the transport builds a fresh one per call, as
+/// a real one would.
+#[derive(Clone)]
+pub enum Answer {
+    /// A response with this head and these body items.
+    Response {
+        head: HttpHead,
+        chunks: Vec<std::result::Result<Bytes, (ProviderErrorKind, &'static str)>>,
+    },
+    /// A failure before any response.
+    Failure(&'static str),
+}
+
+/// A transport that answers with one script and records what it was sent.
+#[derive(Clone)]
+pub struct ScriptedTransport {
+    answer: Answer,
+    pub sent: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl ScriptedTransport {
+    /// A transport that answers `answer`.
+    pub fn new(answer: Answer) -> Self {
+        Self {
+            answer,
+            sent: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// A transport answering one successful response whose body is `chunks`.
+    pub fn streaming(chunks: &[&'static str]) -> Self {
+        Self::new(Answer::Response {
+            head: HttpHead {
+                status: 200,
+                request_id: Some("req-42".to_owned()),
+                retry_count: 1,
+            },
+            chunks: chunks
+                .iter()
+                .map(|chunk| Ok(Bytes::from_static(chunk.as_bytes())))
+                .collect(),
+        })
+    }
+
+    /// The requests it was sent, in order.
+    pub fn requests(&self) -> Vec<HttpRequest> {
+        self.sent
+            .lock()
+            .map(|sent| sent.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl HttpTransport for ScriptedTransport {
+    fn send(&self, request: HttpRequest) -> TransportFuture<'_> {
+        if let Ok(mut sent) = self.sent.lock() {
+            sent.push(request);
+        }
+        let answer = self.answer.clone();
+        Box::pin(async move {
+            match answer {
+                Answer::Response { head, chunks } => Ok(HttpResponse {
+                    head,
+                    body: Box::pin(futures_util::stream::iter(chunks.into_iter().map(
+                        |chunk| match chunk {
+                            Ok(bytes) => Ok(bytes),
+                            Err((kind, message)) => Err(Error::provider(
+                                norte_core::ProviderError::new(kind, message),
+                            )),
+                        },
+                    ))),
+                }),
+                Answer::Failure(message) => Err(Error::provider(norte_core::ProviderError::new(
+                    norte_core::ProviderErrorKind::Transport,
+                    message,
+                ))),
+            }
+        })
+    }
+}
+
+/// A profile pointing at a host with a non-default port, so the endpoint an
+/// instrumentation reads is not the scheme's default.
+///
+/// # Errors
+///
+/// Returns an error when the provider id, wire family or URL is invalid.
+pub fn profile() -> Result<norte_http::VendorProfile> {
+    Ok(norte_http::VendorProfile::new(
+        norte_core::ProviderId::new("acme")?,
+        norte_core::WireFamily::new("acme.wire")?,
+        "http://127.0.0.1:8080/v1",
+    )?
+    .with_endpoint(norte_http::Endpoint::Inference, "events"))
+}
+
+/// A request to the scripted profile.
+///
+/// # Errors
+///
+/// Returns an error when the profile is invalid.
+pub fn request() -> Result<HttpRequest> {
+    Ok(HttpRequest {
+        profile: profile()?,
+        method: norte_http::HttpMethod::Post,
+        path: "events".to_owned(),
+        body: Body::Bytes {
+            content_type: "application/json".to_owned(),
+            bytes: Bytes::from_static(b"{\"a\":1}"),
+        },
+        accept: "application/json".to_owned(),
+        timeout: None,
+    })
+}

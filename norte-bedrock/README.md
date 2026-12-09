@@ -9,3 +9,5 @@ Batch creation and lifecycle requests go to a control-plane profile. The caller 
 See [wire adapter conventions](../guide/src/reference/wire-conventions.md) for the boundary between a protocol codec, host configuration and shared transport.
 
 `presets::bedrock_presets(region)` returns the regional runtime and control-plane descriptors. Runtime supplies Converse and native counting; the control plane supplies Batch. Inspect their origins, routes and operation associations before supplying authentication to each `surface.profile(auth)`. They do not share credentials automatically, and a declared route says nothing about one model's capabilities.
+
+The separate `bedrock_rerank_preset(region)` points to Agent Runtime. Runtime and Batch accept a regional Bedrock signature or a bearer API key; Agent Runtime accepts only the regional signature. The [AWS key restrictions](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys-use.html) distinguish services; Norte does not check the account’s IAM grants, role or model availability.

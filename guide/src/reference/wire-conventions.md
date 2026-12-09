@@ -25,6 +25,21 @@ If an existing wire is genuinely compatible, use that adapter. A small, document
 
 Keep file structure proportional. A multi-surface crate such as [Gemini](https://github.com/JeanVydes/Norte/blob/main/norte-gemini/README.md) needs separate protocol modules. A compact single-surface adapter such as [Stability](https://github.com/JeanVydes/Norte/blob/main/norte-stability/README.md) does not need empty request/response modules just to match it. Read [Choosing an inference operation](inference.md) for the host-facing port and capability vocabulary.
 
+## Binding a preset without a provider registry
+
+Optional presets live with their wire. Inspect `authentication()`, `default_headers()`, `quirks()` and `routes()` without secrets. A route's `operations()` describes protocol associations, not whether a model or account may use it. Only public static headers belong here (for example, Anthropic's version); the application supplies credentials separately. A profile built directly by the host needs no preset.
+
+```rust,ignore
+let batch = norte::openai::presets::openai_batch_preset()?;
+let profile = batch.profile(norte::http::AuthScheme::bearer(key_from_host))?
+    .with_endpoint(norte::http::Endpoint::BatchJobs, "gateway/jobs");
+// Use this profile with OpenAiBatch and the host's transport.
+```
+
+**Migration:** `WirePreset::profile(auth)` is now fallible: propagate `?` for unsupported auth methods or malformed HTTP credential headers. Named Chat, Responses, Messages, Generate and embedding constructors bind only the corresponding surface. If code used a generation profile only to reach another protocol, bind the operation-specific preset instead (e.g. `anthropic_batch_preset`, `gemini_batch_preset`, `openai_images_preset`). Hosts intentionally exposing multiple resources can still compose their own endpoint maps using the existing `*_endpoints()` helpers. Files/Uploads resource paths remain in their native file adapters; operation-specific profiles do not rewrite Batch manifest row selectors.
+
+System One and compatible SubQ reuse the decision wire, as do indexed ranking deployments with explicit envelope quirks. Gemini Live and regional Vertex video do not share the Developer REST base, and Bedrock Converse, Batch and Agent Runtime reranking bind different origins. See the [cross-wire fixture](https://github.com/JeanVydes/Norte/blob/main/norte/tests/preset_contracts.rs) for checked endpoint resolution and rejected auth examples. These fixtures do not contact those services.
+
 ## Typed boundary, not arbitrary JSON
 
 Represent known request/response envelopes, discriminated answers, native event types and numeric limits with Rust structs and enums and Serde derives. Decode successful bounded HTTP bodies directly into a concrete response type; never edit a JSON tree merely to toggle streaming. A missing required field, invalid probability, and a remote refusal are different outcomes. Maps keyed by submitted item IDs or native labels are typed collections, not arbitrary documents. Unrecognized usage metadata, tool argument/schema definitions, explicitly opaque native events and the caller’s own structured evidence are the intentional open boundaries; keep these bounded and document their ownership. Do not serialize an entire tree merely to deserialize it again.

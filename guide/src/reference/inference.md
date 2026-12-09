@@ -99,6 +99,28 @@ To reproduce the runtime probes, run `bash scripts/check-wasm.sh` (Chrome/Chrome
 
 Replace the coarse generation feature `Feature::Batch` with an explicit `InferenceOperation::Batch` option and its supported `ExecutionMode::Job` actions. Applications that only use generation do not need to install any of the new optional adapter crates. The facade's default remains the OpenAI family; `default-features = false` builds the lightweight neutral contracts without provider clients. Enable the wire actually needed: for example `voyage` for indexed ranking, `systemone` for compatible decision snapshots, or `mistral` for native classifiers. Add `realtime` to a selected OpenAI/Gemini wire only for native duplex. No operation-only crates are required. Core traits contain no provider registry. Model catalog maintenance, policy thresholds and application routing remain outside this SDK.
 
+If you implement or consume the earlier Batch and Realtime ports:
+
+* **Batch implementors:** move `retrieve`, `cancel`, and `list` from your
+  `impl NativeBatch` into an explicit `impl BatchControl`. Keep the associated
+  `Input` and `submit` in `NativeBatch`. A lifecycle-only consumer can take
+  `&dyn BatchControl`; stored `JobRef` values do not change.
+* **Batch consumers:** Anthropic and Gemini job readers now expose
+  `BatchResults<Source = JobRef, Output = Message>`. To read **native**
+  records, use `AnthropicBatch::results_stream` or `GeminiBatch::native_results`.
+  Use the native Gemini reader when you need several ordered candidates and
+  the one usage total for the whole response. Signed Gemini parts replay only
+  on the reported model revision under the same provider and wire, not on an
+  arbitrary alias used to look up the job. OpenAI Files retains its
+  endpoint-specific decoder; downloading a file is still an explicit step.
+* **Realtime consumers:** replace `receive_detailed` and `DetailedRealtimeFrame`
+  with `receive` and `RealtimeFrame`. Match `RealtimeEvent::Audio { bytes, format }`
+  instead of `Audio(bytes)`; missing format is `None`, not a session default.
+* **Realtime wire implementors:** move `SocketProtocol::frame_detailed` decoding to
+  `frame(&SocketMessage, …) -> Result<RealtimeFrame>`. Native socket send/receive
+  now carry `SocketMessage::Text` or `SocketMessage::Binary` instead of strings;
+  preserve that distinction and emit audio format on the event itself.
+
 ## Integration review
 
 Independent workstream review changed behavior, not just naming. Inline batch submissions serialize into a bounded writer; a success record must be a valid native object, not JSON null. Structured token counts include provider-supported conditioning rather than quietly omitting it. Snapshot and lifecycle routes come from the actual host profile, not the vendor's default administrative URL. A Gemini Live thought-marked annotation is not assistant text, and an incomplete Realtime response retains its native reason. Rank billing units stay distinct from actual token counters. Cross-wire fixtures use host-defined provider IDs so a hidden provider-name dispatch fails the test.

@@ -34,9 +34,9 @@ fn script() -> Vec<std::result::Result<StreamEvent, norte_core::Error>> {
 async fn plain() -> usize {
     let stream = futures_util::stream::iter(script());
     let mut stream = stream;
-    let mut count = 0;
+    let mut count: usize = 0;
     while stream.next().await.is_some() {
-        count += 1;
+        count = count.saturating_add(1);
     }
     count
 }
@@ -53,9 +53,9 @@ async fn observed() -> usize {
         |_: &Observation| {},
     );
     let mut stream = stream;
-    let mut count = 0;
+    let mut count: usize = 0;
     while stream.next().await.is_some() {
-        count += 1;
+        count = count.saturating_add(1);
     }
     count
 }

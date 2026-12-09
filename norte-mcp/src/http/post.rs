@@ -1,96 +1,112 @@
-//! What a POST's answer means for MCP, and how its stream is read.
-//!
-//! The statuses are MCP's, not the transport's: the port hands over every
-//! answer, and this is where `202`, `404` and a stream are told apart.
-
-use serde_json::Value;
-use tokio::sync::Mutex;
+//! Each POST owns its own response and matches its originating request.
+//! POST resumption is not implemented: never reuse the GET cursor or replay a POST.
+use futures_util::StreamExt as _;
+use norte_core::sync::lock_or_recover;
 
 use super::limits::{SESSION_HEADER, read_bounded};
-use super::sse;
-use super::{HttpResponse, HttpTransport};
-use crate::error::{McpError, McpResult};
-use crate::jsonrpc::Message;
+use super::{HttpResponse, Wire, sse};
+use crate::transport::MessageSender;
+use crate::{McpError, McpResult, Message, RequestId};
 
-impl HttpTransport {
-    /// What a POST's answer means for MCP.
-    ///
-    /// The statuses are MCP's, not the transport's: the port hands over every
-    /// answer, and this is where `202`, `404` and a stream are told apart.
-    pub(super) async fn handle(&self, response: HttpResponse) -> McpResult<()> {
-        let status = response.head.status;
-        // The server names the session once, on the answer to `initialize`.
-        if let Some(session) = response.head.header(SESSION_HEADER) {
-            *self.session.lock().await = Some(session.to_owned());
-        }
-        match status {
-            // A notification or a response is accepted with no body at all.
-            202 => return Ok(()),
-            404 => {
-                // The session expired; forgetting it lets the next handshake
-                // open a new one, which is what the specification asks a client
-                // to do. The background GET stream is tied to that session, so
-                // it is ended here too instead of reconnecting to a session the
-                // server no longer knows.
-                self.expire_session().await;
-                return Err(McpError::SessionExpired);
-            }
-            200..=299 => {}
-            _ => {
-                let body = read_bounded(response).await.unwrap_or_default();
-                return Err(McpError::Transport(format!(
-                    "the server answered {status}: {}",
-                    body.trim()
-                )));
-            }
-        }
-        let stream = response
-            .head
-            .header("content-type")
-            .is_some_and(|value| value.starts_with("text/event-stream"));
-        if stream {
-            self.read_sse(response, &self.post_event).await
+pub(super) fn content_type(resp: &HttpResponse, expected: &str) -> bool {
+    resp.head
+        .header("content-type")
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case(expected))
+}
+
+impl Wire {
+    pub(super) async fn answer(
+        &self,
+        response: HttpResponse,
+        expected: &RequestId,
+        init: bool,
+    ) -> McpResult<()> {
+        let session = if init {
+            response
+                .head
+                .header(SESSION_HEADER)
+                .map(|s| {
+                    if s.is_empty() || !s.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+                        Err(McpError::Protocol("invalid MCP session identifier".into()))
+                    } else {
+                        Ok(s.to_owned())
+                    }
+                })
+                .transpose()?
         } else {
-            // One JSON object, which may be a response or a server request. It
-            // is read through the same bound as an error body: the server
-            // decides how large its answer is.
-            let bytes = read_bounded(response).await?;
-            let value: Value = serde_json::from_str(&bytes)
-                .map_err(|error| McpError::Transport(format!("bad answer body: {error}")))?;
-            self.deliver(Message::from_value(value)?).await;
-            Ok(())
+            None
+        };
+        let message = if content_type(&response, "text/event-stream") {
+            self.read_sse(response, Some(expected), &mut None)
+                .await?
+                .ok_or_else(|| McpError::Protocol("POST stream ended before its response".into()))?
+        } else if content_type(&response, "application/json") {
+            Message::from_value(serde_json::from_str(&read_bounded(response).await?)?)?
+        } else {
+            return Err(McpError::Protocol(
+                "request requires JSON or SSE response".into(),
+            ));
+        };
+        if !matches!(&message, Message::Response(r) if &r.id == expected) {
+            return Err(McpError::Protocol(
+                "POST answer did not match its request".into(),
+            ));
         }
+        if let Some(value) = session {
+            // Only the successful initialize response can establish this immutable session.
+            if matches!(&message,Message::Response(r) if r.error.is_none()) {
+                self.connection.if_open(|| {
+                    let mut current = lock_or_recover(&self.session);
+                    if current.is_some() {
+                        return Err(McpError::Protocol("session already initialized".into()));
+                    }
+                    *current = Some(value);
+                    Ok(())
+                })?;
+            }
+        }
+        self.incoming.send(message).await
     }
 
-    /// Reads an SSE stream to its end, pushing every message it carries.
-    ///
-    /// The framing is the shared [`SseDecoder`](norte_http::SseDecoder): it
-    /// bounds a frame, keeps a character split between chunks whole, and
-    /// reports an oversized event as an error instead of buffering without end.
-    /// `cursor` is the stream's own last-event id, so a resume of one stream
-    /// never reuses another's.
     pub(super) async fn read_sse(
         &self,
         response: HttpResponse,
-        cursor: &Mutex<Option<String>>,
-    ) -> McpResult<()> {
+        expected: Option<&RequestId>,
+        cursor: &mut Option<String>,
+    ) -> McpResult<Option<Message>> {
         let mut decoder = norte_http::SseDecoder::new();
         let mut body = response.body;
-        while let Some(chunk) = futures_util::StreamExt::next(&mut body).await {
-            let chunk = chunk?;
+        while let Some(chunk) = body.next().await {
+            let chunk = match chunk {
+                Ok(bytes) => bytes,
+                Err(_) if expected.is_none() => return Ok(None), // reconnect GET at its delivered cursor
+                Err(error) => return Err(error.into()),
+            };
             for event in decoder.push(&chunk) {
-                let event = event
-                    .map_err(|error| McpError::Transport(format!("bad SSE event: {error}")))?;
-                if let Some(id) = &event.id {
-                    *cursor.lock().await = Some(id.clone());
-                }
+                let event =
+                    event.map_err(|e| McpError::Transport(format!("bad SSE event: {e}")))?;
                 if let Some(message) = sse::message_of(&event)? {
-                    self.deliver(message).await;
+                    match &message {
+                        Message::Response(r) if expected == Some(&r.id) => {
+                            return Ok(Some(message));
+                        }
+                        Message::Response(_) => {
+                            return Err(McpError::Protocol(
+                                "response on the wrong MCP stream".into(),
+                            ));
+                        }
+                        _ => self.incoming.send(message).await?,
+                    }
+                }
+                if let Some(id) = event.id {
+                    *cursor = (!id.is_empty()).then_some(id);
                 }
             }
         }
         decoder
             .finish()
-            .map_err(|error| McpError::Transport(format!("truncated SSE stream: {error}")))
+            .map_err(|e| McpError::Transport(format!("truncated SSE stream: {e}")))?;
+        Ok(None)
     }
 }

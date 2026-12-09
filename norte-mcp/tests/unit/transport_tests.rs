@@ -1,4 +1,5 @@
 use super::*;
+use crate::McpError;
 use crate::jsonrpc::{Notification, Request, RequestId, Response};
 use serde_json::json;
 use tokio::io::{AsyncWriteExt, BufReader};
@@ -63,12 +64,12 @@ async fn an_endless_frame_is_refused_at_the_bound() {
 
 #[tokio::test]
 async fn channel_pair_is_bidirectional() {
-    let (left, right) = ChannelTransport::pair();
+    let (mut left, mut right) = ChannelTransport::pair();
     let ping = Message::Notification(Notification::new("ping", None));
-    left.send(ping.clone()).await.expect("send");
+    left.sender().send(ping.clone()).await.expect("send");
     assert_eq!(right.recv().await.expect("recv"), Some(ping.clone()));
 
-    right.send(ping.clone()).await.expect("send");
+    right.sender().send(ping.clone()).await.expect("send");
     assert_eq!(left.recv().await.expect("recv"), Some(ping));
 }
 
@@ -77,6 +78,7 @@ async fn a_dropped_channel_end_reports_closed() {
     let (left, right) = ChannelTransport::pair();
     drop(right);
     let error = left
+        .sender()
         .send(Message::Notification(Notification::new("ping", None)))
         .await
         .expect_err("closed");
@@ -109,10 +111,68 @@ async fn a_cancelled_write_breaks_the_writer() {
 #[cfg(unix)]
 #[tokio::test]
 async fn stdio_round_trips_through_a_child_process() {
-    let transport = StdioTransport::spawn("cat", &[]).expect("spawn cat");
+    let mut transport = StdioTransport::spawn("cat", &[]).expect("spawn cat");
     let request = Message::Request(Request::new(RequestId::Number(1), "ping", None));
-    transport.send(request.clone()).await.expect("send");
+    transport
+        .sender()
+        .send(request.clone())
+        .await
+        .expect("send");
     let echoed = transport.recv().await.expect("recv");
     assert_eq!(echoed, Some(request));
-    transport.close().await.expect("close");
+    transport.sender().shutdown().await.expect("close");
+}
+
+#[tokio::test]
+async fn cancelling_a_partial_write_resolves_other_pending_calls() {
+    use tokio::io::AsyncReadExt as _;
+    let connection = Connection::default();
+    let (_guard, waiter) = connection
+        .register(RequestId::Number(17))
+        .expect("registered");
+    let mut writer = FrameWriter::for_connection(connection);
+    let (mut pipe, mut reader) = tokio::io::duplex(1);
+    let msg = Message::Notification(Notification::new("hello", None));
+    {
+        let send = writer.write(&mut pipe, &msg);
+        tokio::pin!(send);
+        tokio::select! {
+            result = &mut send => panic!("unexpected: {result:?}"),
+            byte = reader.read_u8() => assert_eq!(byte.expect("prefix"),b'{'),
+        }
+    }
+    assert!(matches!(waiter.await, Ok(Err(McpError::Transport(_)))));
+}
+
+#[tokio::test]
+async fn an_oversize_outbound_message_writes_nothing_and_does_not_poison_the_pipe() {
+    let mut writer = FrameWriter::new();
+    let (mut pipe, mut reader) = tokio::io::duplex(1024);
+    let huge = Message::Notification(Notification::new(
+        "sample",
+        Some(json!("a".repeat(MAX_FRAME_BYTES))),
+    ));
+    assert!(writer.write(&mut pipe, &huge).await.is_err());
+    let good = Message::Notification(Notification::new("ok", None));
+    writer
+        .write(&mut pipe, &good)
+        .await
+        .expect("no bytes of prior message were written");
+    let frame = read_framed(&mut BufReader::new(&mut reader))
+        .await
+        .expect("valid frame");
+    assert_eq!(frame, Some(good));
+}
+
+#[tokio::test]
+async fn peer_shutdown_wakes_a_blocked_sender_even_if_the_reader_is_retained() {
+    let (left, right) = ChannelTransport::pair_with_capacity(1);
+    let writer = left.sender();
+    let notice = Message::Notification(Notification::new("first", None));
+    writer.send(notice.clone()).await.expect("filled queue");
+    let second = writer.send(notice);
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    right.sender().shutdown().await.expect("close");
+    assert!(matches!(second.await, Err(McpError::Closed)));
 }

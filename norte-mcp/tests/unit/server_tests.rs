@@ -70,10 +70,10 @@ fn registry_with(tools: Vec<Arc<dyn AnyFunction>>) -> Arc<ToolRegistry> {
 async fn connect(server: McpServer) -> (Arc<McpClient>, tokio::task::JoinHandle<()>) {
     let (client_transport, server_transport) = ChannelTransport::pair();
     let handle = tokio::spawn(async move {
-        let _ = server.serve(Arc::new(server_transport)).await;
+        let _ = server.serve(server_transport).await;
     });
     let client = Arc::new(
-        McpClient::connect(Arc::new(client_transport), ClientOptions::default())
+        McpClient::connect(client_transport, ClientOptions::default())
             .await
             .expect("connect"),
     );
@@ -167,6 +167,7 @@ async fn tools_list_paginates() {
 async fn an_endless_listing_stops_at_the_page_bound() {
     let (client_transport, server_transport) = ChannelTransport::pair();
     let handle = tokio::spawn(async move {
+        let mut server_transport = server_transport;
         let mut page = 0_u32;
         loop {
             // A notification is one-way: the handshake sends one and waits for nothing.
@@ -183,15 +184,16 @@ async fn an_endless_listing_stops_at_the_page_bound() {
                 json!({"tools": [], "nextCursor": format!("page-{page}")})
             };
             let answer = Message::Response(Response::success(request.id, result));
-            server_transport.send(answer).await.expect("answer");
+            server_transport
+                .sender()
+                .send(answer)
+                .await
+                .expect("answer");
         }
     });
-    let client = McpClient::connect(
-        Arc::new(client_transport),
-        ClientOptions::default().with_max_pages(3),
-    )
-    .await
-    .expect("connect");
+    let client = McpClient::connect(client_transport, ClientOptions::default().with_max_pages(3))
+        .await
+        .expect("connect");
 
     let error = client.list_tools().await.expect_err("bounded");
     assert!(error.to_string().contains("3 pages"), "{error}");
@@ -203,6 +205,7 @@ async fn an_endless_listing_stops_at_the_page_bound() {
 async fn a_repeated_cursor_is_reported() {
     let (client_transport, server_transport) = ChannelTransport::pair();
     let handle = tokio::spawn(async move {
+        let mut server_transport = server_transport;
         loop {
             // A notification is one-way: the handshake sends one and waits for nothing.
             let Ok(Some(message)) = server_transport.recv().await else {
@@ -217,10 +220,14 @@ async fn a_repeated_cursor_is_reported() {
                 json!({"tools": [], "nextCursor": "same"})
             };
             let answer = Message::Response(Response::success(request.id, result));
-            server_transport.send(answer).await.expect("answer");
+            server_transport
+                .sender()
+                .send(answer)
+                .await
+                .expect("answer");
         }
     });
-    let client = McpClient::connect(Arc::new(client_transport), ClientOptions::default())
+    let client = McpClient::connect(client_transport, ClientOptions::default())
         .await
         .expect("connect");
 
@@ -234,14 +241,16 @@ async fn invalid_initialize_params_are_rejected() {
     let server = McpServer::new(registry_with(vec![]));
     let (client_transport, server_transport) = ChannelTransport::pair();
     let handle = tokio::spawn(async move {
-        let _ = server.serve(Arc::new(server_transport)).await;
+        let _ = server.serve(server_transport).await;
     });
 
     let request = Request::new(RequestId::Number(1), "initialize", None);
     client_transport
+        .sender()
         .send(Message::Request(request))
         .await
         .expect("send");
+    let mut client_transport = client_transport;
     let response = match client_transport.recv().await.expect("recv") {
         Some(Message::Response(response)) => response,
         other => panic!("unexpected message: {other:?}"),
@@ -250,6 +259,7 @@ async fn invalid_initialize_params_are_rejected() {
     assert_eq!(error.code(), Some(INVALID_PARAMS));
 
     client_transport
+        .sender()
         .send(Message::Notification(Notification::new(
             "notifications/initialized",
             None,

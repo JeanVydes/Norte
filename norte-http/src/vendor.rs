@@ -9,6 +9,8 @@ use crate::auth::AuthScheme;
 use crate::quirk::{Quirk, Quirks};
 
 mod endpoint;
+mod preset;
+pub use preset::{PresetRoute, WirePreset};
 
 /// Everything that makes a wire-compatible vendor reachable: where to send
 /// requests, how to authenticate, which extra headers to attach and which known
@@ -82,9 +84,15 @@ impl VendorProfile {
     /// Returns [`Error::InvalidInput`] when `base_url` is not a valid absolute
     /// `URL`.
     pub fn new(provider: ProviderId, wire: WireFamily, base_url: &str) -> Result<Self> {
-        let base_url = Url::parse(base_url)
-            .map_err(|error| Error::InvalidInput(format!("vendor base url: {error}")))?;
-        Ok(Self {
+        Ok(Self::from_base(provider, wire, Self::parse_base(base_url)?))
+    }
+
+    fn parse_base(base: &str) -> Result<Url> {
+        Url::parse(base).map_err(|error| Error::InvalidInput(format!("vendor base url: {error}")))
+    }
+
+    fn from_base(provider: ProviderId, wire: WireFamily, base_url: Url) -> Self {
+        Self {
             provider,
             wire,
             base_url,
@@ -92,7 +100,7 @@ impl VendorProfile {
             auth: AuthScheme::None,
             headers: BTreeMap::new(),
             quirks: Quirks::new(),
-        })
+        }
     }
 
     /// Adds one path to the profile, leaving the others as they are.
@@ -260,39 +268,4 @@ impl VendorProfile {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::str::FromStr;
-
-    use super::*;
-
-    fn profile(base: &str) -> VendorProfile {
-        VendorProfile::new(
-            ProviderId::new("acme").expect("provider"),
-            WireFamily::new("openai-chat").expect("wire"),
-            base,
-        )
-        .expect("profile")
-    }
-
-    #[test]
-    fn endpoint_keeps_the_base_path_without_a_trailing_slash() {
-        let url = profile("https://api.example.com/v1")
-            .endpoint("/responses")
-            .expect("url");
-        assert_eq!(url.as_str(), "https://api.example.com/v1/responses");
-    }
-
-    #[test]
-    fn endpoint_handles_a_trailing_slash() {
-        let url = profile("https://api.example.com/v1/")
-            .endpoint("responses")
-            .expect("url");
-        assert_eq!(url.as_str(), "https://api.example.com/v1/responses");
-    }
-
-    #[test]
-    fn wire_family_round_trips() {
-        let model_wire = WireFamily::from_str("anthropic-messages").expect("wire");
-        assert_eq!(model_wire.as_str(), "anthropic-messages");
-    }
-}
+mod tests;

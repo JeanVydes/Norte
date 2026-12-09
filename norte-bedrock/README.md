@@ -7,3 +7,5 @@ Batch creation and lifecycle requests go to a control-plane profile. The caller 
 **Implementation and evidence:** [Converse codec](src/converse/mod.rs), [ranking adapter](src/rerank.rs), [control-plane vs. runtime fixture](tests/native_batch.rs), [wire conformance tests](tests/conformance.rs).
 
 See [wire adapter conventions](../guide/src/reference/wire-conventions.md) for the boundary between a protocol codec, host configuration and shared transport.
+
+`presets::bedrock_presets(region)` returns the regional runtime and control-plane descriptors. Runtime supplies Converse and native counting; the control plane supplies Batch. Inspect their origins, routes and operation associations before supplying authentication to each `surface.profile(auth)`. They do not share credentials automatically, and a declared route says nothing about one model's capabilities.

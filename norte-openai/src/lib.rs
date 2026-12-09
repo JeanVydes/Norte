@@ -12,6 +12,7 @@ pub mod continuity;
 pub mod embeddings;
 /// The Files and Uploads APIs, as [`norte_core::ProviderFiles`] infrastructure.
 pub mod files;
+mod endpoints;
 mod function_definition;
 /// Helpers for reading and writing the wire bodies.
 pub mod presets;

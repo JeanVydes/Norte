@@ -27,3 +27,7 @@ pub use tool::{BrowserTool, browser_tool};
 #[cfg(test)]
 #[path = "../../tests/unit/browser/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/browser/control_tests.rs"]
+mod control_tests;

@@ -34,10 +34,10 @@ pub enum BatchEndpoint {
 impl BatchEndpoint {
     fn path(self) -> &'static str {
         match self {
-            Self::Responses => "/v1/responses",
-            Self::Chat => "/v1/chat/completions",
-            Self::Embeddings => "/v1/embeddings",
-            Self::Moderations => "/v1/moderations",
+            Self::Responses => crate::endpoints::RESPONSES.batch_selector,
+            Self::Chat => crate::endpoints::CHAT.batch_selector,
+            Self::Embeddings => crate::endpoints::EMBEDDINGS.batch_selector,
+            Self::Moderations => crate::endpoints::MODERATIONS.batch_selector,
         }
     }
 }

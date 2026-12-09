@@ -19,7 +19,6 @@ async-trait = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }
 bytes = { workspace = true }
-pin-project-lite = "0.2"
 # The API crate only: the SDK, the exporters and the subscribers are the
 # host's, and never a dependency of this one.
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics"] }

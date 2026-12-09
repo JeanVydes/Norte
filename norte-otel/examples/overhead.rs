@@ -6,12 +6,22 @@
 //! reports are indicative: what it measures is the cost of observing one
 //! event, which is a few counters and a clock read, not a claim about a host.
 //! Run it with `cargo run -p norte-otel --example overhead --release`.
+//!
+//! It reports every term of its own arithmetic (runs, warmup, events per run,
+//! total events) so the per-event figure can be recomputed from the output, and
+//! separates a no-op observer from an active one: the first is the wrapper's
+//! cost, the second adds what recording an event costs.
 
 use std::hint::black_box;
 
 use futures_util::StreamExt;
 use norte_core::{FinishReason, StreamEvent, Usage};
 use norte_otel::{InstrumentedStream, Observation};
+
+/// How many timed runs are averaged.
+const RUNS: u32 = 20;
+/// How many untimed runs run first, to fill the caches.
+const WARMUP: u32 = 3;
 
 fn script() -> Vec<std::result::Result<StreamEvent, norte_core::Error>> {
     let mut events = Vec::with_capacity(12_000);
@@ -31,8 +41,27 @@ fn script() -> Vec<std::result::Result<StreamEvent, norte_core::Error>> {
     events
 }
 
+/// How many events one run carries.
+fn events_per_run() -> u32 {
+    u32::try_from(script().len()).unwrap_or(u32::MAX)
+}
+
 async fn plain() -> usize {
     let stream = futures_util::stream::iter(script());
+    let mut stream = stream;
+    let mut count: usize = 0;
+    while stream.next().await.is_some() {
+        count = count.saturating_add(1);
+    }
+    count
+}
+
+async fn noop() -> usize {
+    let stream = InstrumentedStream::new(
+        futures_util::stream::iter(script()),
+        |_: &mut Observation, _: &std::result::Result<StreamEvent, norte_core::Error>| {},
+        |_: &Observation| {},
+    );
     let mut stream = stream;
     let mut count: usize = 0;
     while stream.next().await.is_some() {
@@ -90,23 +119,36 @@ fn futures_executor_run(
     }
 }
 
+/// The mean cost of one event, in nanoseconds, from a total over `RUNS` runs.
+fn per_event(total: std::time::Duration, events: u32) -> f64 {
+    total.as_secs_f64() / f64::from(RUNS) / f64::from(events) * 1e9
+}
+
 fn main() {
-    let runs = 20;
-    let plain = measure(runs, || Box::pin(plain()));
-    let observed = measure(runs, || Box::pin(observed()));
-    let per_event =
-        |total: std::time::Duration| total.as_secs_f64() / f64::from(runs) / 11_001.0 * 1e9;
-    println!("events per run: 11001");
+    for _ in 0..WARMUP {
+        futures_executor_run(Box::pin(plain()));
+        futures_executor_run(Box::pin(noop()));
+        futures_executor_run(Box::pin(observed()));
+    }
+    let events = events_per_run();
+    let plain = measure(RUNS, || Box::pin(plain()));
+    let noop = measure(RUNS, || Box::pin(noop()));
+    let observed = measure(RUNS, || Box::pin(observed()));
+    let total_events = u64::from(RUNS).saturating_mul(u64::from(events));
+    let plain_ns = per_event(plain, events);
+    let noop_ns = per_event(noop, events);
+    let observed_ns = per_event(observed, events);
+    println!("runs: {RUNS} timed, {WARMUP} warmup");
+    println!("events per run: {events}, total timed events: {total_events}");
+    println!("plain:    {plain:?} over {RUNS} runs, {plain_ns:.0} ns/event");
+    println!("no-op:    {noop:?} over {RUNS} runs, {noop_ns:.0} ns/event (the wrapper alone)");
     println!(
-        "plain:    {plain:?} total, {:.0} ns/event",
-        per_event(plain)
+        "observed: {observed:?} over {RUNS} runs, {observed_ns:.0} ns/event (an event observed)"
     );
     println!(
-        "observed: {observed:?} total, {:.0} ns/event",
-        per_event(observed)
-    );
-    println!(
-        "overhead: {:+.0} ns/event",
-        per_event(observed) - per_event(plain)
+        "overhead: {:+.0} ns/event for the wrapper, {:+.0} ns/event for the observation, {:.1}% relative",
+        noop_ns - plain_ns,
+        observed_ns - noop_ns,
+        (observed_ns - plain_ns) / plain_ns * 100.0
     );
 }

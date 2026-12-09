@@ -15,6 +15,10 @@ impl TestTelemetry {
     /// The provider's own reader collects them: the measurements a
     /// synchronous instrument recorded are aggregated when the reader is asked
     /// for them, which is what an exporter would do.
+    #[allow(
+        dead_code,
+        reason = "every test binary includes this module; only some read metrics"
+    )]
     pub fn metrics(&self) -> Vec<MetricSnapshot> {
         let mut collected = Vec::new();
         if self.meters.force_flush().is_err() {
@@ -25,15 +29,25 @@ impl TestTelemetry {
         };
         for data in &reports {
             for scope in data.scope_metrics() {
+                // The exporter keeps every export, and one export repeats the
+                // aggregate of the previous one: reading only the latest is
+                // what a consumer of the cumulative stream sees.
+                let mut latest = Vec::new();
                 for metric in scope.metrics() {
-                    collected.push(snapshot(metric));
+                    latest.push(snapshot(metric));
                 }
+                collected.clear();
+                collected.extend(latest);
             }
         }
         collected
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "reached through `metrics`, which not every binary calls"
+)]
 fn snapshot(metric: &opentelemetry_sdk::metrics::data::Metric) -> MetricSnapshot {
     let mut points = Vec::new();
     match metric.data() {
@@ -78,10 +92,18 @@ fn snapshot(metric: &opentelemetry_sdk::metrics::data::Metric) -> MetricSnapshot
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "reached through `snapshot`, which not every binary calls"
+)]
 fn u64_value(value: u64) -> f64 {
     f64::from(u32::try_from(value).unwrap_or(u32::MAX))
 }
 
+#[allow(
+    dead_code,
+    reason = "reached through `snapshot`, which not every binary calls"
+)]
 fn attributes<'a>(
     attributes: impl Iterator<Item = &'a opentelemetry::KeyValue>,
 ) -> Vec<(String, String)> {

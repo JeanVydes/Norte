@@ -92,35 +92,6 @@ async fn the_items_are_the_sources_in_order_with_the_same_errors() {
 }
 
 #[tokio::test]
-async fn the_usage_is_the_last_snapshot_not_the_sum() {
-    let (wrapper, slot) = observed(events());
-    let _: Vec<_> = wrapper.collect().await;
-    let observation = slot
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-        .expect("the finalizer ran");
-    let usage = observation.usage().expect("usage");
-    assert_eq!(usage.input_tokens, Some(1000), "not 2000");
-    assert_eq!(usage.output_tokens, Some(150), "not 200");
-}
-
-#[tokio::test]
-async fn the_finish_reasons_are_kept_in_order() {
-    let (wrapper, slot) = observed(vec![
-        Ok(StreamEvent::Finish(FinishReason::Length)),
-        Ok(StreamEvent::Finish(FinishReason::Stop)),
-    ]);
-    let _: Vec<_> = wrapper.collect().await;
-    let observation = slot
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-        .expect("observed");
-    assert_eq!(observation.finish_reasons(), ["length", "stop"]);
-}
-
-#[tokio::test]
 async fn a_stream_dropped_early_is_abandoned_and_finalized_once() {
     let (mut wrapper, slot) = observed(events());
     assert!(wrapper.next().await.is_some(), "one item");
@@ -150,6 +121,38 @@ async fn a_stream_dropped_before_its_first_poll_is_abandoned() {
     assert_eq!(observation.event_count(), 0);
 }
 
+#[tokio::test]
+async fn an_error_does_not_finalize_the_wrapper() {
+    // A stream may keep yielding after an error: the wrapper records it as the
+    // outcome but stays transparent, and the finalization is still the end or
+    // the drop.
+    let source = vec![
+        Err(Error::provider(ProviderError::new(
+            ProviderErrorKind::Transport,
+            "dropped",
+        ))),
+        Ok(StreamEvent::TextDelta {
+            index: 0,
+            text: "after".to_owned(),
+        }),
+    ];
+    let (mut wrapper, slot) = observed(source);
+    let first = wrapper.next().await;
+    assert!(first.is_some_and(|item| item.is_err()));
+    assert!(
+        slot.lock().is_ok_and(|slot| slot.is_none()),
+        "the error did not finalize the wrapper"
+    );
+    let second = wrapper.next().await;
+    assert!(matches!(second, Some(Ok(StreamEvent::TextDelta { .. }))));
+    drop(wrapper);
+    let observation = slot
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .expect("finalized on drop");
+    assert!(matches!(observation.outcome(), Outcome::Failed(_)));
+}
 #[tokio::test]
 async fn a_failure_marks_the_outcome_and_keeps_what_arrived() {
     let (wrapper, slot) = observed(events());

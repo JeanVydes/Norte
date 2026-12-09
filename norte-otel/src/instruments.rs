@@ -12,9 +12,9 @@
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Histogram, Meter};
 
-use crate::semconv::{ERROR_TYPE, gen_ai, http, metrics};
-use crate::state::Observation;
-use crate::telemetry::Telemetry;
+use crate::layer::OperationIdentity;
+use crate::semconv::{ERROR_TYPE, gen_ai, http, metrics, norte};
+use crate::state::{Observation, Outcome};
 use crate::transport::HttpMeasurement;
 
 /// The instruments one host's meter provides.
@@ -24,8 +24,8 @@ pub struct Instruments {
     pub inference_duration: Histogram<f64>,
     /// Time to the first chunk, in seconds.
     pub time_to_first_chunk: Histogram<f64>,
-    /// Time between output chunks, in seconds.
-    pub time_per_output_chunk: Histogram<f64>,
+    /// Time between neutral output events, in seconds.
+    pub time_per_output_event: Histogram<f64>,
     /// Input tokens, recorded once per operation.
     pub input_tokens: Counter<u64>,
     /// Output tokens, recorded once per operation.
@@ -69,10 +69,12 @@ impl Instruments {
                 .with_unit("s")
                 .with_description("Time to the first chunk of a streaming inference response")
                 .build(),
-            time_per_output_chunk: meter
-                .f64_histogram(metrics::TIME_PER_OUTPUT_CHUNK)
+            time_per_output_event: meter
+                .f64_histogram(norte::TIME_PER_OUTPUT_EVENT)
                 .with_unit("s")
-                .with_description("Time between output chunks of a streaming response")
+                .with_description(
+                    "Time between neutral output events, which are not provider chunks",
+                )
                 .build(),
             input_tokens: meter
                 .u64_counter(metrics::INPUT_TOKENS)
@@ -102,7 +104,7 @@ impl Instruments {
             embeddings_duration: meter
                 .f64_histogram(metrics::EMBEDDINGS_DURATION)
                 .with_unit("s")
-                .with_description("Embedding operation duration")
+                .with_description("GenAI client embeddings operation duration")
                 .build(),
             embeddings_input_tokens: meter
                 .u64_counter(metrics::EMBEDDINGS_INPUT_TOKENS)
@@ -115,27 +117,27 @@ impl Instruments {
                 .with_description("Duration of one logical HTTP transport operation")
                 .build(),
             http_time_to_headers: meter
-                .f64_histogram(metrics::HTTP_TIME_TO_HEADERS)
+                .f64_histogram(norte::HTTP_TIME_TO_HEADERS)
                 .with_unit("s")
                 .with_description("Time from sending a request to its response headers")
                 .build(),
             http_time_to_first_body_chunk: meter
-                .f64_histogram(metrics::HTTP_TIME_TO_FIRST_BODY_CHUNK)
+                .f64_histogram(norte::HTTP_TIME_TO_FIRST_BODY_CHUNK)
                 .with_unit("s")
                 .with_description("Time from sending a request to the first non-empty body chunk")
                 .build(),
             http_body_bytes: meter
-                .u64_counter(metrics::HTTP_RECEIVED_BODY_BYTES)
+                .u64_counter(norte::HTTP_RECEIVED_BODY_BYTES)
                 .with_unit("By")
                 .with_description("Response body bytes observed")
                 .build(),
             http_transport_retries: meter
-                .u64_counter(metrics::HTTP_TRANSPORT_RETRIES)
+                .u64_counter(norte::HTTP_TRANSPORT_RETRIES)
                 .with_unit("{retry}")
                 .with_description("Connection retries performed by the transport")
                 .build(),
             stream_abandoned: meter
-                .u64_counter(metrics::STREAM_ABANDONED)
+                .u64_counter(norte::STREAM_ABANDONED)
                 .with_unit("{stream}")
                 .with_description("Model streams dropped before the host read them to the end")
                 .build(),
@@ -147,7 +149,8 @@ impl Instruments {
     ///
     /// The attributes are the stable HTTP ones and nothing unique to the
     /// request: the method, the scheme, the server, the port, the status code
-    /// when a response carried one, and the error class when it failed.
+    /// when a response carried one, and the error class when it failed. A
+    /// measurement that never happened (no headers arrived) is not recorded.
     pub fn record_http(&self, measurement: &HttpMeasurement) {
         let mut attributes = vec![
             KeyValue::new(http::REQUEST_METHOD, measurement.method),
@@ -163,8 +166,10 @@ impl Instruments {
         }
         self.http_duration
             .record(measurement.duration.as_secs_f64(), &attributes);
-        self.http_time_to_headers
-            .record(measurement.time_to_headers.as_secs_f64(), &attributes);
+        if let Some(headers) = measurement.time_to_headers {
+            self.http_time_to_headers
+                .record(headers.as_secs_f64(), &attributes);
+        }
         if let Some(first) = measurement.time_to_first_body_chunk {
             self.http_time_to_first_body_chunk
                 .record(first.as_secs_f64(), &attributes);
@@ -186,36 +191,16 @@ impl Instruments {
     /// from the final usage snapshot.
     ///
     /// The attributes are the bounded ones: the operation, the provider (the
-    /// standard name when the host gave one, its own id otherwise), the model
-    /// only when the host allowed it, and the outcome or the error class.
-    /// Nothing unique to the request is a dimension, so the series a metric
-    /// creates is bounded by what the host configured.
-    pub fn record(
-        &self,
-        telemetry: &Telemetry,
-        observation: &Observation,
-        operation: &'static str,
-    ) {
-        let config = telemetry.config();
-        let mut attributes = vec![
-            KeyValue::new(gen_ai::OPERATION_NAME, operation),
-            KeyValue::new(
-                gen_ai::PROVIDER_NAME,
-                config
-                    .provider_name
-                    .clone()
-                    .unwrap_or_else(|| "norte".to_owned()),
-            ),
-        ];
-        if config.model_in_metrics {
-            if let Some(model) = observation.resolved_model() {
-                attributes.push(KeyValue::new(gen_ai::RESPONSE_MODEL, model.to_owned()));
-            }
-        }
-        let outcome = observation.outcome();
-        if let Some(kind) = outcome.error_type() {
-            attributes.push(KeyValue::new(ERROR_TYPE, kind.to_owned()));
-        }
+    /// standard name when the host gave one, its own id otherwise), the
+    /// requested model only when the host allowed it, and the outcome or the
+    /// error class. Nothing unique to the request is a dimension, so the series
+    /// a metric creates is bounded by what the host configured.
+    ///
+    /// `norte.stream.abandoned` is incremented here, once, for an observation
+    /// finalized as abandoned: it is the only place that sees every final
+    /// observation exactly once.
+    pub fn record(&self, identity: &OperationIdentity, observation: &Observation) {
+        let attributes = identity.attributes(observation);
         self.inference_duration
             .record(observation.elapsed().as_secs_f64(), &attributes);
         if let Some(first) = observation.first_content() {
@@ -234,7 +219,9 @@ impl Instruments {
                 }
             }
         }
-        let _ = outcome.as_str();
+        if observation.outcome() == Outcome::Abandoned {
+            self.stream_abandoned.add(1, &attributes);
+        }
     }
 }
 

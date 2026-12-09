@@ -3,12 +3,15 @@
 //!
 //! The cases are split by what they check: what a request and its events put on
 //! the span ([`text`]), how an operation ends ([`lifecycle`]), what the host
-//! configures ([`configuration`]) and how context travels ([`context`]).
+//! configures ([`configuration`]), how context travels ([`context`]), what
+//! the clock measures ([`clock`]) and how a signal is labelled ([`identity`]).
 
 mod shared;
 mod support;
 
+mod clock;
 mod configuration;
 mod context;
+mod identity;
 mod lifecycle;
 mod text;

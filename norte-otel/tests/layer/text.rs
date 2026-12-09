@@ -31,9 +31,17 @@ async fn the_span_has_the_conventions_attributes() -> Result<()> {
         Some("256")
     );
     assert_eq!(attribute("gen_ai.request.stream").as_deref(), Some("true"));
+    // A string array, as the convention types it, not a joined string.
+    let reasons = span
+        .attributes
+        .iter()
+        .find(|kv| kv.key.as_str() == "gen_ai.response.finish_reasons")
+        .map(|kv| kv.value.clone());
     assert_eq!(
-        attribute("gen_ai.response.finish_reasons").as_deref(),
-        Some("stop")
+        reasons,
+        Some(opentelemetry::Value::Array(opentelemetry::Array::String(
+            vec!["stop".into()]
+        )))
     );
     Ok(())
 }
@@ -179,8 +187,8 @@ async fn the_time_to_first_chunk_is_the_first_content_event() -> Result<()> {
 }
 
 #[tokio::test]
-async fn the_per_chunk_metric_is_recorded_for_every_chunk_after_the_first() -> Result<()> {
-    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+async fn the_per_event_metric_is_recorded_for_every_event_after_the_first() -> Result<()> {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new().with_provider_name("openai"));
     let _ = run(&sdk, || {
         vec![
             Ok(StreamEvent::TextDelta {
@@ -200,15 +208,25 @@ async fn the_per_chunk_metric_is_recorded_for_every_chunk_after_the_first() -> R
     })
     .await?;
     let metrics = sdk.metrics();
-    let per_chunk = metrics
+    let per_event = metrics
         .iter()
-        .find(|metric| metric.name == "gen_ai.client.inference.time_per_output_chunk")
-        .ok_or_else(|| Error::Codec("no per-chunk metric".to_owned()))?;
-    // The first chunk has no previous one to measure from, so two gaps are
-    // recorded for three chunks.
-    assert_eq!(per_chunk.points[0].count, 2);
-    // Its dimensions are bounded: the operation and the provider.
-    let names: Vec<&str> = per_chunk.points[0]
+        .find(|metric| metric.name == "norte.stream.time_per_output_event")
+        .ok_or_else(|| Error::Codec("no per-event metric".to_owned()))?;
+    // The first event has no previous one to measure from, so two gaps are
+    // recorded for three events.
+    assert_eq!(per_event.points[0].count, 2);
+    // It is Norte's own interval between neutral events, never the
+    // convention's chunk interval, which one provider event can split.
+    assert!(
+        !metrics
+            .iter()
+            .any(|metric| metric.name == "gen_ai.client.inference.time_per_output_chunk"),
+        "a neutral event is not a provider chunk"
+    );
+    // Its dimensions are bounded: the operation and the provider identity.
+    // The outcome is not one: the interval is recorded while the stream is
+    // still running, so there is no outcome yet.
+    let names: Vec<&str> = per_event.points[0]
         .attributes
         .iter()
         .map(|(name, _)| name.as_str())

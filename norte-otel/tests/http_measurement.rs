@@ -1,0 +1,186 @@
+//! The transport's measurements and its classification: one clock for the
+//! whole operation, no timing for a stage that never happened, the error's own
+//! metadata kept, and a non-success status reported even when the transport
+//! did not fail.
+
+mod support;
+
+use std::sync::Arc;
+
+use futures_util::StreamExt;
+use norte_core::{Error, ProviderError, ProviderErrorKind};
+use norte_http::HttpTransport;
+
+use support::scripted::{Answer, ScriptedTransport, request};
+use support::sdk::TestTelemetry;
+
+fn transport(inner: ScriptedTransport, sdk: &TestTelemetry) -> norte_otel::OtelTransport {
+    norte_otel::OtelTransport::new(Arc::new(inner), sdk.telemetry.clone())
+}
+
+/// Every exported value of one metric, as attribute pairs and value.
+fn points(sdk: &TestTelemetry, name: &str) -> Vec<(Vec<(String, String)>, f64)> {
+    sdk.metrics()
+        .iter()
+        .filter(|metric| metric.name == name)
+        .flat_map(|metric| metric.points.iter())
+        .map(|point| (point.attributes.clone(), point.value))
+        .collect()
+}
+
+fn named<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    attributes
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
+
+#[tokio::test]
+async fn the_first_body_chunk_counts_the_opening_and_the_headers() {
+    // The body arrives after the send; the first chunk's time is measured from
+    // the send, not from the moment the headers came back.
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = support::scripted::ScriptedTransport::new(Answer::Response {
+        head: norte_http::HttpHead::default(),
+        chunks: vec![Ok(bytes::Bytes::from_static(b"first"))],
+    });
+    let response = transport(inner, &sdk)
+        .send(request().expect("request"))
+        .await
+        .expect("response");
+    let _: Vec<_> = response.body.collect().await;
+    let first = points(&sdk, "norte.http.time_to_first_body_chunk");
+    let headers = points(&sdk, "norte.http.time_to_headers");
+    assert_eq!(first.len(), 1);
+    assert_eq!(headers.len(), 1);
+    assert!(
+        first
+            .first()
+            .is_some_and(|(_, first)| *first >= headers.first().map_or(0.0, |(_, h)| *h)),
+        "the first chunk cannot precede the headers: {first:?} vs {headers:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_send_claims_no_header_timing() {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = ScriptedTransport::new(Answer::Failure("connection refused"));
+    assert!(
+        transport(inner, &sdk)
+            .send(request().expect("request"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        points(&sdk, "norte.http.time_to_headers").len(),
+        0,
+        "no headers arrived, so no time to headers is recorded"
+    );
+    assert!(
+        points(&sdk, "http.client.request.duration").len() == 1,
+        "the whole duration is recorded even when it failed"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_error_keeps_its_status_and_retries() {
+    struct Failing;
+    #[async_trait::async_trait]
+    impl norte_http::HttpTransport for Failing {
+        fn send(&self, _: norte_http::HttpRequest) -> norte_http::port::TransportFuture<'_> {
+            Box::pin(async {
+                Err(Error::provider(
+                    ProviderError::new(ProviderErrorKind::RateLimited, "slow down")
+                        .with_status(429)
+                        .with_transport_retries(3),
+                ))
+            })
+        }
+    }
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let otel = norte_otel::OtelTransport::new(Arc::new(Failing), sdk.telemetry.clone());
+    assert!(otel.send(request().expect("request")).await.is_err());
+    let duration = points(&sdk, "http.client.request.duration");
+    let (attributes, _) = duration.first().cloned().unwrap_or_default();
+    assert_eq!(named(&attributes, "http.response.status_code"), Some("429"));
+    assert_eq!(named(&attributes, "error.type"), Some("ratelimited"));
+    let retries = points(&sdk, "norte.http.transport_retries");
+    assert_eq!(retries.len(), 1, "the transport's retries are kept");
+    assert_eq!(retries.first().map(|(_, value)| *value), Some(3.0));
+}
+
+#[tokio::test]
+async fn a_non_success_status_is_an_error_span_even_when_returned_as_ok() {
+    // A transport may hand back the response instead of failing: the span and
+    // the metric must still say the HTTP operation was not a success.
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = ScriptedTransport::new(Answer::Response {
+        head: norte_http::HttpHead {
+            status: 404,
+            request_id: None,
+            retry_count: 0,
+        },
+        chunks: vec![Ok(bytes::Bytes::from_static(b"not found"))],
+    });
+    let response = transport(inner, &sdk)
+        .send(request().expect("request"))
+        .await
+        .expect("the port returned the response");
+    let _: Vec<_> = response.body.collect().await;
+    let spans = sdk.spans();
+    assert_eq!(spans.len(), 1);
+    assert!(
+        matches!(spans[0].status, opentelemetry::trace::Status::Error { .. }),
+        "{:?}",
+        spans[0].status
+    );
+    let (attributes, _) = points(&sdk, "http.client.request.duration")
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(named(&attributes, "http.response.status_code"), Some("404"));
+    assert_eq!(named(&attributes, "error.type"), Some("404"));
+}
+
+#[tokio::test]
+async fn a_success_status_leaves_the_span_unset() {
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let inner = ScriptedTransport::streaming(&["one"]);
+    let response = transport(inner, &sdk)
+        .send(request().expect("request"))
+        .await
+        .expect("response");
+    let _: Vec<_> = response.body.collect().await;
+    let spans = sdk.spans();
+    assert!(matches!(
+        spans[0].status,
+        opentelemetry::trace::Status::Unset
+    ));
+}
+
+#[tokio::test]
+async fn a_dropped_send_is_measured_once_and_claims_no_headers() {
+    struct Never;
+    #[async_trait::async_trait]
+    impl norte_http::HttpTransport for Never {
+        fn send(&self, _: norte_http::HttpRequest) -> norte_http::port::TransportFuture<'_> {
+            Box::pin(std::future::pending())
+        }
+    }
+    let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
+    let otel = norte_otel::OtelTransport::new(Arc::new(Never), sdk.telemetry.clone());
+    let sending = otel.send(request().expect("request"));
+    let polled = futures_util::poll!(sending);
+    assert!(matches!(polled, std::task::Poll::Pending));
+    drop(polled);
+    assert_eq!(sdk.spans().len(), 1, "the cancelled span is exported once");
+    let duration = points(&sdk, "http.client.request.duration");
+    assert_eq!(duration.len(), 1, "and measured once");
+    assert_eq!(
+        points(&sdk, "norte.http.time_to_headers").len(),
+        0,
+        "a cancelled send saw no headers"
+    );
+    let (attributes, _) = duration.first().cloned().unwrap_or_default();
+    assert_eq!(named(&attributes, "error.type"), Some("cancelled"));
+}

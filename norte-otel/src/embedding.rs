@@ -1,9 +1,16 @@
 //! The embedding decorator: one `EmbeddingModel`, observed.
 //!
 //! It delegates every method of the port and adds a span around the call: the
-//! model, the provider, how many inputs were asked for and how many vectors came
-//! back. It never reads an input's content or a vector's, and it changes
-//! nothing: the response is the inner model's, field for field.
+//! model, the provider, how many inputs were asked for and, when the vectors
+//! are uniform, how wide they are. It never reads an input's content or a
+//! vector's, and it changes nothing: the response is the inner model's, field
+//! for field.
+//!
+//! The same identity policy as inference applies: the standard provider name
+//! only when the host configured one, the host's own id under `norte.provider`
+//! otherwise, and the requested model as a metric dimension only when the host
+//! asked for it. What the convention does not define is named under `norte.`,
+//! never under `gen_ai.`.
 
 use std::sync::Arc;
 
@@ -14,16 +21,10 @@ use opentelemetry::trace::{SpanKind, Status, TraceContextExt, Tracer};
 use opentelemetry::{Context, KeyValue};
 use web_time::Instant;
 
+use crate::config::OtelConfig;
 use crate::instruments::Instruments;
-use crate::semconv::{ERROR_TYPE, SPAN_EMBEDDINGS, gen_ai};
+use crate::semconv::{ERROR_TYPE, SPAN_EMBEDDINGS, gen_ai, norte};
 use crate::telemetry::Telemetry;
-
-/// What an embedding operation records beyond the span.
-pub const EMBEDDING_INPUTS: &str = "gen_ai.embeddings.input_count";
-/// The dimensions the request asked to truncate to.
-pub const EMBEDDING_REQUESTED_DIMENSIONS: &str = "gen_ai.embeddings.requested_dimensions";
-/// The width of the vectors that came back.
-pub const EMBEDDING_RETURNED_DIMENSIONS: &str = "gen_ai.embeddings.returned_dimensions";
 
 /// An embedding model that records one span and its metrics per call.
 pub struct OtelEmbeddingModel {
@@ -53,6 +54,23 @@ impl OtelEmbeddingModel {
     }
 }
 
+/// What one embedding call asked for, read before the request is consumed.
+struct Asked {
+    reference: ModelRef,
+    inputs: usize,
+    dimensions: Option<u32>,
+}
+
+impl Asked {
+    fn of(request: &EmbeddingRequest) -> Self {
+        Self {
+            reference: request.model.clone(),
+            inputs: request.inputs.len(),
+            dimensions: request.dimensions,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl EmbeddingModel for OtelEmbeddingModel {
     fn reference(&self) -> &ModelRef {
@@ -64,24 +82,37 @@ impl EmbeddingModel for OtelEmbeddingModel {
     }
 
     async fn embed(&self, request: EmbeddingRequest) -> Result<EmbeddingResponse> {
-        let started = Instant::now();
-        let reference = request.model.clone();
-        let inputs = request.inputs.len();
-        let dimensions = request.dimensions;
+        let asked = Asked::of(&request);
+        let config = self.telemetry.config();
         let tracer = self.telemetry.tracer();
         let parent = Context::current();
-        let attributes = vec![
+        let mut attributes = vec![
             KeyValue::new(gen_ai::OPERATION_NAME, "embeddings"),
-            KeyValue::new(gen_ai::REQUEST_MODEL, reference.model.to_string()),
-            KeyValue::new(crate::layer::NORTE_PROVIDER, reference.provider.to_string()),
-            KeyValue::new(EMBEDDING_INPUTS, i64::try_from(inputs).unwrap_or(i64::MAX)),
+            KeyValue::new(gen_ai::REQUEST_MODEL, asked.reference.model.to_string()),
+            KeyValue::new(norte::PROVIDER, asked.reference.provider.to_string()),
+            KeyValue::new(
+                norte::EMBEDDING_INPUTS,
+                i64::try_from(asked.inputs).unwrap_or(i64::MAX),
+            ),
         ];
+        // What the request asked for is known before it runs, so it is on the
+        // span even when the call fails because of it.
+        if let Some(dimensions) = asked.dimensions {
+            attributes.push(KeyValue::new(
+                gen_ai::EMBEDDING_DIMENSION_COUNT,
+                i64::from(dimensions),
+            ));
+        }
+        if let Some(name) = &config.provider_name {
+            attributes.push(KeyValue::new(gen_ai::PROVIDER_NAME, name.clone()));
+        }
         let span = tracer
             .span_builder(SPAN_EMBEDDINGS)
             .with_kind(SpanKind::Client)
             .with_attributes(attributes)
             .start_with_context(tracer, &parent);
         let span_context = parent.with_span(span);
+        let started = Instant::now();
         let answer = {
             use opentelemetry::context::FutureExt as _;
             self.inner
@@ -90,61 +121,79 @@ impl EmbeddingModel for OtelEmbeddingModel {
                 .await
         };
         let elapsed = started.elapsed();
-        let span = span_context.span();
-        match &answer {
-            Ok(response) => {
-                let width = response
-                    .embeddings
-                    .first()
-                    .map_or(0, |embedding| embedding.vector.len());
-                span.set_attribute(KeyValue::new(
-                    EMBEDDING_RETURNED_DIMENSIONS,
-                    i64::try_from(width).unwrap_or(i64::MAX),
-                ));
-                if let Some(requested) = dimensions {
-                    span.set_attribute(KeyValue::new(
-                        EMBEDDING_REQUESTED_DIMENSIONS,
-                        i64::from(requested),
-                    ));
-                }
-                if let Some(tokens) = response.usage.input_tokens {
-                    span.set_attribute(KeyValue::new(
-                        gen_ai::USAGE_INPUT_TOKENS,
-                        i64::try_from(tokens).unwrap_or(i64::MAX),
-                    ));
-                }
-            }
-            Err(error) => {
-                let kind = crate::transport::error_kind(error);
-                span.set_status(Status::error(kind.clone()));
-                span.set_attribute(KeyValue::new(ERROR_TYPE, kind));
-            }
-        }
-        span.end();
-        self.record(&reference, &answer, elapsed, inputs);
+        end_span(&span_context, &answer);
+        self.record(&asked, &answer, elapsed);
         answer
     }
+}
+
+/// Ends the embedding span with what the answer said.
+fn end_span(span_context: &Context, answer: &Result<EmbeddingResponse>) {
+    let span = span_context.span();
+    match answer {
+        Ok(response) => {
+            if let Some(width) = uniform_width(response) {
+                span.set_attribute(KeyValue::new(
+                    norte::EMBEDDING_RETURNED_DIMENSIONS,
+                    i64::try_from(width).unwrap_or(i64::MAX),
+                ));
+            }
+            if let Some(tokens) = response.usage.input_tokens {
+                span.set_attribute(KeyValue::new(
+                    gen_ai::USAGE_INPUT_TOKENS,
+                    i64::try_from(tokens).unwrap_or(i64::MAX),
+                ));
+            }
+        }
+        Err(error) => {
+            let kind = crate::transport::error_kind(error);
+            span.set_attribute(KeyValue::new(ERROR_TYPE, kind));
+            span.set_status(Status::error(String::new()));
+        }
+    }
+    span.end();
+}
+
+/// The width of the vectors, when every one of them has the same.
+///
+/// The port does not promise uniform vectors, so a mixed response reports no
+/// width instead of the first one's, which would describe only one input.
+fn uniform_width(response: &EmbeddingResponse) -> Option<usize> {
+    let mut widths = response
+        .embeddings
+        .iter()
+        .map(|embedding| embedding.vector.len());
+    let first = widths.next()?;
+    widths.all(|width| width == first).then_some(first)
 }
 
 impl OtelEmbeddingModel {
     /// Records the duration and tokens of one embedding call.
     fn record(
         &self,
-        reference: &ModelRef,
+        asked: &Asked,
         answer: &Result<EmbeddingResponse>,
         elapsed: std::time::Duration,
-        inputs: usize,
     ) {
         let instruments: &Instruments = self.telemetry.instruments();
-        let mut attributes = vec![
-            KeyValue::new(gen_ai::OPERATION_NAME, "embeddings"),
-            KeyValue::new(gen_ai::PROVIDER_NAME, reference.provider.to_string()),
-        ];
-        if let Err(error) = answer {
+        let config: &OtelConfig = self.telemetry.config();
+        let mut attributes = vec![KeyValue::new(gen_ai::OPERATION_NAME, "embeddings")];
+        push_provider(&mut attributes, config, &asked.reference);
+        if config.model_in_metrics {
             attributes.push(KeyValue::new(
+                gen_ai::REQUEST_MODEL,
+                asked.reference.model.to_string(),
+            ));
+        }
+        match answer {
+            Ok(response) => attributes.push(KeyValue::new(
+                gen_ai::RESPONSE_MODEL,
+                response.model.model.to_string(),
+            )),
+            Err(error) => attributes.push(KeyValue::new(
                 ERROR_TYPE,
                 crate::transport::error_kind(error),
-            ));
+            )),
         }
         instruments
             .embeddings_duration
@@ -154,6 +203,17 @@ impl OtelEmbeddingModel {
                 instruments.embeddings_input_tokens.add(tokens, &attributes);
             }
         }
-        let _ = inputs;
+    }
+}
+
+/// The provider dimension: the standard name when the host gave one, the
+/// host's own id otherwise, never a vendor this crate invented.
+fn push_provider(attributes: &mut Vec<KeyValue>, config: &OtelConfig, reference: &ModelRef) {
+    match &config.provider_name {
+        Some(name) => attributes.push(KeyValue::new(gen_ai::PROVIDER_NAME, name.clone())),
+        None => attributes.push(KeyValue::new(
+            norte::PROVIDER,
+            reference.provider.to_string(),
+        )),
     }
 }

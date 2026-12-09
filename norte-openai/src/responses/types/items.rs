@@ -24,7 +24,7 @@ pub(crate) enum InputItem {
     Message(MessageItem),
     FunctionCall(FunctionCallItem),
     FunctionCallOutput(FunctionCallOutputItem),
-    Vendor(Value),
+    Vendor(serde_json::Map<String, Value>),
 }
 
 /// A `message` input item.

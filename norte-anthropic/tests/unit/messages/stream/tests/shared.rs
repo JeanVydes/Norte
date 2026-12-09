@@ -2,7 +2,7 @@
 
 pub(super) use super::super::*;
 pub(super) use crate::continuity::AnthropicContinuity;
-pub(super) use crate::messages::stream::values::finish_reason;
+pub(super) use crate::messages::finish_reason;
 pub(super) use futures_util::StreamExt;
 pub(super) use norte_core::Result;
 pub(super) use norte_core::{

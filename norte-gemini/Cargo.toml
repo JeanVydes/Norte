@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-readme = "../README.md"
+readme = "README.md"
 keywords = ["gemini", "google", "llm", "multimodal", "function-calling"]
 categories = ["api-bindings", "web-programming::http-client", "asynchronous"]
 
@@ -28,6 +28,7 @@ norte-testing = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [features]
+realtime = ["norte-http/websocket"]
 fuzz = []
 
 [lints]

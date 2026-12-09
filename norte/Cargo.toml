@@ -17,12 +17,17 @@ categories = ["api-bindings", "asynchronous"]
 all-features = true
 
 [dependencies]
+norte-systemone = { workspace = true, optional = true }
+norte-voyage = { workspace = true, optional = true }
+norte-mistral = { workspace = true, optional = true }
 norte-macros = { workspace = true }
 norte-core = { workspace = true }
 norte-http = { workspace = true, optional = true }
 norte-openai = { workspace = true, optional = true }
 norte-anthropic = { workspace = true, optional = true }
 norte-gemini = { workspace = true, optional = true }
+norte-elevenlabs = { workspace = true, optional = true }
+norte-stability = { workspace = true, optional = true }
 norte-bedrock = { workspace = true, optional = true }
 norte-otel = { workspace = true, optional = true }
 norte-tools = { workspace = true, optional = true }
@@ -36,10 +41,16 @@ default = ["openai"]
 # The transport is what every provider is built on, and the facade re-exports
 # it as `norte::http` for a host that builds its own profile.
 http = ["dep:norte-http"]
+systemone = ["dep:norte-systemone", "http"]
+voyage = ["dep:norte-voyage", "http"]
+mistral = ["dep:norte-mistral", "http"]
 openai = ["dep:norte-openai", "http"]
 anthropic = ["dep:norte-anthropic", "http"]
 gemini = ["dep:norte-gemini", "http"]
 bedrock = ["dep:norte-bedrock", "http"]
+realtime = ["norte-http/websocket", "norte-openai?/realtime", "norte-gemini?/realtime", "http"]
+elevenlabs = ["dep:norte-elevenlabs", "http"]
+stability = ["dep:norte-stability", "http"]
 otel = ["dep:norte-otel", "http"]
 google = ["gemini"]
 tools = ["dep:norte-tools"]
@@ -47,9 +58,13 @@ media = ["norte-core/media"]
 mcp = ["dep:norte-mcp"]
 # Test helpers are opt-in: they are not part of what an application ships.
 testing = ["dep:norte-testing"]
-full = ["openai", "anthropic", "gemini", "bedrock", "otel", "tools", "media", "mcp"]
+full = ["systemone", "voyage", "mistral", "openai", "anthropic", "gemini", "realtime", "elevenlabs", "stability", "bedrock", "otel", "tools", "media", "mcp"]
 
 [dev-dependencies]
+futures-util.workspace = true
+tokio-tungstenite.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
 async-trait = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
@@ -63,3 +78,23 @@ workspace = true
 name = "facade_smoke"
 path = "tests/facade_smoke.rs"
 required-features = ["tools"]
+
+[[test]]
+name = "batch_wires"
+required-features = ["mistral", "voyage", "testing"]
+
+[[test]]
+name = "ranking_wires"
+required-features = ["bedrock","voyage", "testing"]
+
+[[test]]
+name = "realtime_wires"
+required-features = ["realtime", "openai", "gemini"]
+
+[[test]]
+name = "injected_ports"
+required-features = ["anthropic", "gemini", "openai", "stability", "testing"]
+
+[[test]]
+name = "assessment_wires"
+required-features = ["mistral","systemone","gemini","openai","testing"]

@@ -17,7 +17,7 @@ use crate::sse::SseStream;
 
 mod decode;
 
-pub use crate::limit::{MAX_RESPONSE_BYTES, read_bounded, read_json};
+pub use crate::limit::{MAX_RESPONSE_BYTES, read_bounded, read_dto, read_json};
 pub(crate) use decode::stream_accept;
 pub use decode::{check_status, decode, decode_for};
 
@@ -70,6 +70,17 @@ impl PortedClient {
     pub async fn send_json(&self, request: HttpRequest) -> Result<Value> {
         let response = self.transport.send(request).await?;
         read_json(check_status(response).await?).await
+    }
+
+    /// Decode a successful response directly into its known wire shape.
+    ///
+    /// # Errors
+    /// Reports transport, status, size-limit, or wire schema errors.
+    pub async fn send_dto<T: serde::de::DeserializeOwned>(
+        &self,
+        request: HttpRequest,
+    ) -> Result<T> {
+        read_dto(check_status(self.transport.send(request).await?).await?).await
     }
 
     /// Sends a request and decodes its body as a stream of `SSE` events.
@@ -151,3 +162,11 @@ pub fn body_of(bytes: Vec<u8>) -> crate::port::BodyStream {
         async move { Ok(Bytes::from(bytes)) },
     ))
 }
+
+/// Shared, bounded native file-job exchanges.
+pub mod file_jobs;
+/// HTTP ranking with an injected codec.
+pub mod ranking;
+
+/// Host-bound, byte-limited JSON operations.
+pub mod binding;

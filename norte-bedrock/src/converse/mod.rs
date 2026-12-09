@@ -173,18 +173,7 @@ impl WireAdapter for BedrockConverse {
     /// asks, or when the wire has no field for a requested control, and a codec
     /// error when a part cannot be expressed.
     fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
-        self.capabilities.check_request(&self.reference, request)?;
-        self.profile.check_wire_params(
-            &self.reference,
-            &request.params,
-            &[
-                norte_core::SupportedParam::Temperature,
-                norte_core::SupportedParam::TopP,
-                norte_core::SupportedParam::MaxOutputTokens,
-                norte_core::SupportedParam::StopSequences,
-            ],
-        )?;
-        request::build(&self.reference, &self.continuity, quirks, request)
+        Ok(serde_json::to_value(self.prepare(request, quirks)?)?)
     }
 
     fn continuity(&self) -> &dyn ContinuityAdapter {
@@ -200,3 +189,26 @@ impl WireAdapter for BedrockConverse {
         )
     }
 }
+
+impl BedrockConverse {
+    fn prepare(
+        &self,
+        request: &ModelRequest,
+        quirks: &Quirks,
+    ) -> Result<types::request::ConverseRequest> {
+        self.capabilities.check_request(&self.reference, request)?;
+        self.profile.check_wire_params(
+            &self.reference,
+            &request.params,
+            &[
+                norte_core::SupportedParam::Temperature,
+                norte_core::SupportedParam::TopP,
+                norte_core::SupportedParam::MaxOutputTokens,
+                norte_core::SupportedParam::StopSequences,
+            ],
+        )?;
+        request::prepare(&self.reference, &self.continuity, quirks, request)
+    }
+}
+
+mod token_count;

@@ -51,10 +51,11 @@ impl CacheTtl {
 /// Returns a capability error when the extension names a TTL this wire cannot
 /// express.
 pub(crate) fn cache_ttl(request: &ModelRequest) -> Result<Option<String>> {
-    let requested: Option<&Value> = request
-        .extensions
-        .iter()
-        .find_map(|(key, value)| (key.path() == Some(CACHE_TTL)).then_some(value));
+    let requested: Option<&Value> = request.extensions.iter().find_map(|(key, value)| {
+        (key.family().map(norte_core::WireFamily::as_str) == Some(WIRE_CONVERSE)
+            && key.path() == Some(CACHE_TTL))
+        .then_some(value)
+    });
     let Some(value) = requested else {
         return Ok(None);
     };

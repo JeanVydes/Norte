@@ -93,6 +93,12 @@ pub enum Quirk {
     NoSeed,
     /// The vendor does not accept stop sequences.
     NoStopSequences,
+    /// A category-scoring response may omit the aggregate flagged verdict.
+    ModerationCategoryVerdictsOnly,
+    /// Indexed ranking uses `top_n` and `results` rather than `top_k` and `data`.
+    RankingResultsEnvelope,
+    /// Indexed ranking reports native token and billed-unit counters in the `meta` object.
+    RankingMeteredMetadata,
     /// A quirk the host defines for its own transport or proxy.
     ///
     /// Adapters do not interpret it: it carries a name and whatever fields the

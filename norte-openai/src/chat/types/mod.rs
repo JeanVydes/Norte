@@ -16,6 +16,7 @@
 //! [`norte_core::ToolChoice`] and an effort is [`norte_core::ReasoningEffort`];
 //! a type here only says how this wire spells them.
 
+use crate::function_definition::FunctionDefinition;
 use norte_core::ReasoningEffort;
 use serde::Serialize;
 use serde_json::Value;
@@ -195,13 +196,4 @@ pub(crate) struct Tool {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ToolKind {
     Function,
-}
-
-/// What a function tool is: its name, what it does and its argument schema.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct FunctionDefinition {
-    pub name: String,
-    pub description: String,
-    pub parameters: Value,
-    pub strict: bool,
 }

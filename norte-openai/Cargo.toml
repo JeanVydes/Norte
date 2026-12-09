@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
-readme = "../README.md"
+readme = "README.md"
 keywords = ["openai", "gpt", "llm", "responses", "chat-completions"]
 categories = ["api-bindings", "web-programming::http-client", "asynchronous"]
 
@@ -29,6 +29,7 @@ bytes = { workspace = true }
 norte-testing = { workspace = true }
 
 [features]
+realtime = ["norte-http/websocket"]
 fuzz = []
 
 [lints]

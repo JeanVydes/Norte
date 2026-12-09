@@ -1,97 +1,82 @@
-//! The citations a candidate carries: grounding chunks and attributions, plus
-//! the vendor's citation metadata.
+//! Neutral citations built from native generated candidate sources.
+use crate::generate::output::Candidate;
+use norte_core::{Citation, CitationSource, Result, StreamEvent};
+use std::collections::BTreeSet;
 
-use norte_core::{Citation, CitationSource, StreamEvent};
-use serde_json::Value;
-
-use super::Decoder;
-use super::values::uri_only;
-
-impl Decoder {
-    /// Surfaces search / maps grounding as neutral `URL` citations on the text
-    /// part being streamed, from both `groundingMetadata.groundingChunks` and a
-    /// candidate's `groundingAttributions`.
-    pub(super) fn grounding(&self, candidate: &Value, events: &mut Vec<StreamEvent>) {
-        let Some(index) = self.text_index else {
-            return;
+pub(super) fn grounding(index: u32, candidate: &Candidate, events: &mut Vec<StreamEvent>) {
+    let chunks = candidate
+        .grounding_metadata
+        .iter()
+        .flat_map(|g| &g.grounding_chunks);
+    let attributed = candidate
+        .grounding_attributions
+        .iter()
+        .filter_map(|a| a.source_id.as_ref()?.grounding_chunk.as_ref());
+    let mut seen = BTreeSet::new();
+    for chunk in chunks.chain(attributed) {
+        let Some(context) = chunk
+            .web
+            .as_ref()
+            .or(chunk.retrieved_context.as_ref())
+            .or(chunk.maps.as_ref())
+        else {
+            continue;
         };
-        let chunks = candidate
-            .get("groundingMetadata")
-            .and_then(|metadata| metadata.get("groundingChunks"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten();
-        let attributed = candidate
-            .get("groundingAttributions")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|attribution| attribution.get("sourceId"))
-            .filter_map(|source| source.get("groundingChunk"));
-        let mut seen = std::collections::BTreeSet::new();
-        for chunk in chunks.chain(attributed) {
-            let context = ["web", "retrievedContext", "maps"]
-                .iter()
-                .find_map(|key| chunk.get(*key));
-            let Some(context) = context else {
-                continue;
-            };
-            let Some(uri) = norte_core::wire::opt_str(context, "uri") else {
-                continue;
-            };
-            if !seen.insert(uri.to_owned()) {
-                continue;
-            }
+        let Some(uri) = &context.uri else {
+            continue;
+        };
+        if seen.insert(uri) {
             events.push(StreamEvent::Citation {
                 index,
                 citation: Citation {
-                    source: CitationSource::Url(uri.to_owned()),
-                    title: norte_core::wire::opt_str(context, "title").map(ToOwned::to_owned),
+                    source: CitationSource::Url(uri.clone()),
+                    title: context.title.clone(),
                 },
             });
         }
     }
+}
 
-    /// Surfaces `citationMetadata` sources as neutral citations on the text part
-    /// being streamed. A source carrying only a URI maps onto a `URL` citation;
-    /// one with ranges or licensing keeps its vendor object, so nothing is lost.
-    pub(super) fn citation_metadata(&self, candidate: &Value, events: &mut Vec<StreamEvent>) {
-        let Some(index) = self.text_index else {
-            return;
-        };
-        let Some(metadata) = candidate
-            .get("citationMetadata")
-            .filter(|value| !value.is_null())
-        else {
-            return;
-        };
-        let Some(sources) = metadata
-            .get("citationSources")
-            .or_else(|| metadata.get("citations"))
-            .and_then(Value::as_array)
-        else {
-            return;
-        };
-        let mut seen = std::collections::BTreeSet::new();
-        for source in sources {
-            if !seen.insert(source.to_string()) {
-                continue;
-            }
-            let title = norte_core::wire::opt_str(source, "title").map(ToOwned::to_owned);
-            let citation = match uri_only(source) {
-                Some(uri) => Citation {
-                    source: CitationSource::Url(uri.to_owned()),
-                    title,
-                },
-                None => Citation {
-                    source: CitationSource::Extension {
-                        namespace: "google".to_owned(),
-                        data: source.clone(),
-                    },
-                    title,
-                },
-            };
-            events.push(StreamEvent::Citation { index, citation });
+pub(super) fn citation_metadata(
+    index: u32,
+    candidate: &Candidate,
+    events: &mut Vec<StreamEvent>,
+) -> Result<()> {
+    let Some(metadata) = &candidate.citation_metadata else {
+        return Ok(());
+    };
+    let mut seen = BTreeSet::new();
+    let sources = if metadata.citation_sources.is_empty() {
+        &metadata.citations
+    } else {
+        &metadata.citation_sources
+    };
+    for source in sources {
+        let canonical = serde_json::to_string(source)?;
+        if !seen.insert(canonical) {
+            continue;
         }
+        let uri = source.uri.as_ref().filter(|_| {
+            source.start_index.is_none()
+                && source.end_index.is_none()
+                && source.license.is_none()
+                && source.publication_date.is_none()
+                && source.extra.is_empty()
+        });
+        let source_kind = match uri {
+            Some(uri) => CitationSource::Url(uri.clone()),
+            None => CitationSource::Extension {
+                namespace: "google".to_owned(),
+                data: serde_json::to_value(source)?,
+            },
+        };
+        events.push(StreamEvent::Citation {
+            index,
+            citation: Citation {
+                source: source_kind,
+                title: source.title.clone(),
+            },
+        });
     }
+    Ok(())
 }

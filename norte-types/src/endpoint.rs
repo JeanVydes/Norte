@@ -9,70 +9,106 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// One operation a profile can reach.
-///
-/// The variants are what the adapters send, not every operation a vendor has: a
-/// wire that offers more (files, cached content) reaches them through the
-/// endpoint's own path on its profile, without a variant of this enum.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum Endpoint {
-    /// A chat-style generation: the streaming call the engine opens for every
-    /// turn of a wire whose resource is the conversation itself.
-    Inference,
-    /// A generation through the `Responses` resource, which `OpenAI` has beside
-    /// the chat one.
-    Responses,
-    /// The blocking form of a generation, where a wire has one.
-    InferenceBlocking,
-    /// Counting the tokens of a prompt without generating.
-    CountTokens,
-    /// Turning content into vectors.
-    Embedding,
-    /// Listing the models a vendor offers, for discovery.
-    Models,
-}
-
-impl Endpoint {
-    /// Every endpoint a profile can name.
-    #[must_use]
-    pub fn all() -> &'static [Self] {
-        &[
-            Self::Inference,
-            Self::Responses,
-            Self::InferenceBlocking,
-            Self::CountTokens,
-            Self::Embedding,
-            Self::Models,
-        ]
-    }
-
-    /// The key this endpoint is written under in a profile.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Inference => "inference",
-            Self::Responses => "responses",
-            Self::InferenceBlocking => "inference_blocking",
-            Self::CountTokens => "count_tokens",
-            Self::Embedding => "embedding",
-            Self::Models => "models",
+macro_rules! endpoints {
+    ($(($name:ident,$key:literal,$doc:literal)),+ $(,)?)=>{
+        /// One configurable protocol endpoint. Identity describes the wire
+        /// resource, not the model's capability or a global vendor registry.
+        #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Deserialize,schemars::JsonSchema)]
+        #[non_exhaustive]
+        pub enum Endpoint {$(#[doc=$doc] #[serde(rename=$key)] $name,)+}
+        impl Endpoint {
+            /// Every endpoint a profile can name.
+            #[must_use]
+            pub const fn all()-> &'static [Self]{&[$(Self::$name,)+]}
+            /// Stable profile key.
+            #[must_use]
+            pub const fn as_str(self)-> &'static str{match self {$(Self::$name=>$key,)+}}
         }
-    }
+    };
 }
+endpoints!(
+    (
+        ChatClassification,
+        "chat_classification",
+        "Classify an ordered chat."
+    ),
+    (
+        ChatModeration,
+        "chat_moderation",
+        "Moderate an ordered chat."
+    ),
+    (
+        SpeechTranslation,
+        "speech_translation",
+        "Translate spoken audio."
+    ),
+    (
+        AudioGeneration,
+        "audio_generation",
+        "Generate sound from a description."
+    ),
+    (MusicGeneration, "music_generation", "Generate music."),
+    (VideoGeneration, "video_generation", "Start a video job."),
+    (
+        VideoOperation,
+        "video_operation",
+        "Retrieve a native video job snapshot."
+    ),
+    (Classification, "classification", "Native classification."),
+    (
+        Moderation,
+        "moderation",
+        "Score provider-native moderation categories."
+    ),
+    (Decision, "decision", "Make a bounded native decision."),
+    (
+        Inference,
+        "inference",
+        "Streaming conversational generation."
+    ),
+    (Responses, "responses", "Responses-style model generation."),
+    (
+        InferenceBlocking,
+        "inference_blocking",
+        "Blocking generation."
+    ),
+    (
+        CountTokens,
+        "count_tokens",
+        "Native request token counting."
+    ),
+    (
+        BatchSubmit,
+        "batch_submit",
+        "Submit one native inference job on a dedicated route."
+    ),
+    (
+        BatchList,
+        "batch_list",
+        "List native inference jobs on a dedicated route."
+    ),
+    (BatchJobs, "batch_jobs", "Native batch job collection."),
+    (Rerank, "rerank", "Rank documents relative to a query."),
+    (Embedding, "embedding", "Turn model input into vectors."),
+    (Models, "models", "List provider models."),
+    (
+        ImageGeneration,
+        "image_generation",
+        "Produce images from a prompt."
+    ),
+    (ImageEditing, "image_editing", "Transform existing images."),
+    (
+        SpeechRecognition,
+        "speech_recognition",
+        "Transcribe speech."
+    ),
+    (SpeechSynthesis, "speech_synthesis", "Synthesize speech."),
+    (
+        Realtime,
+        "realtime",
+        "Establish a native bidirectional session."
+    ),
+);
 
 /// The paths of one profile, by operation.
 ///

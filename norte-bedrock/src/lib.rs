@@ -13,6 +13,8 @@ reads the `Converse` events from it.
 [`ModelRef`]: norte_core::ModelRef
 [`VendorProfile`]: norte_http::VendorProfile"]
 
+pub mod batch;
+
 /// Continuity interpreted by the `Bedrock` adapter.
 pub mod continuity;
 /// The `Converse` surface: request encoding, stream decoding and its types.
@@ -41,3 +43,6 @@ pub fn capabilities_from_json(
     serde_json::from_value(value.clone())
         .map_err(|error| norte_core::Error::Codec(error.to_string()))
 }
+
+/// Native Agent Runtime ranking wire.
+pub mod rerank;

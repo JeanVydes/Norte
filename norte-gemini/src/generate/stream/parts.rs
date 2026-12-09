@@ -1,44 +1,39 @@
 //! The per-part decoding of a Gemini stream event: text, reasoning, tool calls,
 //! provider-executed code and media.
 
-use norte_core::wire::{base64_decode, opt_str};
+use crate::generate::content::{Blob, FileReference, FunctionCall};
+use crate::generate::output::parts::{CodeResult, ExecutableCode, Part as NativePart};
+use norte_core::wire::base64_decode;
 use norte_core::{
-    CallId, ExtensionPart, MediaPart, MediaSource, Part, ReasoningVisibility, Result, StreamEvent,
+    CallId, ExtensionPart, MediaMetadata, MediaPart, MediaSource, MimeType, Part,
+    ReasoningVisibility, Result, StreamEvent,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 
 use super::Decoder;
-use super::values::{media_kind, media_metadata, mime_of, provider_tool};
+use super::values::{media_kind, provider_tool};
 
 impl Decoder {
-    pub(super) fn part(&mut self, part: &Value, events: &mut Vec<StreamEvent>) -> Result<()> {
-        if let Some(call) = part.get("functionCall").filter(|call| !call.is_null()) {
+    pub(super) fn part(&mut self, part: &NativePart, events: &mut Vec<StreamEvent>) -> Result<()> {
+        if let Some(call) = &part.function_call {
             return self.function_call(part, call, events);
         }
-        if let Some(code) = part.get("executableCode").filter(|code| !code.is_null()) {
+        if let Some(code) = &part.executable_code {
             return self.executable_code(part, code, events);
         }
-        if let Some(result) = part
-            .get("codeExecutionResult")
-            .filter(|result| !result.is_null())
-        {
+        if let Some(result) = &part.code_execution_result {
             return self.code_execution_result(part, result, events);
         }
-        if let Some(data) = part.get("inlineData").filter(|data| !data.is_null()) {
+        if let Some(data) = &part.inline_data {
             return self.inline_data(part, data, events);
         }
-        if let Some(data) = part.get("fileData").filter(|data| !data.is_null()) {
+        if let Some(data) = &part.file_data {
             return self.file_data(part, data, events);
         }
-        if let Some(text) = opt_str(part, "text") {
-            let thought = part
-                .get("thought")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            return self.text(part, text, thought, events);
+        if let Some(text) = &part.text {
+            return self.text(part, text, part.thought.unwrap_or(false), events);
         }
-        self.extension(part, events);
-        Ok(())
+        self.extension(part, events)
     }
 
     /// A provider-executed `executableCode` block becomes a typed
@@ -46,8 +41,8 @@ impl Decoder {
     /// stays byte-exact (FR-ADP-3).
     fn executable_code(
         &mut self,
-        part: &Value,
-        code: &Value,
+        part: &NativePart,
+        code: &ExecutableCode,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
         let index = self.alloc();
@@ -55,13 +50,13 @@ impl Decoder {
         self.code_call = Some(call_id);
         events.push(StreamEvent::Continuity {
             index,
-            fragment: self.continuity.fragment(part)?,
+            fragment: self.continuity.fragment(&serde_json::to_value(part)?)?,
         });
         events.push(StreamEvent::ProviderToolCall {
             index,
             call_id,
             tool: provider_tool(),
-            input: code.clone(),
+            input: serde_json::to_value(code)?,
         });
         self.break_text();
         Ok(())
@@ -71,21 +66,21 @@ impl Decoder {
     /// `ProviderToolResult`, correlated with the preceding `executableCode`.
     fn code_execution_result(
         &mut self,
-        part: &Value,
-        result: &Value,
+        part: &NativePart,
+        result: &CodeResult,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
         let index = self.alloc();
         let call_id = self.code_call.take().unwrap_or_default();
         events.push(StreamEvent::Continuity {
             index,
-            fragment: self.continuity.fragment(part)?,
+            fragment: self.continuity.fragment(&serde_json::to_value(part)?)?,
         });
         events.push(StreamEvent::ProviderToolResult {
             index,
             call_id,
             tool: provider_tool(),
-            output: result.clone(),
+            output: serde_json::to_value(result)?,
             citations: Vec::new(),
         });
         self.break_text();
@@ -95,29 +90,31 @@ impl Decoder {
     /// Captures any part this decoder does not model — including server-side tool
     /// parts — as an opaque `Extension`, so unknown wire blocks round-trip
     /// unchanged (FR-ADP-3).
-    fn extension(&mut self, part: &Value, events: &mut Vec<StreamEvent>) {
-        if part.as_object().is_none_or(serde_json::Map::is_empty) {
-            return;
+    fn extension(&mut self, part: &NativePart, events: &mut Vec<StreamEvent>) -> Result<()> {
+        let data = serde_json::to_value(part)?;
+        if data.as_object().is_some_and(Map::is_empty) {
+            return Ok(());
         }
         let index = self.alloc();
         events.push(StreamEvent::Part {
             index,
             part: Part::Extension(ExtensionPart {
-                namespace: "google".to_owned(),
-                data: part.clone(),
+                namespace: "google".into(),
+                data,
             }),
         });
         self.break_text();
+        Ok(())
     }
 
     fn text(
         &mut self,
-        part: &Value,
+        part: &NativePart,
         text: &str,
         thought: bool,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
-        let signature = opt_str(part, "thoughtSignature");
+        let signature = part.thought_signature.as_deref();
         if thought {
             let index = self.reasoning_index.unwrap_or_else(|| {
                 let index = self.alloc();
@@ -135,11 +132,7 @@ impl Decoder {
                 text: text.to_owned(),
             });
             if let Some(signature) = signature {
-                let wire = json!({
-                    "text": self.reasoning,
-                    "thought": true,
-                    "thoughtSignature": signature,
-                });
+                let wire = signed_text(&self.reasoning, Some(true), signature)?;
                 events.push(StreamEvent::Continuity {
                     index,
                     fragment: self.continuity.fragment(&wire)?,
@@ -158,7 +151,7 @@ impl Decoder {
                 text: text.to_owned(),
             });
             if let Some(signature) = signature {
-                let wire = json!({ "text": self.text, "thoughtSignature": signature });
+                let wire = signed_text(&self.text, None, signature)?;
                 events.push(StreamEvent::Continuity {
                     index,
                     fragment: self.continuity.fragment(&wire)?,
@@ -170,14 +163,17 @@ impl Decoder {
 
     fn function_call(
         &mut self,
-        part: &Value,
-        call: &Value,
+        part: &NativePart,
+        call: &FunctionCall<Map<String, Value>>,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
         let index = self.alloc();
         let call_id = CallId::new();
-        let name = opt_str(call, "name").unwrap_or_default().to_owned();
-        let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
+        let name = call.name.clone();
+        let arguments = match &call.args {
+            Some(args) => serde_json::to_string(args)?,
+            None => "{}".into(),
+        };
         self.saw_tool_call = true;
         events.push(StreamEvent::ToolCallStart {
             index,
@@ -188,11 +184,11 @@ impl Decoder {
             index,
             call_id,
             name: None,
-            arguments: arguments.to_string(),
+            arguments,
         });
         events.push(StreamEvent::Continuity {
             index,
-            fragment: self.continuity.fragment(part)?,
+            fragment: self.continuity.fragment(&serde_json::to_value(part)?)?,
         });
         events.push(StreamEvent::ToolCallDone { index });
         self.break_text();
@@ -201,18 +197,18 @@ impl Decoder {
 
     fn inline_data(
         &mut self,
-        part: &Value,
-        data: &Value,
+        part: &NativePart,
+        data: &Blob,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
-        let bytes = base64_decode("gemini", opt_str(data, "data").unwrap_or_default())?;
-        let mime = mime_of(data)?;
+        let bytes = base64_decode("gemini", &data.data)?;
+        let mime = MimeType::new(&data.mime_type)?;
         let index = self.alloc();
         events.push(StreamEvent::MediaStart {
             index,
             kind: media_kind(mime.as_str()),
             mime,
-            metadata: media_metadata(part),
+            metadata: media_metadata(part)?,
         });
         events.push(StreamEvent::MediaChunk {
             index,
@@ -225,15 +221,15 @@ impl Decoder {
 
     fn file_data(
         &mut self,
-        part: &Value,
-        data: &Value,
+        part: &NativePart,
+        data: &FileReference,
         events: &mut Vec<StreamEvent>,
     ) -> Result<()> {
-        let uri = opt_str(data, "fileUri").unwrap_or_default().to_owned();
-        let mime = mime_of(data)?;
+        let uri = data.file_uri.clone();
+        let mime = MimeType::new(&data.mime_type)?;
         let index = self.alloc();
         let mut media = MediaPart::new(media_kind(mime.as_str()), MediaSource::Url(uri), mime);
-        media.metadata = media_metadata(part);
+        media.metadata = media_metadata(part)?;
         events.push(StreamEvent::Part {
             index,
             part: Part::Media(media),
@@ -241,4 +237,30 @@ impl Decoder {
         self.break_text();
         Ok(())
     }
+}
+
+fn media_metadata(part: &NativePart) -> Result<MediaMetadata> {
+    let mut metadata = MediaMetadata::default();
+    if let Some(video) = &part.video_metadata {
+        metadata
+            .extension
+            .insert("google.video_metadata".into(), serde_json::to_value(video)?);
+    }
+    Ok(metadata)
+}
+
+fn signed_text(text: &str, thought: Option<bool>, signature: &str) -> Result<Value> {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SignedText<'a> {
+        text: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thought: Option<bool>,
+        thought_signature: &'a str,
+    }
+    Ok(serde_json::to_value(SignedText {
+        text,
+        thought,
+        thought_signature: signature,
+    })?)
 }

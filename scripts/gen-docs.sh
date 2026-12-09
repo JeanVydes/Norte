@@ -112,6 +112,18 @@ render(pathlib.Path("norte/src/lib.rs"), "features", feature_table(), prefix="//
 render(pathlib.Path("guide/src/reference/crates.md"), "crates", crate_table())
 render(pathlib.Path("README.md"), "crates", readme_crate_table())
 
+rows = ["| Operation | Checked native scope | Fixture source |", "| --- | --- | --- |"]
+for row in pathlib.Path("guide/inference-evidence.tsv").read_text().splitlines():
+    operation, scope, paths = row.split("\t")
+    refs = []
+    for filename in paths.split():
+        path = pathlib.Path(filename)
+        if not path.is_file():
+            drift.append(f"missing inference fixture: {filename}")
+        refs.append(f"[{path.parts[0]}:{path.stem}](../../../{filename})")
+    rows.append(f"| {operation} | {scope} | {', '.join(refs)} |")
+render(pathlib.Path("guide/src/reference/inference.md"), "inference", "\n".join(rows))
+
 if drift:
     for entry in drift:
         print(entry, file=sys.stderr)

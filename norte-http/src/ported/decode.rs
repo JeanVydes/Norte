@@ -20,6 +20,45 @@ use crate::sse::json::JsonDecoder;
 use crate::sse::{SseDecoder, SseEvent, SseStream};
 use crate::{StreamFraming, VendorProfile};
 
+/// What every event of one response carries: the head's metadata.
+#[derive(Clone, Copy)]
+struct Head {
+    status: u16,
+    retry_count: u32,
+}
+
+impl Head {
+    fn of(response: &HttpResponse) -> Self {
+        Self {
+            status: response.head.status,
+            retry_count: response.head.retry_count,
+        }
+    }
+
+    /// Attaches the metadata to `event`, once: the first event carries it, and a
+    /// later one does not repeat it.
+    fn attach(self, event: &mut SseEvent, attached: &mut bool, request_id: Option<&str>) {
+        if *attached {
+            return;
+        }
+        event.response_status = Some(self.status);
+        event.transport_retries = Some(self.retry_count);
+        event.request_id = request_id.map(ToOwned::to_owned);
+        *attached = true;
+    }
+
+    /// The event a stream with no event of its own still yields, so its
+    /// metadata is never lost.
+    fn empty_event(self, request_id: Option<&str>) -> SseEvent {
+        SseEvent {
+            response_status: Some(self.status),
+            transport_retries: Some(self.retry_count),
+            request_id: request_id.map(ToOwned::to_owned),
+            ..SseEvent::default()
+        }
+    }
+}
+
 /// How a body is framed, read from the profile's quirks.
 fn framing(profile: Option<&VendorProfile>) -> StreamFraming {
     profile
@@ -38,24 +77,36 @@ fn framing(profile: Option<&VendorProfile>) -> StreamFraming {
 /// event, so a consumer sees them even when the body carries no event of its
 /// own: a fully empty stream still yields one event with the metadata.
 pub fn decode_for(response: HttpResponse, profile: &VendorProfile) -> SseStream {
-    match framing(Some(profile)) {
-        StreamFraming::Sse => decode(response),
+    decode_stream(response, framing(Some(profile)))
+}
+
+/// Decodes `response`'s body as `SSE` events.
+/// Decodes a response body as `SSE` events.
+///
+/// This is the framing on its own: it knows nothing of a vendor's quirks, and a
+/// protocol whose stream is `SSE` (MCP, for one) reads its events with it.
+pub fn decode(response: HttpResponse) -> SseStream {
+    decode_stream(response, StreamFraming::Sse)
+}
+
+/// Decodes a response body as events of `framing`.
+fn decode_stream(response: HttpResponse, framing: StreamFraming) -> SseStream {
+    match framing {
+        StreamFraming::Sse => decode_sse(response),
         other => decode_json(response, other),
     }
 }
 
-/// Decodes `response`'s body as `SSE` events.
-pub fn decode(response: HttpResponse) -> SseStream {
-    let status = response.head.status;
-    let retry_count = response.head.retry_count;
-    let provider_request_id = Arc::new(response.head.request_id.clone());
+fn decode_sse(response: HttpResponse) -> SseStream {
+    let head = Head::of(&response);
+    let request_id = Arc::new(response.head.request_id.clone());
     Box::pin(futures_util::stream::unfold(
         Some((
             response.body,
             SseDecoder::new(),
             VecDeque::<Result<SseEvent>>::new(),
             false,
-            provider_request_id,
+            request_id,
         )),
         move |state| async move {
             let (mut stream, mut decoder, mut pending, mut attached, request_id) = state?;
@@ -65,12 +116,7 @@ pub fn decode(response: HttpResponse) -> SseStream {
                         Ok(event) => event,
                         Err(error) => return Some((Err(error), None)),
                     };
-                    if !attached {
-                        event.response_status = Some(status);
-                        event.transport_retries = Some(retry_count);
-                        event.request_id.clone_from(request_id.as_ref());
-                        attached = true;
-                    }
+                    head.attach(&mut event, &mut attached, request_id.as_deref());
                     return Some((
                         Ok(event),
                         Some((stream, decoder, pending, attached, request_id)),
@@ -84,15 +130,7 @@ pub fn decode(response: HttpResponse) -> SseStream {
                             return Some((Err(error), None));
                         }
                         if !attached {
-                            return Some((
-                                Ok(SseEvent {
-                                    response_status: Some(status),
-                                    transport_retries: Some(retry_count),
-                                    request_id: request_id.as_ref().clone(),
-                                    ..SseEvent::default()
-                                }),
-                                None,
-                            ));
+                            return Some((Ok(head.empty_event(request_id.as_deref())), None));
                         }
                         return None;
                     }
@@ -104,16 +142,15 @@ pub fn decode(response: HttpResponse) -> SseStream {
 
 /// Decodes `response`'s body as documents of a framing that is not `SSE`.
 fn decode_json(response: HttpResponse, framing: StreamFraming) -> SseStream {
-    let status = response.head.status;
-    let retry_count = response.head.retry_count;
-    let provider_request_id = Arc::new(response.head.request_id.clone());
+    let head = Head::of(&response);
+    let request_id = Arc::new(response.head.request_id.clone());
     Box::pin(futures_util::stream::unfold(
         Some((
             response.body,
             JsonDecoder::new(),
             VecDeque::<Result<SseEvent>>::new(),
             false,
-            provider_request_id,
+            request_id,
             framing,
         )),
         move |state| async move {
@@ -124,12 +161,7 @@ fn decode_json(response: HttpResponse, framing: StreamFraming) -> SseStream {
                         Ok(event) => event,
                         Err(error) => return Some((Err(error), None)),
                     };
-                    if !attached {
-                        event.response_status = Some(status);
-                        event.transport_retries = Some(retry_count);
-                        event.request_id.clone_from(request_id.as_ref());
-                        attached = true;
-                    }
+                    head.attach(&mut event, &mut attached, request_id.as_deref());
                     return Some((
                         Ok(event),
                         Some((stream, decoder, pending, attached, request_id, framing)),
@@ -140,15 +172,7 @@ fn decode_json(response: HttpResponse, framing: StreamFraming) -> SseStream {
                     Some(Err(error)) => return Some((Err(error), None)),
                     None => {
                         if !attached {
-                            return Some((
-                                Ok(SseEvent {
-                                    response_status: Some(status),
-                                    transport_retries: Some(retry_count),
-                                    request_id: request_id.as_ref().clone(),
-                                    ..SseEvent::default()
-                                }),
-                                None,
-                            ));
+                            return Some((Ok(head.empty_event(request_id.as_deref())), None));
                         }
                         return None;
                     }

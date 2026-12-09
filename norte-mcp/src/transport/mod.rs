@@ -6,18 +6,19 @@
 //! embedding and for tests. Both share one [`Transport`] trait, so a host that
 //! needs a different channel (a socket, a browser bridge) can implement it
 //! without touching the client or the server.
+//!
+//! The framing is its own module: it bounds a frame and a stderr line, and it
+//! is what a pipe transport reads and writes.
 
 use async_trait::async_trait;
-#[cfg(not(target_arch = "wasm32"))]
-use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsStr;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::Stdio;
 #[cfg(not(target_arch = "wasm32"))]
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 #[cfg(not(target_arch = "wasm32"))]
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,12 +27,11 @@ use tokio::task::JoinHandle;
 use crate::error::{McpError, McpResult};
 use crate::jsonrpc::Message;
 
-/// The largest frame a transport will read before refusing it.
-///
-/// A tool result can be large, but not unbounded: the cap is what keeps a
-/// hostile or broken peer from exhausting the client's memory with one line.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+mod framing;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use framing::{MAX_FRAME_BYTES, drain_stderr, read_framed, write_framed};
 
 /// A bidirectional stream of MCP messages.
 ///
@@ -66,76 +66,42 @@ pub trait Transport: Send + Sync + 'static {
     }
 }
 
-/// Reads one newline-delimited `JSON-RPC` frame, skipping blank keep-alive lines.
-///
-/// A frame is bounded by [`MAX_FRAME_BYTES`]: a peer that never sends a newline
-/// cannot make this grow without end, the same way the `SSE` and `EventStream`
-/// framings are bounded.
-///
-/// # Errors
-///
-/// Returns [`McpError::Io`] on a read failure, [`McpError::Transport`] when a
-/// frame passes the bound, and a `JSON` or protocol error when the frame is not
-/// a valid `JSON-RPC` message.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn read_framed<R>(reader: &mut R) -> McpResult<Option<Message>>
-where
-    R: AsyncBufRead + Unpin,
-{
-    loop {
-        let mut line = String::new();
-        let mut bounded = tokio::io::AsyncReadExt::take(&mut *reader, MAX_FRAME_BYTES as u64);
-        let read = AsyncBufReadExt::read_line(&mut bounded, &mut line).await?;
-        if read == 0 {
-            return Ok(None);
-        }
-        if !line.ends_with('\n') && read >= MAX_FRAME_BYTES {
-            return Err(McpError::Transport(format!(
-                "a frame exceeds the {MAX_FRAME_BYTES} byte limit"
-            )));
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let value: Value = serde_json::from_str(trimmed)?;
-        return Message::from_value(value).map(Some);
-    }
-}
-
-/// Writes one message followed by a newline.
-///
-/// # Errors
-///
-/// Returns an error when the message cannot be encoded or the write fails.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn write_framed<W>(writer: &mut W, message: &Message) -> McpResult<()>
-where
-    W: AsyncWrite + Unpin,
-{
-    let mut line = serde_json::to_string(message)?;
-    line.push('\n');
-    writer.write_all(line.as_bytes()).await?;
-    writer.flush().await?;
-    Ok(())
-}
-
 /// An in-process transport pair.
 ///
-/// [`ChannelTransport::pair`] returns two ends; each sends to the other. It is the
-/// transport used by the crate's tests and by hosts that embed an MCP server
+/// [`ChannelTransport::pair`] returns two ends; each sends to the other. It is
+/// the transport used by the crate's tests and by hosts that embed an MCP server
 /// directly in the same process.
+///
+/// The queues are bounded: a producer that is faster than its consumer waits
+/// instead of growing the process's memory without end, which is the same
+/// backpressure a pipe or a socket gives. The default capacity is
+/// [`DEFAULT_CHANNEL_CAPACITY`], and [`pair_with_capacity`](Self::pair_with_capacity)
+/// sets another.
 pub struct ChannelTransport {
-    outgoing: tokio::sync::mpsc::UnboundedSender<Message>,
-    incoming: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Message>>,
+    outgoing: tokio::sync::mpsc::Sender<Message>,
+    incoming: tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Message>>,
 }
 
+/// How many messages one direction of a [`ChannelTransport`] holds before its
+/// sender waits.
+pub const DEFAULT_CHANNEL_CAPACITY: usize = 64;
+
 impl ChannelTransport {
-    /// Creates a connected pair of transports.
+    /// Creates a connected pair of transports with the default capacity.
     #[must_use]
     pub fn pair() -> (Self, Self) {
-        let (left_tx, left_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (right_tx, right_rx) = tokio::sync::mpsc::unbounded_channel();
+        Self::pair_with_capacity(DEFAULT_CHANNEL_CAPACITY)
+    }
+
+    /// Creates a connected pair whose queues hold at most `capacity` messages.
+    ///
+    /// A capacity of zero would make every send wait for a receiver that is
+    /// never polled, so it is raised to one.
+    #[must_use]
+    pub fn pair_with_capacity(capacity: usize) -> (Self, Self) {
+        let capacity = capacity.max(1);
+        let (left_tx, left_rx) = tokio::sync::mpsc::channel(capacity);
+        let (right_tx, right_rx) = tokio::sync::mpsc::channel(capacity);
         (
             Self {
                 outgoing: left_tx,
@@ -152,7 +118,10 @@ impl ChannelTransport {
 #[async_trait]
 impl Transport for ChannelTransport {
     async fn send(&self, message: Message) -> McpResult<()> {
-        self.outgoing.send(message).map_err(|_| McpError::Closed)
+        self.outgoing
+            .send(message)
+            .await
+            .map_err(|_| McpError::Closed)
     }
 
     async fn recv(&self) -> McpResult<Option<Message>> {
@@ -280,19 +249,6 @@ impl Drop for StdioTransport {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-async fn drain_stderr(stderr: ChildStderr) {
-    let mut reader = BufReader::new(stderr);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match reader.read_line(&mut line).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => tracing::debug!(target: "norte_mcp::stderr", "{}", line.trim_end()),
-        }
-    }
-}
-
 #[cfg(test)]
-#[path = "../tests/unit/transport_tests.rs"]
+#[path = "../../tests/unit/transport_tests.rs"]
 mod tests;

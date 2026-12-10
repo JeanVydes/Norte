@@ -14,4 +14,24 @@ See [wire adapter conventions](../guide/src/reference/wire-conventions.md) for t
 
 `presets::openai_presets()` lists the configurable native surfaces. Each descriptor pairs a wire identity with its own relative routes, optional inference-operation association and typed quirks. Both Chat and Responses declare generation; only Responses declares Responses input counting. Models/discovery is a route, not a promise about any model. `presets::openrouter_preset()` describes compatible Chat, not every OpenAI-native service.
 
-Call `surface.profile(auth)` to materialize only that surface, then use the existing adapter with a host-chosen `ModelRef` and capabilities. The existing named constructors retain their broader addressable routes; the OpenRouter constructor also adds its public attribution headers. An overridden HTTP route does not rewrite the versioned selector inside a Batch JSONL record.
+Use `surface.profile(auth)` to bind host credentials. Named constructors use
+the same routes and headers as their presets. Batch and Media have their own
+presets. The OpenRouter preset carries public attribution headers. A route
+override does not change the versioned selector inside a Batch JSONL record.
+
+### Remote Responses continuation
+
+Use `OpenAiResponses::stream_with_options` with `ResponsesOptions` to request
+storage for a response, then read its ID from a `ResponseMetadata` event.
+For a subsequent request pass either `PreviousResponseId` or `Conversation`
+with just the new input. If the new input replies to tools, pass the earlier
+assistant messages in `tool_call_history` to resolve native call IDs. The
+adapter uses this history locally and sends only the new input. Instructions
+are supplied for each request as needed. Native token counting also accepts
+continuation through `count_with_options`.
+
+Requests use stateless encoding by default. The host selects storage and
+handles the lifetime of remote identifiers. A provider's rejection, such as an
+expired response ID, is returned to the caller. [Provider continuation and
+retention semantics](https://developers.openai.com/api/docs/guides/conversation-state?api-mode=responses)
+and [local protocol fixtures](tests/responses_continuation.rs).

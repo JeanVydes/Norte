@@ -111,6 +111,12 @@ def readme_crate_table():
 render(pathlib.Path("norte/src/lib.rs"), "features", feature_table(), prefix="//! ")
 render(pathlib.Path("guide/src/reference/crates.md"), "crates", crate_table())
 render(pathlib.Path("README.md"), "crates", readme_crate_table())
+render(
+    pathlib.Path("README.md"),
+    "responses-quickstart",
+    "```rust\n" + pathlib.Path("examples/cookbook/examples/responses.rs").read_text() + "```",
+)
+
 
 rows = ["| Operation | Checked native scope | Fixture source |", "| --- | --- | --- |"]
 for row in pathlib.Path("guide/inference-evidence.tsv").read_text().splitlines():

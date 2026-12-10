@@ -5,6 +5,7 @@
 - [Crates](reference/crates.md)
 
 - [Architecture and ownership](architecture.md)
+  - [Service configuration and public contracts](reference/configuration.md)
 - [Inference operations and portability](reference/inference.md)
   - [Assessment semantics](reference/assessments.md)
   - [Wire conventions](reference/wire-conventions.md)

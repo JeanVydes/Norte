@@ -1,44 +1,33 @@
 # Getting started
 
-## Install
+The [README quickstart](../../README.md#make-a-request) contains a complete
+program. To run its cookbook source from a Norte checkout, set the
+`OPENAI_MODEL` and `OPENAI_API_KEY` environment variables and run:
 
-```toml
-[dependencies]
-norte = { version = "0.0.2", features = ["openai"] }
-futures-util = "0.3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```sh
+cargo run --manifest-path examples/cookbook/Cargo.toml --example responses
 ```
 
-The `norte` facade re-exports core types and enabled adapters. You can also
-depend on `norte-core` and a provider crate directly. Provider features are
-`openai` (enabled by default), `anthropic`, and `gemini`.
+The [turn example](../../examples/cookbook/examples/turn.rs)
+demonstrates how an application keeps history between requests. The
+[embeddings example](../../examples/cookbook/examples/embeddings.rs) shows
+how to bind a separate model and operation. The [image input
+example](../../examples/cookbook/examples/image_in.rs) shows how to use
+an application-supplied image with a compatible wire.
 
-## Make a model request
+## Choose the binding
 
-Configure a provider adapter with a model reference, endpoint profile, and
-capabilities, then send a `ModelRequest`:
+1. Pick the narrow operation port, such as `Model`, `EmbeddingModel`,
+   `Reranker`, `NativeBatch`, or `RealtimeConnector`.
+2. Choose a wire the deployment speaks. Supply a model label and the
+   actual capabilities allowed by that deployment.
+3. Materialize an inspectable preset with host-supplied authentication or
+   build a custom profile. Install a custom transport if required by
+   your runtime.
+4. Use the operation's return shape. Drain or drop streaming responses.
+   For jobs, keep the scoped reference and schedule polling in the host.
+   For duplex, retain the session owner and close it when finished.
 
-```rust,ignore
-use futures_util::StreamExt;
-use norte_core::{Message, Model, ModelRequest};
-
-let request = ModelRequest::new(
-    model.reference().clone(),
-    vec![Message::user("Hello!")],
-);
-let mut stream = model.stream(request).await?;
-
-while let Some(event) = stream.next().await {
-    handle_model_event(event?);
-}
-```
-
-The concrete adapter determines how the request is encoded and sent. The stream
-contains neutral Norte events described in the `norte_core` Rustdoc.
-
-## What the host owns
-
-Norte returns model events and provides tool declarations and execution
-primitives. Your application decides how to maintain history, invoke tools,
-continue a tool-using interaction, handle retries and cancellation, and save
-state. Norte does not create sessions or persist conversation history.
+See [the operation matrix](reference/inference.md) for restrictions and paths
+to the compiled examples. [Service configuration](reference/configuration.md)
+covers custom profiles and optional schemas.

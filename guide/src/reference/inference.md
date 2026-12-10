@@ -31,9 +31,12 @@ Each row links to the actual local contract tests. These are **not** cloud certi
 | Speech | OpenAI transcription, native English translation, optional word/segment timing and bounded speech synthesis | [norte-openai:media_inference](../../../norte-openai/tests/media_inference.rs) |
 | Sound and music | ElevenLabs sound effects and music composition; no text-to-speech emulation | [norte-elevenlabs:audio](../../../norte-elevenlabs/tests/audio.rs) |
 | Video | Google Cloud Veo long-running creation and clip extension using host-configured cloud model/storage; no Developer API/Sora claim | [norte-gemini:video](../../../norte-gemini/tests/video.rs) |
-| Realtime | OpenAI GA Realtime and Gemini Developer Live, distinct full-duplex native WebSocket protocols | [norte:realtime_wires](../../../norte/tests/realtime_wires.rs) |
+| Realtime | OpenAI GA Realtime and Gemini Developer Live, distinct full-duplex native WebSocket protocols | [norte:realtime_wires](../../../norte/tests/realtime_wires.rs), [norte:binary](../../../norte/tests/realtime_wires/binary.rs) |
 | Logical telemetry | Explicit operation stages, local drop and provider job facts; redacted by default | [norte-otel:operation](../../../norte-otel/tests/operation.rs) |
 | Interchangeable ports | Same application functions on two count/inline-batch wires and on two image generation wires, under host-defined model and provider names | [norte:injected_ports](../../../norte/tests/injected_ports.rs) |
+| Responses continuation | Host-selected storage, incremental input, token count and native tool-call replay | [norte-openai:responses_continuation](../../../norte-openai/tests/responses_continuation.rs) |
+| Fragmented generation streams | Native Responses and Messages streams with fragmentation, termination and provider metadata | [norte-testing:stream_contract](../../../norte-testing/tests/stream_contract.rs) |
+| Batch result replay | Inline results projected to messages, bounded continuity and collection identity | [norte:generation_edges](../../../norte/tests/injected_ports/generation_edges.rs), [norte:batch_scope](../../../norte/tests/injected_ports/batch_scope.rs) |
 <!-- END GENERATED: inference -->
 
 Generation, streaming generation, discovery, embeddings and Files remain independent of the operations above. A lone generation endpoint does not imply Batch, count, rerank or Decisions. The SDK does not substitute concurrent generation for a batch, similarity for a rank, character counts for tokens, or a generated number for calibrated confidence. [Assessment semantics](assessments.md) distinguish classifications, moderation verdicts, explicit refusals, and a native decision.

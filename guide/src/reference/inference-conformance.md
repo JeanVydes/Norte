@@ -59,19 +59,23 @@ route metadata is not an authorization or a per-model capability.
   the submission type without giving up pagination or cancellation. Owning a
   job reference does not grant read access to a storage bucket.
 * **Duplex transport.** The [native socket](../../../norte-http/src/duplex.rs)
-  is a UTF-8 message transport for the existing Realtime protocols. It is not
-  an arbitrary binary-preserving WebSocket API. MCP's [RPC supervision](../../../norte-mcp/src/client/reader.rs)
-  includes request/response correlation and stdio framing; it does not have
-  the same shutdown contract as a Realtime session. A binary consumer or an
-  actually shared lifecycle is needed before generalizing either boundary.
+  delivers bounded text and binary messages to the owning codec. The
+  [external wire fixture](../../../norte/tests/realtime_wires/binary.rs)
+  implements the public contract and echoes both opcodes, including arbitrary
+  binary bytes. OpenAI and Gemini apply their own UTF-8 and JSON validation.
 * **Realtime output.** The [socket fixtures](../../../norte/tests/realtime_wires.rs)
-  check per-event PCM MIME/rate when Gemini actually supplies it and no
-  inferred format for an OpenAI audio event. The detailed and ordinary
-  receivers advance the same queue; [existing implementors](../../../norte/tests/realtime_wires/legacy.rs)
-  need not implement the detailed method. Distinguish the captured format
-  from any format configured for microphone input. A [tool-call fixture](../../../norte/tests/realtime_wires/codec.rs)
-  checks replyable opaque IDs on both native protocols without replacing
-  them with locally generated IDs.
+  check that each audio event carries its reported MIME type and sample rate
+  when available. [Tool call fixtures](../../../norte/tests/realtime_wires/codec.rs)
+  cover native opaque identifiers used to reply to a call.
+* **Fragmented HTTP streams.** [Native wire fixtures](../../../norte-testing/tests/stream_contract.rs)
+  exercise fragmented events and termination through the production adapter
+  paths. [SSE decoder tests](../../../norte-http/tests/unit/sse_tests.rs)
+  cover mixed line endings, valid split UTF-8, malformed bytes and frame limits.
+* **Replay.** [Responses loopback fixtures](../../../norte-openai/tests/responses_continuation.rs)
+  cover distinct encrypted reasoning items, terminal tool identity, remote
+  continuation and rejection of foreign-scope continuity. [Gemini generation
+  fixtures](../../../norte/tests/injected_ports/generation_edges.rs) exercise
+  accumulation and bounded replay of Batch results.
 
 ## Measuring Batch preparation
 
@@ -90,6 +94,13 @@ native preparation; native output is bounded independently. The old-style
 buffer's cumulative lengths and maximum single-row capacity are not process
 RSS, total allocator traffic or network latency. Performance is informative,
 not a CI timing threshold.
+
+## Measuring Responses
+
+The [deterministic Responses pipeline benchmark](../../../benchmarks/responses-pipeline/)
+compares the previous intermediate JSON value with the typed production path.
+It reports latency percentiles for the full local request and response path
+through an injected transport.
 
 ## Limits of verification
 

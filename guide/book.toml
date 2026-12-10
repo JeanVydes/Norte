@@ -3,7 +3,7 @@ title = "Norte"
 authors = ["Jean Vides"]
 language = "en"
 src = "src"
-description = "Provider-agnostic infrastructure for AI agents in Rust."
+description = "A multimodal, multiprotocol inference SDK for Rust."
 
 [output.html]
 default-theme = "navy"

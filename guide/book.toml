@@ -9,7 +9,7 @@ description = "A multimodal, multiprotocol inference SDK for Rust."
 default-theme = "navy"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/JeanVydes/Norte"
-edit-url-template = "https://github.com/JeanVydes/Norte/edit/dev/guide/{path}"
+edit-url-template = "https://github.com/JeanVydes/Norte/edit/main/guide/{path}"
 no-section-label = true
 smart-punctuation = true
 

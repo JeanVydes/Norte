@@ -1,6 +1,6 @@
 # Getting started
 
-The [README quickstart](../../README.md#make-a-request) contains a complete
+The [README quickstart](https://github.com/JeanVydes/Norte/blob/main/README.md#make-a-request) contains a complete
 program. To run its cookbook source from a Norte checkout, set the
 `OPENAI_MODEL` and `OPENAI_API_KEY` environment variables and run:
 
@@ -8,11 +8,11 @@ program. To run its cookbook source from a Norte checkout, set the
 cargo run --manifest-path examples/cookbook/Cargo.toml --example responses
 ```
 
-The [turn example](../../examples/cookbook/examples/turn.rs)
+The [turn example](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/examples/turn.rs)
 demonstrates how an application keeps history between requests. The
-[embeddings example](../../examples/cookbook/examples/embeddings.rs) shows
+[embeddings example](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/examples/embeddings.rs) shows
 how to bind a separate model and operation. The [image input
-example](../../examples/cookbook/examples/image_in.rs) shows how to use
+example](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/examples/image_in.rs) shows how to use
 an application-supplied image with a compatible wire.
 
 ## Choose the binding

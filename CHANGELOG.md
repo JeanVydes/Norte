@@ -18,7 +18,25 @@ Draft. Not published.
   tool schema now says so, and a host that needs every call bounded can refuse
   the request and apply its default timeout.
 
+- Realtime audio includes wire-reported format on each event. Session owners
+  read one stream through `receive`. Native socket codecs receive distinct text
+  and binary messages.
+- Construct generation, Batch and other operations with the preset for the
+  selected surface. OpenAI route lookup is available through each preset's
+  `endpoints` method.
+- Batch lifecycle operations now use `BatchControl`, asynchronous submission
+  uses `NativeBatch`, and typed outcomes are available through `BatchResults`.
+- Third-party tools supply a borrowed JSON value for
+  `AnyFunction::parameters_schema`. Core builds can enable the `schema`
+  feature to derive tool schemas from Rust argument types.
+
 ### Added
+- Optional Schemars support for public identifiers, capability descriptors and
+  the credential-free authentication contract.
+- Native OpenAI Responses storage and continuation under caller control.
+  Stateful input can carry only the new turn, including replies to previously
+  emitted tool calls.
+
 
 - `norte-bedrock`, an adapter for Amazon Bedrock's `Converse` and
   `ConverseStream` APIs. Bedrock serves many models behind one wire, so the

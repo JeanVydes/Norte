@@ -14,7 +14,7 @@ benchmarks/
   ...
 ```
 
-Every benchmark is built on `norte-bench-support`: the markdown report, the JSONL
+Every live benchmark is built on `norte-bench-support`: the markdown report, the JSONL
 trail, the CSV tables, the run manifest, the route and the size accounting all
 come from there, so two benchmarks write their results the same way.
 

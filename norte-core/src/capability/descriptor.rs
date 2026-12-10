@@ -11,6 +11,7 @@ use crate::model::ToolChoice;
 /// What a model can do. The host fills this in from whatever source it trusts
 /// (a JSON file, an endpoint, provider docs); the engine only asks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Capabilities {
     /// What the model accepts and produces, with the host's limits.

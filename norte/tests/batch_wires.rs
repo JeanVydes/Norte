@@ -1,4 +1,5 @@
 //! Local-only fixtures for otherwise distinct provider job endpoints.
+use norte::batch::BatchControl as _;
 use norte::batch::{FileOperation, Submission};
 use norte::http::ported::file_jobs::FileBatch;
 use norte::http::{HttpClient, VendorProfile};

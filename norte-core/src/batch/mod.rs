@@ -83,17 +83,11 @@ pub struct BatchPage {
 /// Native lifecycle. Each protocol owns its submission representation: a
 /// file, inline encoded requests and a remote object manifest are not interchangeable.
 #[async_trait::async_trait]
-pub trait NativeBatch: Send + Sync {
+pub trait NativeBatch: BatchControl {
     /// Provider-native input with a checked model/file namespace at submission.
     type Input: Send;
     /// Creates one remote batch; a failed transport does not guarantee no job was created.
     async fn submit(&self, input: Self::Input) -> Result<BatchJob>;
-    /// Retrieves one remote snapshot without polling.
-    async fn retrieve(&self, job: &JobRef) -> Result<BatchJob>;
-    /// Reads one bounded page without auto-following cursors.
-    async fn list(&self, after: Option<&str>, limit: u8) -> Result<BatchPage>;
-    /// Requests remote cancellation. The returned phase need not be terminal.
-    async fn cancel(&self, job: &JobRef) -> Result<BatchJob>;
 }
 
 /// One structured input paired with its caller's correlation key.

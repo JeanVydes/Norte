@@ -11,38 +11,66 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::super::types::{ResponsesBody, ResponsesPrompt};
+use super::super::{ResponsesContinuation, ResponsesOptions};
 use crate::WIRE_RESPONSES;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::responses) enum Mode {
-    Stream,
-    Count,
+#[derive(Clone, Copy)]
+pub(in crate::responses) enum Mode<'a> {
+    Stream(ResponsesOptions<'a>),
+    Count(ResponsesOptions<'a>),
     Batch,
+}
+
+impl<'a> Mode<'a> {
+    pub(super) fn continuation(self) -> Option<ResponsesContinuation<'a>> {
+        self.options().continuation
+    }
+
+    pub(super) fn options(self) -> ResponsesOptions<'a> {
+        match self {
+            Self::Stream(options) | Self::Count(options) => options,
+            Self::Batch => ResponsesOptions::default(),
+        }
+    }
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
-pub(in crate::responses) enum Prepared {
-    Generation(ResponsesBody),
-    Count(ResponsesPrompt),
+pub(in crate::responses) enum Prepared<'a> {
+    Generation(ResponsesBody<'a>),
+    Count(ResponsesPrompt<'a>),
     Extended(Map<String, Value>),
 }
 
 type Extensions = BTreeMap<VendorExtensionKey, Value>;
 
-pub(super) fn finish(
+pub(super) fn finish<'a>(
     model: &ModelRef,
     quirks: &Quirks,
     request: &ModelRequest,
-    body: ResponsesBody,
-    mode: Mode,
-) -> Result<Prepared> {
+    body: ResponsesBody<'a>,
+    mode: Mode<'a>,
+) -> Result<Prepared<'a>> {
     let keys = request
         .extensions
         .iter()
         .filter(|(k, _)| k.family().map(WireFamily::as_str) == Some(WIRE_RESPONSES));
     let has_extras = keys.clone().next().is_some();
-    if mode != Mode::Stream {
+    if mode.continuation().is_some()
+        && keys.clone().any(|(key, _)| {
+            key.path().is_some_and(|path| {
+                matches!(
+                    path.split('.').next(),
+                    Some("previous_response_id" | "conversation")
+                )
+            })
+        })
+    {
+        return Err(Error::InvalidInput(
+            "Responses continuation conflicts with a vendor extension".into(),
+        ));
+    }
+    if !matches!(mode, Mode::Stream(_)) {
         crate::request_extensions::reject_stream_options(
             model,
             WIRE_RESPONSES,
@@ -51,13 +79,13 @@ pub(super) fn finish(
     }
     if !has_extras && !quirks.contains(&Quirk::NoPromptCacheBreakpoints) {
         return Ok(match mode {
-            Mode::Stream | Mode::Batch => Prepared::Generation(body),
-            Mode::Count => Prepared::Count(body.prompt),
+            Mode::Stream(_) | Mode::Batch => Prepared::Generation(body),
+            Mode::Count(_) => Prepared::Count(body.prompt),
         });
     }
     let object = match mode {
-        Mode::Stream | Mode::Batch => extend(model, &body, &request.extensions, quirks)?,
-        Mode::Count => {
+        Mode::Stream(_) | Mode::Batch => extend(model, &body, &request.extensions, quirks)?,
+        Mode::Count(_) => {
             let mut input = Extensions::new();
             let mut other = Extensions::new();
             for (key, value) in keys {

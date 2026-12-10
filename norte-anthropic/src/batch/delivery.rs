@@ -1,8 +1,7 @@
 //! The portable results port uses the scoped native Message Batches endpoint.
 use super::AnthropicBatch;
-use crate::messages::MessageOutput;
 use norte_core::{
-    Result,
+    Message, Result,
     batch::{BatchDelivery, BatchResults, ResultLimits},
     operation::JobRef,
 };
@@ -10,14 +9,14 @@ use norte_core::{
 #[async_trait::async_trait]
 impl BatchResults for AnthropicBatch {
     type Source = JobRef;
-    type Output = MessageOutput;
+    type Output = Message;
     async fn open_results(
         &self,
         job: JobRef,
         limits: ResultLimits,
-    ) -> Result<BatchDelivery<MessageOutput>> {
+    ) -> Result<BatchDelivery<Message>> {
         self.results_stream(&job, limits)
             .await
-            .map(BatchDelivery::Items)
+            .map(|rows| BatchDelivery::Items(rows).try_map(|out| Ok(out.message)))
     }
 }

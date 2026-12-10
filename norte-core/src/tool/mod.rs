@@ -7,9 +7,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use schemars::{JsonSchema, Schema};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -21,6 +18,7 @@ use crate::error::{Error, Result};
 use crate::id::{CallId, ModelRef, SessionId, ToolName};
 
 mod context;
+#[cfg(feature = "schema")]
 mod declare;
 mod inline;
 mod schema;
@@ -145,16 +143,19 @@ impl ToolOutput {
 
 /// A typed tool argument type: JSON-schema describable, serializable and usable
 /// as a call payload.
-pub trait ToolArgs: JsonSchema + Serialize + Send + Sync + 'static {}
+#[cfg(feature = "schema")]
+pub trait ToolArgs: schemars::JsonSchema + serde::Serialize + Send + Sync + 'static {}
 
-impl<T> ToolArgs for T where T: JsonSchema + Serialize + Send + Sync + 'static {}
+#[cfg(feature = "schema")]
+impl<T> ToolArgs for T where T: schemars::JsonSchema + serde::Serialize + Send + Sync + 'static {}
 
 /// The original `Norte` tool shape: a typed call from `A` to `R`.
+#[cfg(feature = "schema")]
 #[async_trait::async_trait]
 pub trait FnExecutor<A, R>: Send + Sync
 where
     A: ToolArgs,
-    R: Serialize + Send + Sync + 'static,
+    R: serde::Serialize + Send + Sync + 'static,
 {
     /// Runs the tool with parsed arguments.
     async fn call(&self, args: A) -> Result<R>;
@@ -170,11 +171,11 @@ where
 /// The `#[tool(...)]` attribute macro implements this trait for a struct, but it
 /// can also be written by hand. Two registrations build on it:
 ///
-/// - [`FnDeclarator`] for plain tools, whose executor returns a serializable
+/// - `FnDeclarator` for plain tools, whose executor returns a serializable
 ///   result;
-/// - [`ToolDeclarator`] for rich tools, whose executor returns [`ToolOutput`].
+/// - `ToolDeclarator` for rich tools, whose executor returns [`ToolOutput`].
 ///
-/// Both are implemented for any type that combines [`FnExecutor`] with this trait
+/// Both are implemented for any type that combines `FnExecutor` with this trait
 /// and `Clone`, so a registration never restates the argument and result types.
 pub trait ToolMetadata {
     /// Registered tool name, as sent to the model.
@@ -185,19 +186,21 @@ pub trait ToolMetadata {
 }
 
 /// Declares a plain tool from its metadata and executor.
+#[cfg(feature = "schema")]
 pub trait FnDeclarator<A, R>: Send + Sync
 where
     A: ToolArgs,
-    R: Serialize + Send + Sync + 'static,
+    R: serde::Serialize + Send + Sync + 'static,
 {
     /// The declaration: name, description and the schema generated from `A`.
     fn declare(&self) -> FunctionDeclaration<A, R>;
 }
 
+#[cfg(feature = "schema")]
 impl<A, R, T> FnDeclarator<A, R> for T
 where
-    A: ToolArgs + DeserializeOwned + Debug + 'static,
-    R: Serialize + Send + Sync + 'static,
+    A: ToolArgs + serde::de::DeserializeOwned + Debug + 'static,
+    R: serde::Serialize + Send + Sync + 'static,
     T: FnExecutor<A, R> + ToolMetadata + Clone + Send + Sync + 'static,
 {
     fn declare(&self) -> FunctionDeclaration<A, R> {
@@ -208,6 +211,7 @@ where
 /// A typed rich-tool registration: like [`FnDeclarator`], but for a tool whose
 /// executor returns the [`ToolOutput`] envelope directly, so text parts, media
 /// and the error flag reach the model untouched.
+#[cfg(feature = "schema")]
 pub trait ToolDeclarator<A>: Send + Sync
 where
     A: ToolArgs,
@@ -216,9 +220,10 @@ where
     fn declare_tool(&self) -> ToolDeclaration<A>;
 }
 
+#[cfg(feature = "schema")]
 impl<A, T> ToolDeclarator<A> for T
 where
-    A: ToolArgs + DeserializeOwned + Debug + 'static,
+    A: ToolArgs + serde::de::DeserializeOwned + Debug + 'static,
     T: FnExecutor<A, ToolOutput> + ToolMetadata + Clone + Send + Sync + 'static,
 {
     fn declare_tool(&self) -> ToolDeclaration<A> {
@@ -226,6 +231,6 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "schema"))]
 #[path = "../../tests/unit/tool/tests.rs"]
 mod tests;

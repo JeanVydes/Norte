@@ -1,5 +1,9 @@
 //! Gemini Developer API batch operations (not Vertex AI jobs).
 //! Configure `BatchSubmit` for model-scoped submission, `BatchJobs` for lookup and cancellation, and `BatchList` for pagination. Returned resource names identify jobs; they never supply an authenticated URL.
+//! The job-backed [`norte_core::batch::BatchResults`] reader returns a neutral
+//! [`norte_core::Message`] for a single complete candidate or explicit prompt block.
+//! Use [`GeminiBatch::native_results`] for multi-candidate output and wire metadata.
+//! One native response reports usage for all candidates, not per candidate.
 mod delivery;
 mod dto;
 mod results;
@@ -179,11 +183,8 @@ impl GeminiBatch {
     /// Rejects malformed records or duplicate IDs; does not treat a failed item as success.
     pub async fn inline_results(&self, job: &JobRef) -> Result<Option<Vec<ItemResult<Generated>>>> {
         use futures_util::TryStreamExt as _;
-        use norte_core::batch::{BatchDelivery, BatchResults, ResultLimits};
-        match self
-            .open_results(job.clone(), ResultLimits::default())
-            .await?
-        {
+        use norte_core::batch::{BatchDelivery, ResultLimits};
+        match self.native_results(job, ResultLimits::default()).await? {
             BatchDelivery::Items(items) => items.try_collect().await.map(Some),
             BatchDelivery::Snapshot(_) => Ok(None),
         }
@@ -196,6 +197,10 @@ impl NativeBatch for GeminiBatch {
     async fn submit(&self, input: Self::Input) -> Result<BatchJob> {
         self.submit_bounded(input).await
     }
+}
+
+#[async_trait::async_trait]
+impl norte_core::batch::BatchControl for GeminiBatch {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         self.job(&self.operation(job).await?)
     }

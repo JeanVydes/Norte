@@ -9,9 +9,10 @@ use norte_core::{
     },
 };
 use norte_http::{
-    AuthScheme, Body, Endpoint, HttpMethod, HttpRequest, HttpTransport, MultipartField,
+    AuthRequirement, Body, Endpoint, HttpMethod, HttpRequest, HttpTransport, MultipartField,
     VendorProfile,
     ported::{check_status, read_bounded},
+    vendor::{PresetRoute, WirePreset},
 };
 use std::sync::Arc;
 
@@ -20,14 +21,34 @@ use std::sync::Arc;
 /// # Errors
 /// Returns a profile construction error.
 pub fn profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
+    preset()?.profile_with_key(api_key)
+}
+
+/// Inspect public routes and authentication for the native service.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn preset() -> Result<WirePreset<'static>> {
+    use norte_core::operation::InferenceOperation as Op;
+    const ROUTES: &[PresetRoute<'static>] = &[
+        PresetRoute::new(
+            Endpoint::ImageGeneration,
+            "stable-image/generate/core",
+            Some(Op::ImageGeneration),
+        ),
+        PresetRoute::new(
+            Endpoint::ImageEditing,
+            "stable-image/edit/inpaint",
+            Some(Op::ImageEditing),
+        ),
+    ];
+    Ok(WirePreset::new(
         "stability".parse()?,
         "stability.image".parse()?,
         "https://api.stability.ai/v2beta",
+        ROUTES,
     )?
-    .with_auth(AuthScheme::bearer(api_key))
-    .with_endpoint(Endpoint::ImageGeneration, "stable-image/generate/core")
-    .with_endpoint(Endpoint::ImageEditing, "stable-image/edit/inpaint"))
+    .with_auth_requirement(AuthRequirement::Bearer))
 }
 
 /// A native Core generation and mask inpainting adapter, tied to a host model reference.

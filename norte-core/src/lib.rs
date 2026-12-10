@@ -109,12 +109,16 @@ pub use model::{
     splice_vendor_extensions,
 };
 pub use norte_macros::tool;
-pub use norte_types::{GenerationSupport, ParameterSupport, SupportedParam};
+pub use norte_types::{AuthRequirement, GenerationSupport, ParameterSupport, SupportedParam};
 pub use preprocess::{MediaPayload, MediaPreprocessor};
 pub use stream::{Accumulated, StreamAccumulator, StreamEvent};
-pub use tool::registry::{FnTool, ToolRegistry};
+pub use tool::registry::ToolRegistry;
 pub use tool::{
-    AnyFunction, Cancellation, FnDeclarator, FnExecutor, FunctionDeclaration, MetadataFuture,
-    ProgressSink, ToolArgs, ToolCallInfo, ToolContext, ToolDeclaration, ToolDeclarator,
+    AnyFunction, Cancellation, MetadataFuture, ProgressSink, ToolCallInfo, ToolContext,
     ToolMetadata, ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec, ToolStream,
+};
+#[cfg(feature = "schema")]
+pub use tool::{
+    FnDeclarator, FnExecutor, FunctionDeclaration, ToolArgs, ToolDeclaration, ToolDeclarator,
+    registry::FnTool,
 };

@@ -30,9 +30,8 @@ pub use set::Quirks;
 /// reasoning in a `reasoning_content` field and one that streams it in
 /// `reasoning_details` differ in a value, not in a type, so no adapter ever
 /// needs an `if provider == ...`.
-#[derive(
-    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Quirk {
     /// The wire does not accept a request to include token usage in the stream.

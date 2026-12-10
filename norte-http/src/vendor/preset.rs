@@ -1,8 +1,19 @@
 //! Optional configuration for one wire surface. The host still chooses the adapter and model.
 use super::VendorProfile;
-use crate::{AuthScheme, Endpoint, Quirk, Quirks};
+use crate::{AuthRequirement, AuthScheme, Endpoint, Endpoints, Quirk, Quirks};
 use norte_core::{Error, ProviderId, Result, WireFamily, operation::InferenceOperation};
+use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
+
+/// Supporting resources the host supplies for an operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PresetResource {
+    /// A file reference issued by a provider Files API.
+    ProviderFiles,
+    /// Host-managed object storage for job inputs and outputs.
+    ObjectStorage,
+}
 
 /// A transport route owned by this wire and the operation it serves, if any.
 /// Discovery and supporting resources need not be inference operations.
@@ -14,6 +25,8 @@ pub struct PresetRoute<'a> {
     pub path: &'a str,
     /// Protocol association only; not a model capability or permission.
     pub operation: Option<InferenceOperation>,
+    /// Required supporting resources when using this route for the operation.
+    pub resources: &'a [PresetResource],
 }
 
 impl<'a> PresetRoute<'a> {
@@ -28,7 +41,15 @@ impl<'a> PresetRoute<'a> {
             endpoint,
             path,
             operation,
+            resources: &[],
         }
+    }
+
+    /// Describe supporting resources for this route.
+    #[must_use]
+    pub const fn with_resources(mut self, resources: &'a [PresetResource]) -> Self {
+        self.resources = resources;
+        self
     }
 }
 
@@ -42,11 +63,12 @@ pub struct WirePreset<'a> {
     base: Url,
     quirks: Quirks,
     routes: &'a [PresetRoute<'a>],
+    authentication: Vec<AuthRequirement>,
+    default_headers: BTreeMap<String, String>,
 }
 
 impl<'a> WirePreset<'a> {
-    /// Define a credential-free service surface. Use non-secret relative route templates;
-    /// authentication and application headers belong to the bound profile.
+    /// Define a credential-free service surface using relative route templates.
     ///
     /// # Errors
     /// Rejects an invalid service base, user information, base query/fragment, non-relative route or duplicate resource.
@@ -69,7 +91,7 @@ impl<'a> WirePreset<'a> {
                     .into(),
             ));
         }
-        let mut endpoints = std::collections::BTreeSet::new();
+        let mut endpoints = BTreeSet::new();
         for route in routes {
             if route.path.is_empty()
                 || route.path.starts_with('/')
@@ -93,6 +115,8 @@ impl<'a> WirePreset<'a> {
             base: url,
             routes,
             quirks: Quirks::new(),
+            authentication: Vec::new(),
+            default_headers: BTreeMap::new(),
         })
     }
 
@@ -101,6 +125,57 @@ impl<'a> WirePreset<'a> {
     pub fn with_quirk(mut self, quirk: Quirk) -> Self {
         self.quirks.insert(quirk);
         self
+    }
+
+    /// Declare another authentication mechanism supported by this surface.
+    #[must_use]
+    pub fn with_auth_requirement(mut self, requirement: AuthRequirement) -> Self {
+        self.authentication.push(requirement);
+        self
+    }
+
+    /// Inspect authentication options without supplying credentials.
+    #[must_use]
+    pub fn authentication(&self) -> &[AuthRequirement] {
+        &self.authentication
+    }
+
+    /// Declare a public protocol or attribution header. Supply credentials
+    /// and account-specific headers on the bound profile.
+    #[must_use]
+    pub fn with_default_header(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        self.default_headers.insert(name.into(), value.into());
+        self
+    }
+
+    /// Inspect the public headers applied by this surface.
+    #[must_use]
+    pub fn default_headers(&self) -> &BTreeMap<String, String> {
+        &self.default_headers
+    }
+
+    /// Bind a token using this surface's sole advertised token mechanism.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the preset requires a different credential or
+    /// declares multiple mechanisms that the caller must choose between.
+    pub fn profile_with_key(&self, key: impl Into<String>) -> Result<VendorProfile> {
+        let auth = match self.authentication() {
+            [AuthRequirement::Bearer] => AuthScheme::bearer(key),
+            [AuthRequirement::Header { name }] => AuthScheme::header(name.as_str(), key),
+            [AuthRequirement::Query { name }] => AuthScheme::query(name, key),
+            _ => {
+                return Err(Error::InvalidInput(
+                    "preset does not declare a single token mechanism".into(),
+                ));
+            }
+        };
+        Ok(self.profile(auth))
     }
 
     /// Which provider this optional configuration describes.
@@ -128,19 +203,24 @@ impl<'a> WirePreset<'a> {
     pub fn quirks(&self) -> &Quirks {
         &self.quirks
     }
+    /// A route map for reusing this surface on a caller-specified deployment.
+    #[must_use]
+    pub fn endpoints(&self) -> Endpoints {
+        self.routes
+            .iter()
+            .map(|route| (route.endpoint, route.path.to_owned()))
+            .collect()
+    }
+
     /// Materialize only this surface's routes, using credentials supplied by the host.
     /// Use ordinary profile builders for deployment-specific overrides and extra headers.
     #[must_use]
     pub fn profile(&self, auth: AuthScheme) -> VendorProfile {
         let mut profile =
             VendorProfile::from_base(self.provider.clone(), self.wire.clone(), self.base.clone())
-                .with_endpoints(
-                    self.routes
-                        .iter()
-                        .map(|r| (r.endpoint, r.path.to_owned()))
-                        .collect(),
-                )
+                .with_endpoints(self.endpoints())
                 .with_auth(auth);
+        profile.headers.clone_from(&self.default_headers);
         profile.quirks.clone_from(&self.quirks);
         profile
     }

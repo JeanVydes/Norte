@@ -15,7 +15,7 @@ categories = ["development-tools", "filesystem"]
 # The port a host implements is the same on every target: a wasm host has no
 # socket, but it still has files somewhere and still needs the traits.
 [dependencies]
-norte-core = { workspace = true }
+norte-core = { workspace = true, features = ["schema"] }
 async-trait = { workspace = true }
 
 # Split by target: on wasm32 there is no process to run, no socket to open and no

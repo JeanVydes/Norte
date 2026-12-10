@@ -6,8 +6,13 @@
 //! [`GeminiGenerate`] stays available for proxies and
 //! self-hosted endpoints.
 
-use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
+use norte_core::{
+    Capabilities, ModelRef, ProviderId, Result, WireFamily, operation::InferenceOperation as Op,
+};
+use norte_http::{
+    AuthRequirement, Endpoint, Endpoints, HeaderName, VendorProfile, WireAdapter,
+    vendor::{PresetRoute, WirePreset},
+};
 
 use crate::WIRE_GENERATE;
 use crate::embed::GeminiEmbeddings;
@@ -24,41 +29,104 @@ const GOOGLE_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn gemini_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    let profile = VendorProfile::new(
-        ProviderId::new(GOOGLE_PROVIDER)?,
-        WireFamily::new(WIRE_GENERATE)?,
-        GOOGLE_BASE,
-    )?
-    .with_endpoints(gemini_endpoints());
-    Ok(profile.with_auth(AuthScheme::header("x-goog-api-key", api_key)))
+    gemini_preset()?.profile_with_key(api_key)
 }
 
-/// The paths of the `Gemini` API, which a host can put on a profile of its own.
+const ROUTES: &[PresetRoute<'static>] = &[
+    PresetRoute::new(
+        Endpoint::Inference,
+        "models/{model}:streamGenerateContent?alt=sse",
+        Some(Op::Generation),
+    ),
+    PresetRoute::new(
+        Endpoint::InferenceBlocking,
+        "models/{model}:generateContent",
+        Some(Op::Generation),
+    ),
+    PresetRoute::new(
+        Endpoint::CountTokens,
+        "models/{model}:countTokens",
+        Some(Op::CountTokens),
+    ),
+    PresetRoute::new(Endpoint::Models, "models", None),
+];
+
+/// Inspect public routes and authentication for the native service.
 ///
-/// Gemini names the model in the path, so each path is a template: `{model}` is
-/// replaced with the model id. Every resource the adapter can reach is here,
-/// whatever wire the profile speaks.
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn gemini_preset() -> Result<WirePreset<'static>> {
+    service_preset(WIRE_GENERATE, ROUTES)
+}
+
+/// Native Batch job routes and public authentication requirements.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn gemini_batch_preset() -> Result<WirePreset<'static>> {
+    const BATCH: &[PresetRoute<'static>] = &[
+        PresetRoute::new(Endpoint::BatchJobs, "batches", Some(Op::Batch)),
+        PresetRoute::new(
+            Endpoint::BatchSubmit,
+            "models/{model}:batchGenerateContent",
+            Some(Op::Batch),
+        ),
+        PresetRoute::new(Endpoint::BatchList, "batches", Some(Op::Batch)),
+    ];
+    service_preset("google.gemini.batch", BATCH)
+}
+
+/// Native embeddings routes and public authentication requirements.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn gemini_embeddings_preset() -> Result<WirePreset<'static>> {
+    const EMBEDDINGS: &[PresetRoute<'static>] = &[
+        PresetRoute::new(
+            Endpoint::Embedding,
+            "models/{model}:embedContent",
+            Some(Op::Embeddings),
+        ),
+        PresetRoute::new(Endpoint::Models, "models", None),
+    ];
+    service_preset("google.gemini.embeddings", EMBEDDINGS)
+}
+
+/// Native Decisions route and public authentication requirements.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn gemini_decisions_preset() -> Result<WirePreset<'static>> {
+    const DECISIONS: &[PresetRoute<'static>] = &[PresetRoute::new(
+        Endpoint::Decision,
+        "decisions",
+        Some(Op::Decision),
+    )];
+    service_preset("gemini.decisions", DECISIONS)
+}
+
+fn service_preset(
+    wire: &str,
+    routes: &'static [PresetRoute<'static>],
+) -> Result<WirePreset<'static>> {
+    Ok(WirePreset::new(
+        ProviderId::new(GOOGLE_PROVIDER)?,
+        WireFamily::new(wire)?,
+        GOOGLE_BASE,
+        routes,
+    )?
+    .with_auth_requirement(AuthRequirement::Header {
+        name: HeaderName::new("x-goog-api-key")?,
+    }))
+}
+
+/// The service's default route map for a host-supplied profile.
 #[must_use]
 pub fn gemini_endpoints() -> Endpoints {
-    [
-        (
-            Endpoint::Inference,
-            "models/{model}:streamGenerateContent?alt=sse",
-        ),
-        (
-            Endpoint::InferenceBlocking,
-            "models/{model}:generateContent",
-        ),
-        (Endpoint::CountTokens, "models/{model}:countTokens"),
-        (Endpoint::Embedding, "models/{model}:embedContent"),
-        (Endpoint::BatchJobs, "batches"),
-        (Endpoint::BatchSubmit, "models/{model}:batchGenerateContent"),
-        (Endpoint::BatchList, "batches"),
-        (Endpoint::Models, "models"),
-    ]
-    .into_iter()
-    .map(|(endpoint, path)| (endpoint, path.to_owned()))
-    .collect()
+    ROUTES
+        .iter()
+        .map(|route| (route.endpoint, route.path.to_owned()))
+        .collect()
 }
 
 /// A `Gemini` model over the `generateContent` wire.
@@ -88,7 +156,7 @@ pub fn gemini_embeddings(
     api_key: impl Into<String>,
     capabilities: norte_core::EmbeddingCapabilities,
 ) -> Result<GeminiEmbeddings> {
-    let profile = gemini_profile(api_key)?;
+    let profile = gemini_embeddings_preset()?.profile_with_key(api_key)?;
     let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
     <GeminiEmbeddings as WireAdapter>::new(reference, profile, capabilities)
 }

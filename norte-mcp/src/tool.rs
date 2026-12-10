@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use schemars::Schema;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
@@ -33,7 +32,6 @@ pub struct RemoteTool {
     client: Arc<McpClient>,
     name: ToolName,
     definition: ToolDefinition,
-    parameters: Schema,
 }
 
 impl RemoteTool {
@@ -46,17 +44,17 @@ impl RemoteTool {
     pub fn new(
         client: Arc<McpClient>,
         namespace: &str,
-        definition: ToolDefinition,
+        mut definition: ToolDefinition,
     ) -> McpResult<Self> {
         let name =
             ToolName::new(namespaced_name(namespace, &definition.name)).map_err(McpError::from)?;
-        let parameters =
-            Schema::try_from(definition.input_schema.clone()).unwrap_or_else(|_| object_schema());
+        if !definition.input_schema.is_object() && !definition.input_schema.is_boolean() {
+            definition.input_schema = object_schema();
+        }
         Ok(Self {
             client,
             name,
             definition,
-            parameters,
         })
     }
 
@@ -83,8 +81,8 @@ impl AnyFunction for RemoteTool {
         self.definition.description.as_deref().unwrap_or("")
     }
 
-    fn parameters_schema(&self) -> &Schema {
-        &self.parameters
+    fn parameters_schema(&self) -> &Value {
+        &self.definition.input_schema
     }
 
     async fn execute(&self, context: &ToolContext, arguments: &Value) -> CoreResult<ToolOutput> {
@@ -136,10 +134,10 @@ fn short_hash(value: &str) -> String {
     format!("{digest:x}").chars().take(HASH_LEN).collect()
 }
 
-fn object_schema() -> Schema {
+fn object_schema() -> Value {
     let mut map = serde_json::Map::new();
     map.insert("type".to_owned(), Value::String("object".to_owned()));
-    Schema::from(map)
+    Value::Object(map)
 }
 
 #[cfg(test)]

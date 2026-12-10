@@ -161,6 +161,10 @@ impl NativeBatch for FileBatch {
         let request = self.protocol.body(self, input)?;
         self.snapshot(self.protocol.snapshot(&self.read(request).await?)?)
     }
+}
+
+#[async_trait::async_trait]
+impl norte_core::batch::BatchControl for FileBatch {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         self.resource(job, HttpMethod::Get, "").await
     }

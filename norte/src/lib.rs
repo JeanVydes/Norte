@@ -1,10 +1,11 @@
 //! # Norte
 //!
-//! The Norte stack behind one dependency. The crate root is `norte-core`, and
-//! every other crate is a module named after it: `norte::openai`,
-//! `norte::anthropic`, `norte::gemini`, `norte::http`, `norte::tools`,
-//! `norte::media`, `norte::mcp` and `norte::testing`, behind their features.
-//! It provides model and tool contracts, not an agent runtime.
+//! Native inference in Rust across provider protocols and modalities.
+//!
+//! The facade exposes the core operation contracts and feature-selected native
+//! adapters, transports and integration helpers. Applications choose models,
+//! credentials, capabilities and state. Bind the port for the operation you
+//! need, such as generation, embeddings, media, Batch or Realtime.
 //!
 //! ```
 //! # #[cfg(feature = "openai")]
@@ -24,7 +25,8 @@
 //! <!-- BEGIN GENERATED: features -->
 //! | Feature | Adds |
 //! | --- | --- |
-//! | `default` | openai |
+//! | `default` | openai, schema |
+//! | `schema` | norte-core/schema |
 //! | `http` | norte-http |
 //! | `systemone` | norte-systemone, http |
 //! | `voyage` | norte-voyage, http |
@@ -38,11 +40,11 @@
 //! | `stability` | norte-stability, http |
 //! | `otel` | norte-otel, http |
 //! | `google` | gemini |
-//! | `tools` | norte-tools |
+//! | `tools` | norte-tools, schema |
 //! | `media` | norte-core/media |
 //! | `mcp` | norte-mcp |
 //! | `testing` | norte-testing |
-//! | `full` | systemone, voyage, mistral, openai, anthropic, gemini, realtime, elevenlabs, stability, bedrock, otel, tools, media, mcp |
+//! | `full` | schema, systemone, voyage, mistral, openai, anthropic, gemini, realtime, elevenlabs, stability, bedrock, otel, tools, media, mcp |
 //! <!-- END GENERATED: features -->
 
 #![forbid(unsafe_code)]
@@ -106,17 +108,25 @@ pub use norte_openai::{OpenAiChat, OpenAiEmbeddings, OpenAiResponses};
 /// ```
 pub mod presets {
     #[cfg(feature = "anthropic")]
-    pub use norte_anthropic::presets::{anthropic, anthropic_profile};
+    pub use norte_anthropic::presets::{
+        anthropic, anthropic_batch_preset, anthropic_preset, anthropic_profile,
+    };
     #[cfg(feature = "bedrock")]
     pub use norte_bedrock::presets::{
         bedrock_converse, bedrock_converse_profile, bedrock_converse_profile_with_api_key,
+        bedrock_presets, bedrock_rerank_preset,
     };
     #[cfg(feature = "gemini")]
-    pub use norte_gemini::presets::{gemini, gemini_profile};
+    pub use norte_gemini::presets::{
+        gemini, gemini_batch_preset, gemini_decisions_preset, gemini_embeddings_preset,
+        gemini_preset, gemini_profile,
+    };
     #[cfg(feature = "openai")]
     pub use norte_openai::presets::{
-        openai_chat, openai_chat_profile, openai_embeddings, openai_embeddings_profile,
-        openai_responses, openai_responses_profile,
+        openai_batch_preset, openai_chat, openai_chat_preset, openai_chat_profile,
+        openai_embeddings, openai_embeddings_preset, openai_embeddings_profile,
+        openai_media_preset, openai_presets, openai_responses, openai_responses_preset,
+        openai_responses_profile, openrouter_preset,
     };
 }
 
@@ -127,10 +137,12 @@ pub mod presets {
 /// Import `norte::Result` where that alias is what you want, as a tool
 /// implementation does.
 pub mod prelude {
+    #[cfg(feature = "schema")]
+    pub use norte_core::FnExecutor;
     pub use norte_core::blob::InMemoryBlobStore;
     pub use norte_core::{
-        Capabilities, Error, FnExecutor, Layer, Message, Modality, Model, ModelRef, Part, Role,
-        ToolOutput, ToolRegistry, TurnOptions, Usage,
+        Capabilities, Error, Layer, Message, Modality, Model, ModelRef, Part, Role, ToolOutput,
+        ToolRegistry, TurnOptions, Usage,
     };
 
     // The host tool suite needs a native target: it runs processes and touches

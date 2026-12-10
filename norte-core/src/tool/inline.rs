@@ -1,6 +1,6 @@
 //! Flattening a JSON Schema so a tool's declaration is self-contained.
 
-use super::{Result, Schema, Value};
+use super::{Error, Result, Value};
 
 /// Expands a schemars document into a self-contained one.
 ///
@@ -13,9 +13,13 @@ use super::{Result, Schema, Value};
 /// A reference that cannot be inlined — an unknown name, or a type that is
 /// recursive and therefore infinite — is left alone, and then the definition
 /// block stays so the document remains valid.
-pub(super) fn inline_schema(schema: &Schema) -> Result<Value> {
-    let value = serde_json::to_value(schema)?;
-    let mut expanded = expand_refs(&value, &value, &mut Vec::new());
+pub(super) fn inline_schema(schema: &Value) -> Result<Value> {
+    if !schema.is_object() && !schema.is_boolean() {
+        return Err(Error::InvalidInput(
+            "tool schema must be an object or boolean".into(),
+        ));
+    }
+    let mut expanded = expand_refs(schema, schema, &mut Vec::new());
     if !has_ref(&expanded) {
         if let Some(object) = expanded.as_object_mut() {
             object.remove("$defs");

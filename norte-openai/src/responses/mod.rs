@@ -9,7 +9,7 @@ pub use stream::FuzzResponses;
 use std::sync::Arc;
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
+    Capabilities, ContinuityAdapter, Message, Model, ModelRef, ModelRequest, ModelStream, Result,
     SupportedParam, WireFamily,
 };
 use norte_http::{Endpoint, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter};
@@ -17,6 +17,43 @@ use serde_json::Value;
 
 use crate::WIRE_RESPONSES;
 use crate::continuity::OpenAiContinuity;
+
+/// Provider-managed context to prepend to a Responses request.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponsesContinuation<'a> {
+    /// Continue from an existing response ID, as emitted in response metadata.
+    PreviousResponseId(&'a str),
+    /// Append the request and response items to an existing conversation.
+    Conversation(&'a str),
+}
+
+impl ResponsesContinuation<'_> {
+    fn validate(self) -> Result<()> {
+        let id = match self {
+            Self::PreviousResponseId(id) | Self::Conversation(id) => id,
+        };
+        if id.is_empty() || id.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+            return Err(norte_core::Error::InvalidInput(
+                "invalid Responses continuation identifier".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Host-controlled options for one Responses generation.
+#[derive(Clone, Copy, Default)]
+pub struct ResponsesOptions<'a> {
+    /// Save the response at the provider so the host can reference it later.
+    pub store: bool,
+    /// Use provider-managed history. Supply only new messages in the request.
+    /// Conversations persist their items independently of response storage.
+    pub continuation: Option<ResponsesContinuation<'a>>,
+    /// Earlier assistant messages used to recover provider tool-call IDs
+    /// when new input contains replies. These messages are never sent.
+    pub tool_call_history: &'a [Message],
+}
 
 /// The `OpenAI` Responses API adapter.
 ///
@@ -48,14 +85,8 @@ impl Model for OpenAiResponses {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
-        let body = self.request_body(&request)?;
-        let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::Responses)?;
-        let sse =
-            norte_http::ported::open_stream(self.transport.as_ref(), &self.profile, &path, &body)
-                .await?;
-        Ok(self.decode_stream(sse))
+        self.stream_with_options(request, ResponsesOptions::default())
+            .await
     }
 }
 
@@ -110,7 +141,7 @@ impl WireAdapter for OpenAiResponses {
         Ok(serde_json::to_value(self.prepare(
             request,
             quirks,
-            request::Mode::Stream,
+            request::Mode::Stream(ResponsesOptions::default()),
         )?)?)
     }
 
@@ -124,18 +155,49 @@ impl WireAdapter for OpenAiResponses {
 }
 
 impl OpenAiResponses {
+    /// Stream a Responses request using explicit storage and continuation options.
+    /// Read the response ID from the response metadata event.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, transport or provider errors. A rejected continuation
+    /// is returned to the host without rebuilding or replaying the request.
+    pub async fn stream_with_options(
+        &self,
+        request: ModelRequest,
+        options: ResponsesOptions<'_>,
+    ) -> Result<ModelStream> {
+        let body = self.prepare(
+            &request,
+            self.profile.quirks(),
+            request::Mode::Stream(options),
+        )?;
+        let path = self
+            .profile
+            .endpoint_for(&self.reference, Endpoint::Responses)?;
+        let sse =
+            norte_http::ported::open_stream(self.transport.as_ref(), &self.profile, &path, &body)
+                .await?;
+        Ok(self.decode_stream(sse))
+    }
+
     /// Native row body for a file-backed Responses job. No streaming fields
     /// are serialized; explicitly requested streaming extensions are errors.
     pub(crate) fn batch_request(&self, request: &ModelRequest) -> Result<impl serde::Serialize> {
         self.prepare(request, self.profile.quirks(), request::Mode::Batch)
     }
 
-    fn prepare(
+    fn prepare<'a>(
         &self,
         request: &ModelRequest,
         quirks: &Quirks,
-        mode: request::Mode,
-    ) -> Result<request::Prepared> {
+        mode: request::Mode<'a>,
+    ) -> Result<request::Prepared<'a>> {
+        if request.model != self.reference {
+            return Err(norte_core::Error::InvalidInput(
+                "Responses request model differs from its bound model".into(),
+            ));
+        }
         self.capabilities.check_request(&self.reference, request)?;
         if matches!(request.reasoning, norte_core::ReasoningRequest::Budget(_)) {
             return Err(norte_core::Error::Capability {
@@ -143,16 +205,11 @@ impl OpenAiResponses {
                 feature: format!("reasoning token budget on wire {}", self.profile.wire),
             });
         }
-        // A model without reasoning already satisfies the disabled mode.
-        let mut without_reasoning;
-        let request = if request.reasoning == norte_core::ReasoningRequest::Disabled
-            && !self.capabilities.reasoning.supported
-        {
-            without_reasoning = request.clone();
-            without_reasoning.reasoning = norte_core::ReasoningRequest::Automatic;
-            &without_reasoning
-        } else {
-            request
+        let reasoning = match request.reasoning {
+            norte_core::ReasoningRequest::Disabled if !self.capabilities.reasoning.supported => {
+                norte_core::ReasoningRequest::Automatic
+            }
+            reasoning => reasoning,
         };
         self.profile.check_wire_params(
             &self.reference,
@@ -163,7 +220,14 @@ impl OpenAiResponses {
                 SupportedParam::MaxOutputTokens,
             ],
         )?;
-        request::prepare(&self.reference, &self.continuity, quirks, request, mode)
+        request::prepare(
+            &self.reference,
+            &self.continuity,
+            quirks,
+            request,
+            reasoning,
+            mode,
+        )
     }
 }
 

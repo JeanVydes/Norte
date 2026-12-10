@@ -69,20 +69,18 @@ fn ignores_blocks_without_a_field() {
 
 #[test]
 fn frame_limit_accepts_exact_boundary_with_split_delimiters() {
-    for delimiter in [b"\n\n".as_slice(), b"\r\n\r\n".as_slice()] {
+    for delimiter in [
+        b"\n\n".as_slice(),
+        b"\r\n\r\n".as_slice(),
+        b"\r\r".as_slice(),
+    ] {
         let mut decoder = SseDecoder::default();
         let mut frame = b"data: ".to_vec();
         frame.resize(MAX_FRAME_BYTES, b'x');
         assert!(decoder.push(&frame).is_empty(), "no delimiter yet");
-        for &byte in &delimiter[..delimiter.len() - 1] {
-            assert!(
-                decoder.push(&[byte]).is_empty(),
-                "delimiter is still incomplete"
-            );
-        }
-        let events = decoder
-            .push(&delimiter[delimiter.len() - 1..])
-            .into_iter()
+        let events = delimiter
+            .iter()
+            .flat_map(|&byte| decoder.push(&[byte]))
             .collect::<Result<Vec<_>>>()
             .expect("event");
         assert_eq!(events[0].data.len(), MAX_FRAME_BYTES - 6);
@@ -144,14 +142,36 @@ fn completed_events_before_oversized_frame_are_chunk_invariant() {
 }
 
 #[test]
-fn finish_rejects_an_oversized_unterminated_delimiter_prefix() {
+fn finish_discards_incomplete_event_at_the_byte_limit() {
     let mut decoder = SseDecoder::new();
+    assert!(decoder.push(&vec![b'x'; MAX_FRAME_BYTES]).is_empty());
     assert!(
-        decoder.push(&vec![b'x'; MAX_FRAME_BYTES]).is_empty(),
-        "at limit"
+        decoder.push(b"\r\n").is_empty(),
+        "one line with no blank line"
     );
-    assert!(decoder.push(b"\r\n\r").is_empty(), "possible delimiter");
-    assert!(decoder.finish().is_err(), "EOF makes the prefix frame data");
+    decoder.finish().expect("no oversized frame");
+}
+
+#[test]
+fn mixed_line_endings_bom_and_multibyte_utf8_survive_bytewise_reads() {
+    let raw = "\u{feff}data: café\r\nid: 42\rdata: 東京\n\r\n".as_bytes();
+    let events = decode_in_chunks(raw, &vec![1; raw.len()]);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, "café\n東京");
+    assert_eq!(events[0].id.as_deref(), Some("42"));
+}
+
+#[test]
+fn malformed_utf8_terminates_without_discarding_prior_frames() {
+    let mut decoder = SseDecoder::new();
+    let events = decoder.push(b"data: ok\n\ndata: \xff\n\ndata: must not be emitted\n\n");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].as_ref().expect("prior frame").data, "ok");
+    assert_eq!(
+        events[1].as_ref().expect_err("decode").provider_kind(),
+        Some(ProviderErrorKind::Decode)
+    );
+    assert!(decoder.finish().is_err());
 }
 
 #[test]
@@ -236,20 +256,18 @@ fn arbitrary_bytes_never_panic() {
         let len = 1 + fuzz.below(64);
         let bytes: Vec<u8> = (0..len).map(|_| fuzz.byte()).collect();
         let mut decoder = SseDecoder::new();
-        assert!(
-            decoder.push(&bytes).iter().all(Result::is_ok),
-            "bounded input"
-        );
-        // Whatever the arbitrary prefix left buffered, a well-formed event
-        // appended afterwards still decodes: the parser never corrupts state.
-        let events = decoder
-            .push(b"\n\ndata: sentinel\n\n")
-            .into_iter()
-            .collect::<Result<Vec<_>>>()
-            .expect("bounded frames");
-        assert!(
-            events.iter().any(|event| event.data.contains("sentinel")),
-            "a valid event after arbitrary bytes must decode"
-        );
+        let mut events = decoder.push(&bytes);
+        events.extend(decoder.push(b"\n\ndata: sentinel\n\n"));
+        if let Some(error) = events.iter().find_map(|event| event.as_ref().err()) {
+            assert_eq!(error.provider_kind(), Some(ProviderErrorKind::Decode));
+            assert!(decoder.push(b"data: ignored\n\n").is_empty());
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .filter_map(|event| event.as_ref().ok())
+                    .any(|event| event.data == "sentinel")
+            );
+        }
     }
 }

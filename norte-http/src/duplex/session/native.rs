@@ -1,9 +1,11 @@
 //! Exactly one supervised socket owner; handles may enqueue commands but cannot receive or close.
 use super::framing as codec;
-use crate::{Endpoint, HttpMethod, HttpRequest, VendorProfile, duplex::NativeSocket};
+use crate::{
+    Endpoint, HttpMethod, HttpRequest, VendorProfile,
+    duplex::{NativeSocket, SocketMessage},
+};
 use norte_core::realtime::{
-    DetailedRealtimeFrame, RealtimeCommand, RealtimeConfig, RealtimeFrame, RealtimeSender,
-    RealtimeSession, TurnDetection,
+    RealtimeCommand, RealtimeConfig, RealtimeFrame, RealtimeSender, RealtimeSession, TurnDetection,
 };
 use norte_core::{Cancellation, Error, ModelRef, Result};
 use std::{sync::Arc, time::Duration};
@@ -110,7 +112,7 @@ pub(crate) async fn connect(
                 ()=signal.cancelled()=>break,
                 msg=socket.receive()=>{
                     let Some(msg)=msg? else{return Ok(());};
-                    let frame=codec::decode(reader_wire.as_ref(),&msg,&remote,namespace.as_deref())?;
+                    let frame=reader_wire.frame(&msg,&remote,namespace.as_deref())?;
                     events.try_send(frame).map_err(|e|match e {
                         mpsc::error::TrySendError::Full(_)=>Error::LimitExceeded{what:"unconsumed realtime event frames".into(),limit:limits.depth},
                         mpsc::error::TrySendError::Closed(_)=>Error::Cancelled,
@@ -149,7 +151,7 @@ async fn ack(
     stage: codec::HandshakeStage,
     model: &ModelRef,
     scope: Option<&str>,
-) -> Result<DetailedRealtimeFrame> {
+) -> Result<RealtimeFrame> {
     let msg = socket
         .receive()
         .await?
@@ -159,13 +161,13 @@ async fn ack(
             "provider did not acknowledge realtime session configuration".into(),
         ));
     }
-    codec::decode(wire, &msg, model, scope)
+    wire.frame(&msg, model, scope)
 }
 struct Sender {
     wire: Arc<dyn codec::SocketProtocol>,
     model: ModelRef,
     limits: SessionLimits,
-    commands: mpsc::Sender<String>,
+    commands: mpsc::Sender<SocketMessage>,
     stop: Cancellation,
     detection: TurnDetection,
 }
@@ -184,18 +186,23 @@ impl RealtimeSender for Sender {
         let frame = self
             .wire
             .command(&self.model, self.detection, command, self.limits.bytes)?;
+        frame.check_limit(self.limits.bytes)?;
         permit.send(frame);
         Ok(())
     }
 }
 struct Owner {
-    negotiated: Option<DetailedRealtimeFrame>,
+    negotiated: Option<RealtimeFrame>,
     sender: Arc<Sender>,
-    events: mpsc::Receiver<DetailedRealtimeFrame>,
+    events: mpsc::Receiver<RealtimeFrame>,
     worker: Option<JoinHandle<Result<()>>>,
 }
-impl Owner {
-    async fn next_frame(&mut self) -> Result<Option<DetailedRealtimeFrame>> {
+#[async_trait::async_trait]
+impl RealtimeSession for Owner {
+    fn sender(&self) -> Arc<dyn RealtimeSender> {
+        self.sender.clone()
+    }
+    async fn receive(&mut self) -> Result<Option<RealtimeFrame>> {
         if let Some(frame) = self.negotiated.take() {
             return Ok(Some(frame));
         }
@@ -208,21 +215,6 @@ impl Owner {
             result.map_err(|_| Error::Other("realtime worker stopped unexpectedly".into()))??;
         }
         Ok(None)
-    }
-}
-#[async_trait::async_trait]
-impl RealtimeSession for Owner {
-    fn sender(&self) -> Arc<dyn RealtimeSender> {
-        self.sender.clone()
-    }
-    async fn receive(&mut self) -> Result<Option<RealtimeFrame>> {
-        Ok(self
-            .next_frame()
-            .await?
-            .map(DetailedRealtimeFrame::into_frame))
-    }
-    async fn receive_detailed(&mut self) -> Result<Option<DetailedRealtimeFrame>> {
-        self.next_frame().await
     }
     async fn shutdown(&mut self) {
         self.sender.stop.cancel();

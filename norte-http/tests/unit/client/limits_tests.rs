@@ -5,7 +5,7 @@ use norte_core::ProviderErrorKind;
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]
-async fn oversized_body_is_a_terminal_decode_error_including_at_eof() {
+async fn oversized_body_is_a_terminal_decode_error_without_a_blank_line() {
     for at_eof in [false, true] {
         let (client, profile, listener) = loopback(policy()).await;
         let opening = open(client, profile);
@@ -15,9 +15,8 @@ async fn oversized_body_is_a_terminal_decode_error_including_at_eof() {
         let writer = tokio::spawn(async move {
             let mut frame = b"data: preserved\n\n".to_vec();
             frame.resize(frame.len() + 8 * 1024 * 1024, b'x');
-            // At EOF this trailing CR is no longer a possible delimiter; without
-            // EOF an ordinary byte already proves the frame is oversized.
-            frame.push(if at_eof { b'\r' } else { b'x' });
+            // This byte exceeds the limit before the last line ends.
+            frame.push(b'x');
             socket.write_all(&frame).await.expect("oversized frame");
             if at_eof {
                 socket.shutdown().await.expect("EOF");

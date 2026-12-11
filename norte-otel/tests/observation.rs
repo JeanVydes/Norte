@@ -130,6 +130,7 @@ fn the_debug_prints_no_provider_data() {
         resolved_model: Some("MARKER-MODEL-2".to_owned()),
         provider_request_id: Some("MARKER-REQUEST-3".to_owned()),
         provider_response_id: Some("MARKER-RESPONSE-4".to_owned()),
+        provider_conversation_id: None,
     });
     observation.event(&StreamEvent::Finish(FinishReason::Other(
         "MARKER-REASON-5".to_owned(),

@@ -31,6 +31,11 @@ Draft. Not published.
   feature to derive tool schemas from Rust argument types.
 
 ### Added
+- Responses `ResponseMetadata` now exposes the optional provider-managed
+  `provider_conversation_id`, enabling hosts to continue or delete a resource
+  surfaced by a wire. The SubQ Savant 1.4 live probe found persisted
+  conversations even when `store` was `false`; the ID is surfaced for host
+  ownership and cleanup.
 - Optional Schemars support for public identifiers, capability descriptors and
   the credential-free authentication contract.
 - Native OpenAI Responses storage and continuation under caller control.
@@ -38,6 +43,10 @@ Draft. Not published.
   emitted tool calls.
 
 ### Migration notes
+- Exhaustive patterns matching `StreamEvent::ResponseMetadata` must account
+  for `provider_conversation_id` or add `..`; its serde field defaults to
+  absent when reading older serialized events. Do not interpret `store: false`
+  as a provider-wide no-retention guarantee.
 - Realtime audio is now `RealtimeEvent::Audio { bytes, format }`. Read frames
   from `RealtimeSession::receive`; `DetailedRealtimeFrame` and
   `receive_detailed` have been removed. The format is attached to the audio

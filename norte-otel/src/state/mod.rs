@@ -215,6 +215,7 @@ impl Observation {
                 resolved_model,
                 provider_request_id,
                 provider_response_id,
+                provider_conversation_id: _,
             } => {
                 self.http_status = http_status.or(self.http_status);
                 self.retry_count = retry_count.or(self.retry_count);

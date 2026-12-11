@@ -105,6 +105,7 @@ impl Decoder {
                 resolved_model: model,
                 provider_request_id: None,
                 provider_response_id: response_id,
+                provider_conversation_id: None,
             });
         }
         if let Some(feedback) = generated.prompt_feedback {

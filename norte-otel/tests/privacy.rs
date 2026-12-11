@@ -79,6 +79,7 @@ impl Continuation for Sensitive {
                 resolved_model: Some("gpt-5-2025".to_owned()),
                 provider_request_id: Some("req-public".to_owned()),
                 provider_response_id: Some("resp-public".to_owned()),
+                provider_conversation_id: None,
             }),
             Ok(StreamEvent::Finish(norte_core::FinishReason::Stop)),
         ];

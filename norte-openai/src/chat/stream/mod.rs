@@ -205,6 +205,7 @@ impl Decoder {
                 resolved_model: model.map(ToOwned::to_owned),
                 provider_request_id: None,
                 provider_response_id: response_id.map(ToOwned::to_owned),
+                provider_conversation_id: None,
             });
         }
         if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null()) {

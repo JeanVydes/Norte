@@ -22,7 +22,9 @@ override does not change the versioned selector inside a Batch JSONL record.
 ### Remote Responses continuation
 
 Use `OpenAiResponses::stream_with_options` with `ResponsesOptions` to request
-storage for a response, then read its ID from a `ResponseMetadata` event.
+storage for a response, then read its ID from a `ResponseMetadata` event. The
+event also carries `provider_conversation_id` when the response envelope
+provides a provider-managed conversation resource.
 For a subsequent request pass either `PreviousResponseId` or `Conversation`
 with just the new input. If the new input replies to tools, pass the earlier
 assistant messages in `tool_call_history` to resolve native call IDs. The
@@ -30,8 +32,14 @@ adapter uses this history locally and sends only the new input. Instructions
 are supplied for each request as needed. Native token counting also accepts
 continuation through `count_with_options`.
 
-Requests use stateless encoding by default. The host selects storage and
-handles the lifetime of remote identifiers. A provider's rejection, such as an
-expired response ID, is returned to the caller. [Provider continuation and
+Requests encode `store: false` by default. The host handles the lifetime of
+remote identifiers and must follow the provider's actual retention contract.
+In an authorized SubQ Savant 1.4 probe on 2026-12-11, a Responses call with
+`store: false` still returned a conversation ID and two stored items; the
+probe deleted that conversation. Norte now exposes that ID so the host can
+continue or delete the resource. Do not treat `store: false` as a guarantee
+that a provider stores no conversation data. See the [reproducible SubQ
+observations](../../benchmarks/subq-conformance/README.md). A provider's
+rejection, such as an expired response ID, is returned to the caller. [Provider continuation and
 retention semantics](https://developers.openai.com/api/docs/guides/conversation-state?api-mode=responses)
 and [local protocol fixtures](tests/responses_continuation.rs).

@@ -79,6 +79,7 @@ async fn the_resolved_model_is_reported_beside_the_requested_one() -> norte_core
                     resolved_model: Some("gpt-5-2025".to_owned()),
                     provider_request_id: None,
                     provider_response_id: None,
+                    provider_conversation_id: None,
                 }),
                 Ok(finish()),
             ]
@@ -120,6 +121,7 @@ async fn a_resolved_model_is_not_a_dimension_when_the_model_is_disabled() -> nor
                 resolved_model: Some("gpt-5-2025".to_owned()),
                 provider_request_id: None,
                 provider_response_id: None,
+                provider_conversation_id: None,
             }),
             Ok(finish()),
         ]

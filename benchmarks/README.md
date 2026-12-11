@@ -10,6 +10,8 @@ benchmarks/
   README.md            # this file
   support/             # shared reporting, route and measurement support (norte-bench-support)
   agent-cost/          # one folder per benchmark
+  http-loopback/       # real adapter and native HTTP transport on local TCP
+  subq-conformance/    # sanitized, opt-in live protocol observations
   cache-hit/           # Cargo.toml, src/main.rs, README.md, results/
   ...
 ```
@@ -83,10 +85,14 @@ effect of the pace is visible rather than assumed.
 | --- | --- | --- |
 | [`agent-cost`](agent-cost) | What a coding agent costs on an existing crate, per request, per task and in total | runs |
 | [`cache-hit`](cache-hit) | What survives a turn, a tool call, a park and an export: cache reads, the bill and the latency of each request | runs |
+| [`fuzz`](fuzz) | Reproducible smoke campaign across all seven parser fuzz targets | deterministic |
+| [`http-loopback`](http-loopback) | Native HTTP/SSE latency, request size, encoder allocation counts and process RSS on a loopback peer | deterministic |
 | [`latency`](latency) | Time to first token and time per turn, streaming against `finish()` | runs |
 | [`long-context`](long-context) | A long session kept whole against the same session with its history compacted | runs |
+| [OpenTelemetry wrapper overhead](otel-overhead-2026-12-11.txt) | Wrapper iteration and event observation against a scripted stream | deterministic, partial |
 | [`responses-pipeline`](responses-pipeline) | Local Responses encoding and fragmented stream decoding | deterministic |
 | [`roundtrip-fidelity`](roundtrip-fidelity) | Export and import over many sessions, four wires, byte for byte | runs |
+| [`subq-conformance`](subq-conformance) | Raw HTTP and Norte SDK observations for SubQ Chat, Responses, Files and Decisions | live, opt-in |
 | [`sdk-micro`](sdk-micro) | Batch preflight and incremental SSE throughput with raw samples | deterministic |
 | [`schema-friction`](schema-friction) | How many requests a model spends getting a tool call the schema accepts | runs |
 | [`token-counting`](token-counting) | The provider's counters against the engine's accounting | runs |

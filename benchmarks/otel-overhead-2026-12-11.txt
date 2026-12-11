@@ -1,0 +1,6 @@
+runs: 20 timed, 3 warmup
+events per run: 11001, total timed events: 220020
+plain:    32.630448ms over 20 runs, 148 ns/event
+no-op:    33.224953ms over 20 runs, 151 ns/event (the wrapper alone)
+observed: 352.421799ms over 20 runs, 1602 ns/event (an event observed)
+overhead: +3 ns/event for the wrapper, +1451 ns/event for the observation, 980.0% relative

@@ -102,6 +102,37 @@ compares the previous intermediate JSON value with the typed production path.
 It reports latency percentiles for the full local request and response path
 through an injected transport.
 
+## Final-phase evidence (2026-12-11)
+
+The [native HTTP loopback workload](../../../benchmarks/http-loopback) drives
+the public Responses adapter and default HTTP client through a local TCP
+server. It measures four conversation sizes, preserves all 31 per-size timing
+samples, counts encoder allocation requests and records process RSS/HWM.
+The [paired comparison](../../../benchmarks/http-loopback/results/paired-2026-12-11.md)
+shows identical encoder allocation counts and noisy timing: it does not
+establish a speedup. RSS/HWM and allocation requests are distinct metrics.
+The [OpenTelemetry wrapper sample](../../../benchmarks/otel-overhead-2026-12-11.txt)
+measures the local stream wrapper and event observation only; it does not
+include an OpenTelemetry SDK provider, exporter, or network.
+
+The [parser fuzz campaign](../../../benchmarks/fuzz) ran all seven fuzz targets
+for 20,000 cases each, with no crash. Its starting seed archive and summary
+runner are checked in so the run does not depend on ignored local corpus files.
+
+The runtime matrix compiled all workspace libraries with all features for
+`wasm32-unknown-unknown` and `wasm32-wasip2`. Browser Fetch tests ran in
+headless Chrome: two `norte-http` tests and one provider-blind Voyage ranking
+test passed against local peers. The WASI ranking fixture passed through
+Wasmtime against a local peer. These verify the exercised paths, not all SDK
+operations or provider CORS behavior.
+
+The [SubQ live observations](../../../benchmarks/subq-conformance) were made
+against the official API with synthetic inputs and pinned model IDs. Chat,
+Responses, Files and Decisions each passed the recorded case; Responses
+conversation continuation and file lifecycle resources were cleaned up. The
+report lists untested features and avoids extending one account's observations
+to other models or deployments.
+
 ## Limits of verification
 
 * The workspace's stable test suite, pinned Clippy, Rust 1.85 compile check,

@@ -48,6 +48,23 @@ async fn the_response_envelope_id_is_surfaced() {
 }
 
 #[tokio::test]
+async fn the_conversation_resource_id_is_surfaced() {
+    let events = drain(&[
+        r#"{"type":"response.created","response":{"id":"resp_1","conversation":{"id":"conv_1"},"status":"in_progress"}}"#,
+        r#"{"type":"response.completed","response":{"id":"resp_1","conversation":{"id":"conv_1"},"status":"completed","usage":{}}}"#,
+    ])
+    .await
+    .expect("events");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ResponseMetadata {
+            provider_conversation_id: Some(id),
+            ..
+        } if id == "conv_1"
+    )));
+}
+
+#[tokio::test]
 async fn reports_the_model_from_the_responses_schema() {
     let events = drain(&[
         r#"{"type":"response.completed","response":{"model":"gpt-revision","status":"completed","usage":{}}}"#,

@@ -92,6 +92,7 @@ async fn usage_after_finish_is_kept_and_recorded_once() -> Result<()> {
                 resolved_model: Some("gpt-5-2025".to_owned()),
                 provider_request_id: Some("req-1".to_owned()),
                 provider_response_id: Some("resp-1".to_owned()),
+                provider_conversation_id: None,
             }),
         ]
     };
@@ -152,6 +153,7 @@ async fn the_time_to_first_chunk_is_the_first_content_event() -> Result<()> {
                 resolved_model: None,
                 provider_request_id: None,
                 provider_response_id: None,
+                provider_conversation_id: None,
             }),
             Ok(StreamEvent::TextDelta {
                 index: 0,

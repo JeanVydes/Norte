@@ -12,7 +12,11 @@ pub(crate) fn response_model_metadata(value: &Value) -> Vec<norte_core::StreamEv
     let response = value.get("response").unwrap_or(value);
     let model = norte_core::wire::opt_str(response, "model").filter(|model| !model.is_empty());
     let id = norte_core::wire::opt_str(response, "id").filter(|id| !id.is_empty());
-    if model.is_none() && id.is_none() {
+    let conversation_id = response
+        .get("conversation")
+        .and_then(|conversation| norte_core::wire::opt_str(conversation, "id"))
+        .filter(|id| !id.is_empty());
+    if model.is_none() && id.is_none() && conversation_id.is_none() {
         return Vec::new();
     }
     vec![norte_core::StreamEvent::ResponseMetadata {
@@ -21,6 +25,7 @@ pub(crate) fn response_model_metadata(value: &Value) -> Vec<norte_core::StreamEv
         resolved_model: model.map(ToOwned::to_owned),
         provider_request_id: None,
         provider_response_id: id.map(ToOwned::to_owned),
+        provider_conversation_id: conversation_id.map(ToOwned::to_owned),
     }]
 }
 

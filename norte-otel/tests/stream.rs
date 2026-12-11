@@ -210,6 +210,7 @@ async fn the_chunk_counts_follow_the_convention_not_the_tokens() {
             resolved_model: None,
             provider_request_id: None,
             provider_response_id: None,
+            provider_conversation_id: None,
         }),
         // An empty text delta is not a chunk.
         Ok(StreamEvent::TextDelta {

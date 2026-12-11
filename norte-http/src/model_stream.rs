@@ -52,6 +52,7 @@ where
                             resolved_model: None,
                             provider_request_id: event.request_id().map(ToOwned::to_owned),
                             provider_response_id: None,
+                            provider_conversation_id: None,
                         });
                     }
                     if has_transport_metadata && event.is_empty() {

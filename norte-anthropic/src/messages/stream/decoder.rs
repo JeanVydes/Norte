@@ -94,6 +94,7 @@ impl Decoder {
                 resolved_model: model.map(ToOwned::to_owned),
                 provider_request_id: None,
                 provider_response_id: response_id.map(ToOwned::to_owned),
+                provider_conversation_id: None,
             });
         }
         events.push(StreamEvent::Usage(self.usage()));

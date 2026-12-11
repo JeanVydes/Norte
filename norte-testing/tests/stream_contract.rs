@@ -8,7 +8,7 @@ use norte_core::{
     StreamEvent,
 };
 use norte_http::{Endpoint, SseDecoder, VendorProfile, WireAdapter};
-use norte_openai::{OpenAiChat, WIRE_CHAT};
+use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, openai_responses_profile};
 use norte_testing::files_server::{Answer, Server};
 use serde::Serialize;
 use std::{error::Error, time::Duration};
@@ -147,5 +147,63 @@ async fn native_stream_contract() -> std::result::Result<(), Box<dyn Error>> {
         "passed": passed,
     });
     println!("\n{evidence}");
+    Ok(())
+}
+
+/// A provider can close an HTTP stream after visible output but before its
+/// terminal event. Exercise the public adapter path so this cannot be reported
+/// as a successful finish merely because text was already delivered.
+#[tokio::test]
+async fn responses_eof_after_text_is_a_terminal_decode_failure() -> Result<()> {
+    let mut answer = String::from(
+        "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"partial\"}\n\n",
+    );
+    answer.push_str("data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\" answer\"}\n\n");
+    let mut response = Answer::bytes(answer.as_bytes());
+    response.headers = vec![("content-type".into(), "text/event-stream".into())];
+    response.split_at = Some(23);
+    let peer = Server::start(vec![response]);
+
+    let mut profile = openai_responses_profile("fixture")?;
+    profile.base_url = peer.base.parse().map_err(|error| {
+        norte_core::Error::InvalidInput(format!("invalid fixture URL: {error}"))
+    })?;
+    let model: ModelRef = "openai/stream-contract".parse()?;
+    let adapter = OpenAiResponses::new(model.clone(), profile, Capabilities::default())?;
+    let mut stream = adapter
+        .stream(ModelRequest::new(
+            model,
+            vec![Message::user("Say a short phrase.")],
+        ))
+        .await?;
+
+    let mut text = String::new();
+    let mut failure = None;
+    while let Some(event) = stream.next().await {
+        match event {
+            Ok(StreamEvent::TextDelta { text: delta, .. }) => text.push_str(&delta),
+            Ok(StreamEvent::Finish(_)) => {
+                return Err(norte_core::Error::Other(
+                    "truncated stream emitted Finish".into(),
+                ));
+            }
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+            Ok(_) => {}
+        }
+    }
+
+    assert_eq!(text, "partial answer");
+    let error = failure.ok_or(norte_core::Error::Other(
+        "truncated stream had no terminal error".into(),
+    ))?;
+    assert_eq!(error.provider_kind(), Some(ProviderErrorKind::Decode));
+    assert!(
+        stream.next().await.is_none(),
+        "the terminal error is emitted once"
+    );
+    assert_eq!(peer.one().path(), "/responses");
     Ok(())
 }

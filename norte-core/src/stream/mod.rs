@@ -212,6 +212,11 @@ pub enum StreamEvent {
         /// later metadata event than the request id.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider_response_id: Option<String>,
+        /// The provider's conversation or session resource id, when the
+        /// response envelope exposes one. Hosts own these resources and may
+        /// need this id to continue or delete them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider_conversation_id: Option<String>,
     },
     /// Why the provider stopped generating.
     Finish(FinishReason),

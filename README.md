@@ -11,57 +11,45 @@
   <img src="https://img.shields.io/badge/edition-2024-blue.svg" alt="Edition: 2024">
 </p>
 
-**Provider-neutral model and tool APIs for Rust.** Norte gives applications a
-shared message model, typed capabilities, provider adapters, and streaming
-events. It also offers optional tool, media, and MCP integrations. Your
-application controls conversation history, tool loops, sessions, and storage.
+**A multimodal, multiprotocol inference SDK for Rust.** Norte gives applications
+typed operation contracts and native provider adapters. Use the same
+application-facing port across compatible implementations while preserving
+native behavior for each protocol.
 
-## Features
+## Choose an operation
 
-- Stream model responses through one provider-neutral API.
-- Use OpenAI, Anthropic, and Google adapters, or connect OpenAI-compatible
-  endpoints through the OpenAI adapter.
-- Declare model capabilities and supported parameters explicitly.
-- Add tools, image input and output, and MCP support through opt-in features.
-- Keep runtime policy and conversation persistence in your application.
+- Generate text and tool calls, stream output, count prompt tokens, embed inputs,
+  or rerank documents.
+- Generate and edit images, transcribe or synthesize speech, compose audio,
+  and submit video jobs.
+- Run native Batch inference, build Realtime sessions, and use provider
+  classifications, moderation, or decisions.
 
-Norte does not include a model catalogue. Applications supply model IDs and
-capabilities from their own configuration or trusted catalogue.
+Availability depends on the selected wire and runtime. Consult the
+[operation and runtime matrix](guide/src/reference/inference.md) for locally
+verified coverage and provider limitations.
 
-## Install
+## Make a request
 
-Add Norte to your `Cargo.toml`:
+Add the SDK and the runtime used by this example.
 
 ```toml
 [dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte", branch = "main", features = ["openai"] }
+norte = { git = "https://github.com/JeanVydes/Norte", branch = "main", default-features = false, features = ["openai"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-The `openai` feature is enabled by default. Add `anthropic` or `gemini` for
-those providers. Optional integrations include `tools`, `media`, and `mcp`.
-The `full` feature enables all provider and integration features.
+Set `OPENAI_MODEL` to the model your application has selected and
+`OPENAI_API_KEY` to the credential supplied by your environment. The
+complete streaming example is available in the cookbook.
 
-## Make a request
-
-This program spells out the vendor it talks to, sends one request, and
-prints the stream events. Create a binary crate, add the dependencies above to
-its `Cargo.toml`, save the complete program as `src/main.rs` and run
-`cargo run`. Nothing is read from the environment: the endpoint, the model and
-the key are constants, so replace `API_KEY` with a real key.
-
+<!-- BEGIN GENERATED: responses-quickstart -->
 ```rust
-use std::error::Error;
+use std::{env, error::Error};
 
 use futures_util::StreamExt;
-use norte::http::{AuthScheme, VendorProfile};
-use norte::openai::{OpenAiResponses, WIRE_RESPONSES, openai_endpoints};
-use norte::{Capabilities, Message, Modality, Model, ModelRequest};
-
-const ENDPOINT: &str = "https://api.openai.com/v1";
-const MODEL: &str = "gpt-6.2-sol";
-const API_KEY: &str = "sk-REPLACE_ME";
+use norte::{Capabilities, Message, Modality, Model, ModelRequest, StreamEvent};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -69,42 +57,54 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .input(Modality::Text)
         .output(Modality::Text)
         .build();
-    // The vendor is data: where to send requests, which path each operation
-    // lives at, how to authenticate them and which wire to speak. Any
-    // OpenAI-compatible endpoint is these values.
-    let profile = VendorProfile::new("openai".parse()?, WIRE_RESPONSES.parse()?, ENDPOINT)?
-        .with_endpoints(openai_endpoints())
-        .with_auth(AuthScheme::bearer(API_KEY));
-    let model = OpenAiResponses::new(
-        format!("openai/{MODEL}").parse()?,
-        profile,
+    let model = norte::presets::openai_responses(
+        &env::var("OPENAI_MODEL")?,
+        env::var("OPENAI_API_KEY")?,
         capabilities,
     )?;
-    let request = ModelRequest::new(
-        model.reference().clone(),
-        vec![Message::user("What is a prompt cache?")],
-    );
+    let mut stream = model
+        .stream(ModelRequest::new(
+            model.reference().clone(),
+            vec![Message::user("Explain a prompt cache in one sentence.")],
+        ))
+        .await?;
 
-    let mut stream = model.stream(request).await?;
     while let Some(event) = stream.next().await {
-        println!("{:?}", event?);
+        if let StreamEvent::TextDelta { text, .. } = event? {
+            print!("{text}");
+        }
     }
-
+    println!();
     Ok(())
 }
 ```
+<!-- END GENERATED: responses-quickstart -->
 
-The [model example](examples/cookbook/examples/model.rs) shows the same flow
-with an explicit endpoint profile. The [cookbook](examples/cookbook/README.md)
-also includes tool loops, chat history, image input and output, and scripted
-models for tests.
+See the [cookbook](examples/cookbook/README.md) for native embeddings,
+multimodal input and output, tools, and tests with a scripted model.
+
+## Bind a wire and transport
+
+Choose a model and declare its capabilities. Inspect a preset to discover a
+service's public routes, authentication requirements, and protocol quirks.
+Attach credentials at runtime. A compatible deployment can supply its own
+profile and transport through the same public interfaces.
+
+The application owns credentials, model choice, conversation storage,
+authorization for tools, and scheduling. Norte owns request encoding, stream
+framing, response decoding, and the native operations exposed by its ports.
+
+Enable `schema` for Schemars descriptions of public contracts and automatic
+typed tool declarations. Serde support and tool execution with an explicit
+JSON schema are available independently. See the
+[generated feature reference](norte/src/lib.rs) for adapters and integrations.
 
 ## Crates
 
 <!-- BEGIN GENERATED: crates -->
 | Crate | Purpose |
 | --- | --- |
-| [`norte`](norte/) | The Norte facade: provider adapters, streaming model requests, and optional tool integrations. |
+| [`norte`](norte/) | Facade for multimodal inference, native protocol adapters, and optional integrations. |
 | [`norte-macros`](norte-macros/) | Attribute macros that turn plain Rust functions into typed, schema-described tools. |
 | [`norte-core`](norte-core/) | Norte core: model requests, typed conversation data, streaming, tools, and adapter contracts. |
 | [`norte-types`](norte-types/) | Shared types for Norte model capabilities and wire deviations. |

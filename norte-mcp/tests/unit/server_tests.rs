@@ -5,7 +5,6 @@ use crate::jsonrpc::{Notification, RequestId};
 use crate::transport::ChannelTransport;
 use async_trait::async_trait;
 use norte_core::AnyFunction;
-use schemars::Schema;
 use serde_json::json;
 use std::sync::OnceLock;
 
@@ -22,9 +21,9 @@ impl AnyFunction for EchoTool {
         "Echo the raw arguments as text"
     }
 
-    fn parameters_schema(&self) -> &Schema {
-        static SCHEMA: OnceLock<Schema> = OnceLock::new();
-        SCHEMA.get_or_init(|| serde_json::from_value(json!({ "type": "object" })).expect("schema"))
+    fn parameters_schema(&self) -> &Value {
+        static SCHEMA: OnceLock<Value> = OnceLock::new();
+        SCHEMA.get_or_init(|| json!({ "type": "object" }))
     }
 
     async fn execute(
@@ -49,9 +48,9 @@ impl AnyFunction for BoomTool {
         "Always fails"
     }
 
-    fn parameters_schema(&self) -> &Schema {
-        static SCHEMA: OnceLock<Schema> = OnceLock::new();
-        SCHEMA.get_or_init(|| serde_json::from_value(json!({ "type": "object" })).expect("schema"))
+    fn parameters_schema(&self) -> &Value {
+        static SCHEMA: OnceLock<Value> = OnceLock::new();
+        SCHEMA.get_or_init(|| json!({ "type": "object" }))
     }
 
     async fn execute(

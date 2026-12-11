@@ -27,9 +27,9 @@ pub use embeddings::OpenAiEmbeddings;
 pub use files::{OpenAiFiles, OpenAiUploads, UploadSession};
 pub use presets::{
     openai_chat, openai_chat_profile, openai_embeddings, openai_embeddings_profile,
-    openai_endpoints, openai_responses, openai_responses_profile, openrouter_profile,
+    openai_responses, openai_responses_profile, openrouter_profile,
 };
-pub use responses::OpenAiResponses;
+pub use responses::{OpenAiResponses, ResponsesContinuation, ResponsesOptions};
 
 /// The vendor-shared `HTTP` media port, re-exported for callers that wire the
 /// `OpenAI` adapters.

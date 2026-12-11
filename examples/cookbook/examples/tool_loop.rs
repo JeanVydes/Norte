@@ -19,12 +19,12 @@
 use std::error::Error;
 
 use futures_util::StreamExt;
-use norte_cookbook::weather_tool;
+use norte::testing::ScriptedModel;
 use norte::{
     CallId, Message, Model, ModelRequest, Part, Role, StreamAccumulator, StreamEvent, StreamLimits,
     ToolRegistry, ToolResultPart,
 };
-use norte::testing::ScriptedModel;
+use norte_cookbook::weather_tool;
 use serde_json::json;
 
 #[tokio::main]
@@ -35,8 +35,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // A scripted model: turn 1 calls the tool, turn 2 answers.
     let model = ScriptedModel::new(norte::testing::model("test/scripted"))
-    .turn_tool_call(CallId::new(), "weather", &json!({ "city": "Lisbon" }))
-    .turn_text("It is 22 degrees and clear in Lisbon.");
+        .turn_tool_call(CallId::new(), "weather", &json!({ "city": "Lisbon" }))
+        .turn_text("It is 22 degrees and clear in Lisbon.");
 
     let mut history = vec![
         Message::system("You answer with the weather. Use the tool when asked."),

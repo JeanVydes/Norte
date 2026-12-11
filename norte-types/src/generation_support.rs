@@ -7,6 +7,7 @@ use crate::SupportedParam;
 /// Known support for generation parameters. Omitted entries in a partial list
 /// have unknown support; omitted entries in a complete list are unsupported.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct GenerationSupport {
     /// Parameters confirmed to be supported.
@@ -16,7 +17,9 @@ pub struct GenerationSupport {
 }
 
 /// The information a host has about one generation parameter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum ParameterSupport {
     /// The host confirms that the model accepts this parameter.
     Supported,

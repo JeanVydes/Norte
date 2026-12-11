@@ -6,22 +6,26 @@
 //! alone so the document stays valid.
 
 use super::*;
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde_json::json;
 
+#[cfg(feature = "schema")]
 #[derive(Debug, JsonSchema, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NestedArgs {
     mode: u32,
 }
 
+#[cfg(feature = "schema")]
 #[test]
 fn the_wire_schema_is_self_contained() {
     // Schemars emits `$defs` plus `$ref` for a nested type. Models that do
     // not follow references then guess the shape and send nonsense, so the
     // declaration must reach the wire already expanded.
     let schema = schemars::schema_for!(NestedArgs);
-    let rendered = serde_json::to_string(&inline_schema(&schema).expect("inline")).expect("bytes");
+    let rendered =
+        serde_json::to_string(&inline_schema(schema.as_value()).expect("inline")).expect("bytes");
     assert!(!rendered.contains("$ref"), "references must be inlined");
     assert!(!rendered.contains("$defs"), "definitions must be dropped");
     assert!(
@@ -32,7 +36,7 @@ fn the_wire_schema_is_self_contained() {
 
 #[test]
 fn a_draft_seven_definition_block_is_inlined_too() {
-    let schema: Schema = serde_json::from_value(json!({
+    let schema = json!({
         "type": "object",
         "properties": {
             "line": { "$ref": "#/definitions/Line", "description": "the line" }
@@ -45,8 +49,7 @@ fn a_draft_seven_definition_block_is_inlined_too() {
                 "required": ["program"]
             }
         }
-    }))
-    .expect("schema");
+    });
     let rendered = inline_schema(&schema).expect("inline");
     let text = serde_json::to_string(&rendered).expect("bytes");
     assert!(!text.contains("$ref"), "references must be inlined: {text}");
@@ -64,7 +67,7 @@ fn a_draft_seven_definition_block_is_inlined_too() {
 
 #[test]
 fn a_recursive_schema_stays_valid() {
-    let schema: Schema = serde_json::from_value(json!({
+    let schema = json!({
         "type": "object",
         "properties": { "next": { "$ref": "#/$defs/Node" } },
         "$defs": {
@@ -73,8 +76,7 @@ fn a_recursive_schema_stays_valid() {
                 "properties": { "next": { "$ref": "#/$defs/Node" } }
             }
         }
-    }))
-    .expect("schema");
+    });
     let rendered = inline_schema(&schema).expect("inline");
     assert!(has_ref(&rendered), "a cycle cannot be inlined");
     assert!(

@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod authentication;
 /// The byte stream shared by the transport and the file port.
 pub mod body;
 mod endpoint;
@@ -15,6 +16,7 @@ pub mod headers;
 pub mod quirk;
 mod supported_param;
 
+pub use authentication::AuthRequirement;
 pub use body::{ByteStream, collect_with_limit};
 pub use endpoint::{Endpoint, Endpoints, path_for};
 pub use error::{Error, Result};

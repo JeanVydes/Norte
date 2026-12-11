@@ -4,6 +4,7 @@ use norte_bedrock::{
     converse::BedrockConverse,
     presets::{bedrock_batch_profile_with, bedrock_converse_profile_with},
 };
+use norte_core::batch::BatchControl as _;
 use norte_core::{
     Capabilities, Message, ModelRef, ModelRequest, Result,
     batch::{ItemOutcome, NativeBatch},

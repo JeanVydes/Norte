@@ -137,9 +137,10 @@ async fn audio_session_does_not_infer_openai_output_format() -> Result<()> {
     .await?;
     let _ = session.receive().await?;
     session.sender().try_send(Cmd::Respond)?;
-    let audio = session.receive_detailed().await?.expect("provider audio");
-    assert!(matches!(audio.frame().events.as_slice(), [Event::Audio(bytes)] if bytes == &[2,3]));
-    assert!(audio.audio_format(0).is_none());
+    let audio = session.receive().await?.expect("provider audio");
+    assert!(
+        matches!(audio.events.as_slice(), [Event::Audio { bytes, format: None }] if bytes == &[2,3])
+    );
     assert!(session.receive().await?.is_none());
     task.await.expect("fixture peer")?;
     Ok(())
@@ -190,22 +191,19 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
         pcm: vec![0, 1],
         rate: 16000,
     })?;
-    let observed = session.receive_detailed().await?.expect("turn");
-    let chunks: Vec<_> = observed
-        .frame()
+    let frame = session.receive().await?.expect("turn");
+    let chunks: Vec<_> = frame
         .events
         .iter()
-        .enumerate()
-        .filter_map(|(index, event)| {
-            if let Event::Audio(bytes) = event {
-                let format = observed.audio_format(index).expect("inline audio format");
+        .filter_map(|event| {
+            if let Event::Audio { bytes, format } = event {
+                let format = format.as_ref().expect("inline audio format");
                 Some((
                     bytes.as_slice(),
                     format.mime().as_str(),
                     format.sample_rate_hz().map(std::num::NonZeroU32::get),
                 ))
             } else {
-                assert!(observed.audio_format(index).is_none());
                 None
             }
         })
@@ -218,7 +216,6 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
             (&[4, 5][..], "audio/pcm", None)
         ]
     );
-    let frame = observed.into_frame();
     assert!(!frame.events.iter().any(|e| matches!(e, Event::Text(_))));
     assert!(
         frame
@@ -230,7 +227,7 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
         frame
             .events
             .iter()
-            .any(|e| matches!(e,Event::Audio(b) if b==&[0,1]))
+            .any(|e| matches!(e,Event::Audio{ bytes, .. } if bytes==&[0,1]))
     );
     assert!(
         matches!(&session.receive().await?.expect("resume").events[0],Event::Resume(Some(h)) if h.for_owner(&model,None).is_ok_and(|v|v=="next"))
@@ -282,5 +279,5 @@ async fn queue_overflow_is_reported_once_and_close_releases_all_handles() -> Res
 #[path = "realtime_wires/codec.rs"]
 mod codec;
 
-#[path = "realtime_wires/legacy.rs"]
-mod legacy;
+#[path = "realtime_wires/binary.rs"]
+mod binary;

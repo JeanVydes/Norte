@@ -1,4 +1,5 @@
 //! Recorded native batch and input-count contracts: no provider credentials or traffic.
+use norte_core::batch::BatchControl as _;
 use norte_core::{
     Capabilities, Message, ModelRef, ModelRequest, ProviderFileRef, Result,
     batch::{ItemOutcome, NativeBatch},
@@ -8,7 +9,7 @@ use norte_core::{
 use norte_http::{HttpClient, WireAdapter};
 use norte_openai::{
     batch::{BatchEndpoint, BatchInput, OpenAiBatch, decode_results},
-    presets::openai_responses_profile,
+    presets::{openai_batch_preset, openai_responses_profile},
     responses::OpenAiResponses,
 };
 use norte_testing::files_server::{Answer, Server};
@@ -30,7 +31,7 @@ async fn file_batch_uses_scoped_files_and_correlated_results() -> Result<()> {
         Answer::json(raw),
         Answer::json(r#"{"id":"batch_1","status":"cancelling"}"#),
     ]);
-    let mut profile = openai_responses_profile("fixture")?;
+    let mut profile = openai_batch_preset()?.profile_with_key("fixture")?;
     profile = profile.with_endpoint(norte_http::Endpoint::BatchJobs, "custom/jobs");
     profile.base_url = server.base.parse().expect("loopback");
     let provider = profile.provider.clone();

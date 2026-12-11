@@ -3,13 +3,13 @@ title = "Norte"
 authors = ["Jean Vides"]
 language = "en"
 src = "src"
-description = "Provider-agnostic infrastructure for AI agents in Rust."
+description = "A multimodal, multiprotocol inference SDK for Rust."
 
 [output.html]
 default-theme = "navy"
 preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/JeanVydes/Norte"
-edit-url-template = "https://github.com/JeanVydes/Norte/edit/dev/guide/{path}"
+edit-url-template = "https://github.com/JeanVydes/Norte/edit/main/guide/{path}"
 no-section-label = true
 smart-punctuation = true
 

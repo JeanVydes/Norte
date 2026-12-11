@@ -8,7 +8,7 @@ publish = false
 description = "What the provider cache was worth across a turn, a tool call, a park and a reload."
 
 [dependencies]
-norte-core = { path = "../../norte-core" }
+norte-core = { path = "../../norte-core", features = ["schema"] }
 norte-bench-support = { path = "../support" }
 async-trait = "0.1"
 jiff = { version = "0.2", default-features = false, features = ["std", "serde", "js"] }

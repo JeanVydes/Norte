@@ -14,6 +14,7 @@ pub use norte_types::{ExecutionMode, InferenceOperation, JobAction, JobPhase, Op
 /// One host-advertised execution option. Grouped by mode: an HTTP fallback
 /// does not imply the runtime supports bidirectional transport.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OperationSupport {
     /// How the host expects the operation to execute.
     pub execution: ExecutionMode,

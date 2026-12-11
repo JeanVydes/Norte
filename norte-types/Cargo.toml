@@ -6,11 +6,14 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+schema = ["dep:schemars"]
+
 [dependencies]
 bytes = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }
-schemars = { workspace = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 

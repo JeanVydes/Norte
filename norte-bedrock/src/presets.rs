@@ -10,9 +10,9 @@ use norte_core::{
     Capabilities, ModelRef, ProviderId, Result, WireFamily, operation::InferenceOperation as Op,
 };
 use norte_http::{
-    AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Endpoint, Endpoints, VendorProfile,
-    WireAdapter,
-    vendor::{PresetRoute, WirePreset},
+    AuthRequirement, AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Endpoint, Endpoints,
+    VendorProfile, WireAdapter,
+    vendor::{PresetResource, PresetRoute, WirePreset},
 };
 
 use crate::WIRE_CONVERSE;
@@ -45,7 +45,8 @@ const RUNTIME: &[PresetRoute<'static>] = &[
 ];
 const INVOCATIONS: &str = "model-invocation-job";
 const CONTROL: &[PresetRoute<'static>] = &[
-    PresetRoute::new(Endpoint::BatchSubmit, INVOCATIONS, Some(Op::Batch)),
+    PresetRoute::new(Endpoint::BatchSubmit, INVOCATIONS, Some(Op::Batch))
+        .with_resources(&[PresetResource::ObjectStorage]),
     PresetRoute::new(Endpoint::BatchJobs, INVOCATIONS, Some(Op::Batch)),
     PresetRoute::new(
         Endpoint::BatchList,
@@ -91,17 +92,49 @@ fn regional(
     )
 }
 
+fn signing(region: &str) -> AuthRequirement {
+    AuthRequirement::AwsSigV4 {
+        service: SIGNING_SERVICE.into(),
+        region: region.into(),
+    }
+}
+
 fn runtime(region: &str) -> Result<WirePreset<'static>> {
-    regional(region, WIRE_CONVERSE, &bedrock_base_url(region), RUNTIME)
+    Ok(
+        regional(region, WIRE_CONVERSE, &bedrock_base_url(region), RUNTIME)?
+            .with_auth_requirement(signing(region))
+            .with_auth_requirement(AuthRequirement::Bearer),
+    )
 }
 
 fn control(region: &str) -> Result<WirePreset<'static>> {
-    regional(
+    Ok(regional(
         region,
         "bedrock-batch",
         &format!("https://bedrock.{region}.amazonaws.com"),
         CONTROL,
-    )
+    )?
+    .with_auth_requirement(signing(region))
+    .with_auth_requirement(AuthRequirement::Bearer))
+}
+
+/// The regional Agent Runtime reranking surface.
+///
+/// # Errors
+/// Returns an error for an invalid region label or origin.
+pub fn bedrock_rerank_preset(region: &str) -> Result<WirePreset<'static>> {
+    const RERANK: &[PresetRoute<'static>] = &[PresetRoute::new(
+        Endpoint::Rerank,
+        "rerank",
+        Some(Op::Rerank),
+    )];
+    Ok(regional(
+        region,
+        "bedrock.rerank",
+        &format!("https://bedrock-agent-runtime.{region}.amazonaws.com"),
+        RERANK,
+    )?
+    .with_auth_requirement(signing(region)))
 }
 
 /// Inspect the regional runtime and control-plane surfaces without loading credentials.

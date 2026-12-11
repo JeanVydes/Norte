@@ -197,6 +197,10 @@ impl NativeBatch for OpenAiBatch {
             .await?,
         )
     }
+}
+
+#[async_trait::async_trait]
+impl norte_core::batch::BatchControl for OpenAiBatch {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         self.known(
             HttpRequest::on(&self.profile, HttpMethod::Get, &self.resource(job)?)?,

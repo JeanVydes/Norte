@@ -33,11 +33,14 @@ fn two_surfaces_offer_generation_without_confusing_routes_with_model_capabilitie
         "responses/input_tokens"
     );
     assert!(profile.endpoint_for(&model, Endpoint::BatchJobs).is_err());
-    // Legacy named constructors intentionally expose addressable sibling resources.
+    let named = openai_responses_profile("fixture")?;
+    assert_eq!(named.endpoints, profile.endpoints);
     assert_eq!(
-        openai_responses_profile("fixture")?.collection_route(Endpoint::BatchJobs)?,
-        "batches"
+        responses.authentication(),
+        &[norte_http::AuthRequirement::Bearer]
     );
+    let batch = norte_openai::presets::openai_batch_preset()?.profile_with_key("fixture")?;
+    assert_eq!(batch.collection_route(Endpoint::BatchJobs)?, "batches");
     let router = openrouter_preset()?;
     assert_eq!(router.wire().as_str(), WIRE_CHAT);
     assert!(

@@ -26,6 +26,7 @@ impl From<MediaKind> for Modality {
 /// empty set means "no restriction": the framework enforces only what the host
 /// configures, so it never needs to know any model.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModalityLimits {
     /// Accepted MIME types. Empty means any MIME type is accepted.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -49,6 +50,7 @@ impl ModalityLimits {
 /// What the model accepts on input and can produce on output. Input modalities
 /// carry the host's limits; output modalities are a plain set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModalityCapabilities {
     /// The accepted input modalities, each with its limits.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -105,6 +107,7 @@ impl ModalityCapabilities {
 
 /// How hard the model should reason.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ReasoningEffort {
@@ -127,6 +130,7 @@ pub enum ReasoningEffort {
 /// per-model capability data; an unsupported request is a typed error, never a
 /// silent downgrade.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case", tag = "mode", content = "value")]
 #[non_exhaustive]
 pub enum ReasoningRequest {
@@ -143,6 +147,7 @@ pub enum ReasoningRequest {
 
 /// What a model's reasoning supports.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Reasoning {
     /// Whether the model reasons at all.
     pub supported: bool,
@@ -160,6 +165,7 @@ pub struct Reasoning {
 
 /// How a tool reaches the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ToolKind {
@@ -173,6 +179,7 @@ pub enum ToolKind {
 
 /// How finely the model streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StreamingGranularity {
@@ -186,6 +193,7 @@ pub enum StreamingGranularity {
 
 /// Whether and how the model caches prompt prefixes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CacheMode {
@@ -201,6 +209,7 @@ pub enum CacheMode {
 /// Independent on/off capabilities. They are a closed, typed set instead of
 /// loose booleans so hosts and adapters stay in sync as providers evolve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Feature {
@@ -218,6 +227,7 @@ pub enum Feature {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum StructuredOutputMode {
     /// Valid JSON of any shape.
     JsonObject,

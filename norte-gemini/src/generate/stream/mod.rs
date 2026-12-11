@@ -35,7 +35,7 @@ pub(crate) fn map(
 }
 
 #[derive(Clone, Debug)]
-struct Decoder {
+pub(super) struct Decoder {
     continuity: GeminiContinuity,
     next_index: u32,
     text_index: Option<u32>,
@@ -56,7 +56,7 @@ struct Decoder {
 }
 
 impl Decoder {
-    fn new(continuity: GeminiContinuity, quirks: &norte_http::Quirks) -> Self {
+    pub(super) fn new(continuity: GeminiContinuity, quirks: &norte_http::Quirks) -> Self {
         let usage_aliases = quirks.iter().find_map(|quirk| match quirk {
             norte_http::Quirk::UsageFieldAliases { fields } => Some(fields.clone()),
             _ => None,
@@ -91,6 +91,10 @@ impl Decoder {
         if let Some(error) = error {
             return Err(stream_error(error));
         }
+        self.generated(generated)
+    }
+
+    pub(super) fn generated(&mut self, generated: Generated) -> Result<Vec<StreamEvent>> {
         let mut events = Vec::new();
         let model = generated.model_version.filter(|s| !s.is_empty());
         let response_id = generated.response_id.filter(|s| !s.is_empty());

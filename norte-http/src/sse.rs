@@ -37,13 +37,34 @@ pub struct SseEvent {
 /// events that completed, keeping the remainder buffered.
 ///
 /// The parser is transport-free and pure, so every vendor mapping can be tested
-/// without a socket. Frames are limited to 8 MiB, excluding the blank-line
-/// delimiter. [`Self::push`] returns a decode error for oversized input.
+/// without a socket. Frames are limited to 8 MiB after normalizing line endings, excluding the
+/// blank-line delimiter. [`Self::push`] returns a decode error for oversized input.
 /// A rejected decoder stays failed; it never resumes with truncated data.
 #[derive(Debug, Default)]
 pub struct SseDecoder {
     buffer: Vec<u8>,
-    failed: bool,
+    failure: Option<Failure>,
+    line_has_bytes: bool,
+    skip_lf: bool,
+    seen_block: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Failure {
+    Oversized,
+    InvalidUtf8,
+}
+
+impl Failure {
+    fn error(self) -> Error {
+        match self {
+            Self::Oversized => oversized(),
+            Self::InvalidUtf8 => Error::provider(ProviderError::new(
+                ProviderErrorKind::Decode,
+                "SSE frame is not valid UTF-8",
+            )),
+        }
+    }
 }
 
 impl SseDecoder {
@@ -55,60 +76,42 @@ impl SseDecoder {
 
     /// Appends a chunk without ever buffering more than one bounded frame.
     /// Returns completed events in wire order, followed by a terminal decode
-    /// error if a frame exceeds 8 MiB, even when no delimiter arrives. Events
+    /// error if a frame exceeds 8 MiB or contains invalid UTF-8. Events
     /// completed before that error are preserved. After failure, returns an
     /// empty batch without processing further input.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<Result<SseEvent>> {
-        if self.failed {
+        if self.failure.is_some() {
             return Vec::new();
         }
         let mut events = Vec::new();
-        // Delimiters can only end at a newline. Append whole line slices and
-        // inspect their tails, rather than checking every byte or rescanning the
-        // buffered frame when the next chunk arrives.
-        for line in chunk.split_inclusive(|&byte| byte == b'\n') {
-            if line.len()
-                > MAX_FRAME_BYTES
-                    .saturating_add(4)
-                    .saturating_sub(self.buffer.len())
-            {
-                self.failed = true;
-                self.buffer.clear();
-                events.push(Err(oversized()));
-                return events;
+        for line in chunk.split_inclusive(|byte| matches!(byte, b'\r' | b'\n')) {
+            if std::mem::take(&mut self.skip_lf) && line == b"\n" {
+                continue;
             }
-            self.buffer.extend_from_slice(line);
-            let separator = if self.buffer.ends_with(b"\n\n") {
-                2
-            } else if self.buffer.ends_with(b"\r\n\r\n") {
-                4
-            } else {
-                0
+            let (content, ending) = match line.split_last() {
+                Some((ending @ (b'\r' | b'\n'), content)) => (content, Some(*ending)),
+                _ => (line, None),
             };
-            // A delimiter prefix may follow a maximum-sized frame across chunks.
-            let pending = if separator > 0 {
-                separator
-            } else if self.buffer.ends_with(b"\r\n\r") {
-                3
-            } else if self.buffer.ends_with(b"\r\n") {
-                2
-            } else {
-                usize::from(matches!(self.buffer.last(), Some(b'\r' | b'\n')))
-            };
-            if self.buffer.len().saturating_sub(pending) > MAX_FRAME_BYTES {
-                self.failed = true;
-                self.buffer.clear();
-                events.push(Err(oversized()));
-                return events;
+            if !content.is_empty() {
+                if content.len() > MAX_FRAME_BYTES.saturating_sub(self.buffer.len()) {
+                    self.fail(Failure::Oversized, &mut events);
+                    break;
+                }
+                self.buffer.extend_from_slice(content);
+                self.line_has_bytes = true;
             }
-            if separator > 0 {
-                let frame = self
-                    .buffer
-                    .len()
-                    .checked_sub(separator)
-                    .and_then(|end| self.buffer.get(..end));
-                if let Some(event) = frame.and_then(parse_block) {
-                    events.push(Ok(event));
+            let Some(ending) = ending else { continue };
+            self.skip_lf = ending == b'\r';
+            if std::mem::take(&mut self.line_has_bytes) {
+                self.buffer.push(b'\n');
+            } else {
+                let first = !std::mem::replace(&mut self.seen_block, true);
+                match parse_block(&self.buffer, first) {
+                    Ok(event) => events.extend(event.map(Ok)),
+                    Err(failure) => {
+                        self.fail(failure, &mut events);
+                        break;
+                    }
                 }
                 self.buffer.clear();
             }
@@ -116,20 +119,21 @@ impl SseDecoder {
         events
     }
 
-    /// Ends the stream. An unterminated event is not dispatched, per `SSE`.
+    fn fail(&mut self, failure: Failure, events: &mut Vec<Result<SseEvent>>) {
+        self.failure = Some(failure);
+        self.buffer.clear();
+        events.push(Err(failure.error()));
+    }
+
+    /// Ends the stream. An unterminated event is not dispatched, per SSE.
     ///
     /// # Errors
     ///
-    /// Returns a decode error for a previously rejected frame or an oversized
-    /// final frame whose trailing bytes could have begun a delimiter.
+    /// Returns the terminal decode error if a frame was rejected.
     pub fn finish(&mut self) -> Result<()> {
-        if self.failed || self.buffer.len() > MAX_FRAME_BYTES {
-            self.failed = true;
-            self.buffer.clear();
-            return Err(oversized());
-        }
         self.buffer.clear();
-        Ok(())
+        self.line_has_bytes = false;
+        self.failure.map_or(Ok(()), |failure| Err(failure.error()))
     }
 
     /// Whether the buffer holds a partial event.
@@ -146,14 +150,18 @@ pub(crate) fn oversized() -> Error {
     ))
 }
 
-fn parse_block(block: &[u8]) -> Option<SseEvent> {
-    let text = String::from_utf8_lossy(block);
+fn parse_block(block: &[u8], first: bool) -> std::result::Result<Option<SseEvent>, Failure> {
+    let text = std::str::from_utf8(block).map_err(|_| Failure::InvalidUtf8)?;
+    let text = if first {
+        text.strip_prefix('\u{feff}').unwrap_or(text)
+    } else {
+        text
+    };
     let mut event = SseEvent::default();
-    let mut data = Vec::new();
+    let mut data_seen = false;
     let mut seen = false;
 
     for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() || line.starts_with(':') {
             continue;
         }
@@ -167,14 +175,18 @@ fn parse_block(block: &[u8]) -> Option<SseEvent> {
                 seen = true;
             }
             "data" => {
-                data.push(value.to_owned());
+                if data_seen {
+                    event.data.push('\n');
+                }
+                event.data.push_str(value);
+                data_seen = true;
                 seen = true;
             }
-            "id" => {
+            "id" if !value.contains('\0') => {
                 event.id = Some(value.to_owned());
                 seen = true;
             }
-            "retry" => {
+            "retry" if value.bytes().all(|byte| byte.is_ascii_digit()) => {
                 if let Ok(millis) = value.parse::<u64>() {
                     event.retry = Some(Duration::from_millis(millis));
                     seen = true;
@@ -184,11 +196,7 @@ fn parse_block(block: &[u8]) -> Option<SseEvent> {
         }
     }
 
-    if !seen {
-        return None;
-    }
-    event.data = data.join("\n");
-    Some(event)
+    Ok(seen.then_some(event))
 }
 
 #[cfg(test)]

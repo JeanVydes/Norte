@@ -1,5 +1,5 @@
 //! Count the actual encoded prompt through the native model endpoint.
-use super::{OpenAiResponses, request::Mode};
+use super::{OpenAiResponses, ResponsesOptions, request::Mode};
 use norte_core::{
     Model, ModelRef, ModelRequest, Result,
     token_count::{TokenCounter, validate_model},
@@ -19,8 +19,25 @@ impl TokenCounter for OpenAiResponses {
     }
 
     async fn count_input_tokens(&self, request: &ModelRequest) -> Result<u64> {
+        self.count_with_options(request, ResponsesOptions::default())
+            .await
+    }
+}
+
+impl OpenAiResponses {
+    /// Count input tokens using the same native context as generation.
+    /// Response storage has no effect on token counting.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, transport or provider errors.
+    pub async fn count_with_options(
+        &self,
+        request: &ModelRequest,
+        options: ResponsesOptions<'_>,
+    ) -> Result<u64> {
         validate_model(self.reference(), request)?;
-        let body = self.prepare(request, self.profile.quirks(), Mode::Count)?;
+        let body = self.prepare(request, self.profile.quirks(), Mode::Count(options))?;
         let path = self
             .profile
             .endpoint_for(&self.reference, Endpoint::CountTokens)?;

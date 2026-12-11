@@ -18,7 +18,7 @@ use std::fs;
 
 use futures_util::StreamExt;
 use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
-use norte::openai::{OpenAiChat, WIRE_CHAT, openai_endpoints};
+use norte::openai::{OpenAiChat, WIRE_CHAT};
 use norte::{
     Capabilities, MediaSource, Message, Modality, Model, ModelRequest, Part, StreamAccumulator,
     StreamEvent, StreamLimits, StreamingGranularity,
@@ -37,7 +37,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let model = OpenAiChat::new(
         format!("openrouter/{MODEL}").parse()?,
         VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
-            .with_endpoints(openai_endpoints())
+            .with_endpoints(norte::openai::presets::openai_chat_preset()?.endpoints())
             .with_auth(AuthScheme::bearer(API_KEY)),
         Capabilities::builder()
             .input(Modality::Text)

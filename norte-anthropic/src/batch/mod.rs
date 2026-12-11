@@ -2,6 +2,8 @@
 //! request codec; a given port is bound to one model's declared capabilities.
 //! Set the profile’s `BatchJobs` collection for submit, list, retrieval, cancellation, and results. Job IDs are validated before constructing a child resource.
 
+//! The portable [`norte_core::batch::BatchResults`] port returns [`norte_core::Message`].
+//! Use [`AnthropicBatch::results_stream`] for the native response ID and stop sequence.
 mod delivery;
 mod submit;
 use crate::messages::{AnthropicMessages, MessageOutput, NativeMessage};
@@ -211,16 +213,7 @@ fn normalize(
     item: ItemResult<NativeMessage>,
     model: &AnthropicMessages,
 ) -> Result<ItemResult<MessageOutput>> {
-    let outcome = match item.outcome {
-        ItemOutcome::Succeeded(native) => ItemOutcome::Succeeded(native.normalize(model)?),
-        ItemOutcome::Failed { code, message } => ItemOutcome::Failed { code, message },
-        ItemOutcome::Cancelled => ItemOutcome::Cancelled,
-        ItemOutcome::Expired => ItemOutcome::Expired,
-    };
-    Ok(ItemResult {
-        id: item.id,
-        outcome,
-    })
+    item.try_map(|native| native.normalize(model))
 }
 
 #[async_trait::async_trait]
@@ -229,6 +222,10 @@ impl NativeBatch for AnthropicBatch {
     async fn submit(&self, input: Self::Input) -> Result<BatchJob> {
         self.submit_bounded(input).await
     }
+}
+
+#[async_trait::async_trait]
+impl norte_core::batch::BatchControl for AnthropicBatch {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         self.known(job, HttpMethod::Get, "").await
     }

@@ -10,7 +10,7 @@ use crate::quirk::{Quirk, Quirks};
 
 mod endpoint;
 mod preset;
-pub use preset::{PresetRoute, WirePreset};
+pub use preset::{PresetResource, PresetRoute, WirePreset};
 
 /// Everything that makes a wire-compatible vendor reachable: where to send
 /// requests, how to authenticate, which extra headers to attach and which known
@@ -188,10 +188,14 @@ impl VendorProfile {
         Ok(profile)
     }
 
-    /// Adds one header attached to every request.
+    /// Sets one profile-wide default, replacing any previous spelling of the same
+    /// HTTP header. Operation-level header lists can still carry multiple values.
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.insert(name.into(), value.into());
+        let name = name.into();
+        self.headers
+            .retain(|key, _| !key.eq_ignore_ascii_case(&name));
+        self.headers.insert(name, value.into());
         self
     }
 

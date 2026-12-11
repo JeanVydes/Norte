@@ -27,7 +27,10 @@ pub type CallIndex = BTreeMap<CallId, CallMeta>;
 ///
 /// A call without a token, or whose token does not decode, is absent from the
 /// index: it keeps its neutral id as the vendor one.
-pub fn call_index(continuity: &OpenAiContinuity, messages: &[Message]) -> CallIndex {
+pub(super) fn index_messages<'a>(
+    continuity: &OpenAiContinuity,
+    messages: impl IntoIterator<Item = &'a Message>,
+) -> CallIndex {
     let mut index = CallIndex::new();
     for message in messages {
         for part in &message.parts {

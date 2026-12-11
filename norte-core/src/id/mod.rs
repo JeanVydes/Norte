@@ -81,23 +81,6 @@ entity_id!(GenerationId);
 content_hash!(BlobId);
 content_hash!(Digest);
 
-impl schemars::JsonSchema for BlobId {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("BlobId")
-    }
-
-    fn schema_id() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed(concat!(module_path!(), "::BlobId"))
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "string",
-            "description": "A 32-byte SHA-256 content hash in lowercase hex.",
-        })
-    }
-}
-
 impl Digest {
     /// The hash of `value`'s canonical JSON text.
     #[must_use]
@@ -106,8 +89,10 @@ impl Digest {
     }
 }
 
+const NAME_ID_MAX_LEN: usize = 128;
+
 macro_rules! name_id {
-    ($name:ident, $label:literal, $check:expr) => {
+    ($name:ident, $label:literal, $pattern:literal, $check:expr) => {
         /// A validated name identifier, stored as written.
         #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(String);
@@ -121,7 +106,7 @@ macro_rules! name_id {
             /// long, or contains characters outside the allowed set.
             pub fn new(value: impl Into<String>) -> Result<Self> {
                 let value = value.into();
-                let valid = !value.is_empty() && value.len() <= 128 && $check(&value);
+                let valid = !value.is_empty() && value.len() <= NAME_ID_MAX_LEN && $check(&value);
                 if valid {
                     Ok(Self(value))
                 } else {
@@ -166,6 +151,26 @@ macro_rules! name_id {
             }
         }
 
+        #[cfg(feature = "schema")]
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                std::borrow::Cow::Borrowed(stringify!($name))
+            }
+
+            fn schema_id() -> std::borrow::Cow<'static, str> {
+                std::borrow::Cow::Borrowed(concat!(module_path!(), "::", stringify!($name)))
+            }
+
+            fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": NAME_ID_MAX_LEN,
+                    "pattern": $pattern,
+                })
+            }
+        }
+
         impl Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
             where
@@ -187,18 +192,35 @@ macro_rules! name_id {
     };
 }
 
-name_id!(ProviderId, "provider id", |value: &str| value.chars().all(
-    |c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '/')
-));
+name_id!(
+    ProviderId,
+    "provider id",
+    "^[a-z0-9_/-]+$",
+    |value: &str| value
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '/'))
+);
 
-name_id!(ModelId, "model id", |value: &str| value.chars().all(|c| {
-    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
-}));
+name_id!(
+    ModelId,
+    "model id",
+    "^[A-Za-z0-9_.:/@-]+$",
+    |value: &str| value
+        .chars()
+        .all(|c| { c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@') })
+);
 
-name_id!(ToolName, "tool name", |value: &str| value
-    .chars()
-    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+name_id!(ToolName, "tool name", "^[A-Za-z0-9_-]+$", |value: &str| {
+    value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+});
 
-name_id!(WireFamily, "wire family", |value: &str| value.chars().all(
-    |c| { c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') }
-));
+name_id!(
+    WireFamily,
+    "wire family",
+    "^[A-Za-z0-9_.-]+$",
+    |value: &str| value
+        .chars()
+        .all(|c| { c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') })
+);

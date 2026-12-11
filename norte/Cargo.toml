@@ -1,6 +1,6 @@
 [package]
 name = "norte"
-description = "The Norte facade: provider adapters, streaming model requests, and optional tool integrations"
+description = "Facade for multimodal inference, native protocol adapters, and optional integrations"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -35,7 +35,8 @@ norte-mcp = { workspace = true, optional = true }
 norte-testing = { workspace = true, optional = true }
 
 [features]
-default = ["openai"]
+default = ["openai", "schema"]
+schema = ["norte-core/schema"]
 # The transport is pulled in by any provider, and re-exported as `norte::http`
 # for a host that builds its own profile.
 # The transport is what every provider is built on, and the facade re-exports
@@ -53,12 +54,12 @@ elevenlabs = ["dep:norte-elevenlabs", "http"]
 stability = ["dep:norte-stability", "http"]
 otel = ["dep:norte-otel", "http"]
 google = ["gemini"]
-tools = ["dep:norte-tools"]
+tools = ["dep:norte-tools", "schema"]
 media = ["norte-core/media"]
 mcp = ["dep:norte-mcp"]
 # Test helpers are opt-in: they are not part of what an application ships.
 testing = ["dep:norte-testing"]
-full = ["systemone", "voyage", "mistral", "openai", "anthropic", "gemini", "realtime", "elevenlabs", "stability", "bedrock", "otel", "tools", "media", "mcp"]
+full = ["schema", "systemone", "voyage", "mistral", "openai", "anthropic", "gemini", "realtime", "elevenlabs", "stability", "bedrock", "otel", "tools", "media", "mcp"]
 
 [dev-dependencies]
 futures-util.workspace = true
@@ -66,7 +67,6 @@ tokio-tungstenite.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 async-trait = { workspace = true }
-schemars = { workspace = true }
 serde = { workspace = true }
 
 [lints]

@@ -3,7 +3,7 @@
 <!-- BEGIN GENERATED: crates -->
 | Crate | Responsibility |
 | --- | --- |
-| `norte` | The Norte facade: provider adapters, streaming model requests, and optional tool integrations |
+| `norte` | Facade for multimodal inference, native protocol adapters, and optional integrations |
 | `norte-macros` | Attribute macros that turn plain Rust functions into typed, schema-described tools |
 | `norte-core` | Norte core: model requests, typed conversation data, streaming, tools, and adapter contracts |
 | `norte-types` | Shared types for Norte model capabilities and wire deviations |

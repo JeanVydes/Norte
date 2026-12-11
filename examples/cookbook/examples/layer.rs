@@ -17,11 +17,11 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::StreamExt;
+use norte::testing::{ScriptedModel, model};
 use norte::{
     Continuation, Layer, LayerContext, LayerStack, Message, Model, ModelRequest, ModelStream,
     Result, StreamEvent, synthetic_stream,
 };
-use norte::testing::{ScriptedModel, model};
 
 /// The terminal call: hands the request to the port, which is the model.
 struct Adapter(Arc<dyn Model>);

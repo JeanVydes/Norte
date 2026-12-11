@@ -13,7 +13,8 @@ macro_rules! endpoints {
     ($(($name:ident,$key:literal,$doc:literal)),+ $(,)?)=>{
         /// One configurable protocol endpoint. Identity describes the wire
         /// resource, not the model's capability or a global vendor registry.
-        #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Deserialize,schemars::JsonSchema)]
+        #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[non_exhaustive]
         pub enum Endpoint {$(#[doc=$doc] #[serde(rename=$key)] $name,)+}
         impl Endpoint {

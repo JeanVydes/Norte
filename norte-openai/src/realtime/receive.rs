@@ -153,7 +153,10 @@ pub(super) fn openai(v: &str) -> Result<RealtimeFrame> {
     let ev = match kind {
         Notification::Text { delta } => Event::Text(delta),
         Notification::Transcript { delta } => Event::Transcript(delta),
-        Notification::Audio { delta } => Event::Audio(base64_decode("realtime", &delta)?),
+        Notification::Audio { delta } => Event::Audio {
+            bytes: base64_decode("realtime", &delta)?,
+            format: None,
+        },
         Notification::Speech => Event::SpeechStarted,
         Notification::Error { error } => Event::ProviderError {
             code: error.code,

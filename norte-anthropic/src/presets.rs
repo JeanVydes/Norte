@@ -6,8 +6,13 @@
 //! descriptor. [`AnthropicMessages`] stays available for proxies and
 //! self-hosted endpoints.
 
-use norte_core::{Capabilities, ModelRef, ProviderId, Result, WireFamily};
-use norte_http::{AuthScheme, Endpoint, Endpoints, VendorProfile, WireAdapter};
+use norte_core::{
+    Capabilities, ModelRef, ProviderId, Result, WireFamily, operation::InferenceOperation as Op,
+};
+use norte_http::{
+    AuthRequirement, Endpoint, Endpoints, HeaderName, VendorProfile, WireAdapter,
+    vendor::{PresetRoute, WirePreset},
+};
 
 use crate::WIRE_MESSAGES;
 use crate::messages::AnthropicMessages;
@@ -25,31 +30,63 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 ///
 /// Returns an error when the provider id, wire family or base `URL` is invalid.
 pub fn anthropic_profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    let profile = VendorProfile::new(
-        ProviderId::new(ANTHROPIC_PROVIDER)?,
-        WireFamily::new(WIRE_MESSAGES)?,
-        ANTHROPIC_BASE,
-    )?
-    .with_endpoints(anthropic_endpoints());
-    Ok(profile
-        .with_auth(AuthScheme::header("x-api-key", api_key))
-        .with_header("anthropic-version", ANTHROPIC_VERSION))
+    anthropic_preset()?.profile_with_key(api_key)
 }
 
-/// The paths of the `Anthropic` API, which a host can put on a profile of its
-/// own. Every resource the adapter can reach is here, whatever wire the profile
-/// speaks.
+const ROUTES: &[PresetRoute<'static>] = &[
+    PresetRoute::new(Endpoint::Inference, "messages", Some(Op::Generation)),
+    PresetRoute::new(
+        Endpoint::CountTokens,
+        "messages/count_tokens",
+        Some(Op::CountTokens),
+    ),
+    PresetRoute::new(Endpoint::Models, "models", None),
+];
+
+/// Inspect public routes and authentication for the native service.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn anthropic_preset() -> Result<WirePreset<'static>> {
+    service_preset(WIRE_MESSAGES, ROUTES)
+}
+
+/// Native Batch job routes and public authentication requirements.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn anthropic_batch_preset() -> Result<WirePreset<'static>> {
+    const BATCH: &[PresetRoute<'static>] = &[PresetRoute::new(
+        Endpoint::BatchJobs,
+        "messages/batches",
+        Some(Op::Batch),
+    )];
+    service_preset("anthropic.messages.batch", BATCH)
+}
+
+fn service_preset(
+    wire: &str,
+    routes: &'static [PresetRoute<'static>],
+) -> Result<WirePreset<'static>> {
+    Ok(WirePreset::new(
+        ProviderId::new(ANTHROPIC_PROVIDER)?,
+        WireFamily::new(wire)?,
+        ANTHROPIC_BASE,
+        routes,
+    )?
+    .with_auth_requirement(AuthRequirement::Header {
+        name: HeaderName::new("x-api-key")?,
+    })
+    .with_default_header("anthropic-version", ANTHROPIC_VERSION))
+}
+
+/// The service's default route map for a host-supplied profile.
 #[must_use]
 pub fn anthropic_endpoints() -> Endpoints {
-    [
-        (Endpoint::Inference, "messages"),
-        (Endpoint::CountTokens, "messages/count_tokens"),
-        (Endpoint::BatchJobs, "messages/batches"),
-        (Endpoint::Models, "models"),
-    ]
-    .into_iter()
-    .map(|(endpoint, path)| (endpoint, path.to_owned()))
-    .collect()
+    ROUTES
+        .iter()
+        .map(|route| (route.endpoint, route.path.to_owned()))
+        .collect()
 }
 
 /// An `Anthropic` model over the Messages wire.

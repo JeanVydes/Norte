@@ -79,6 +79,31 @@ macro_rules! content_hash {
             }
         }
 
+        #[cfg(feature = "schema")]
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                std::borrow::Cow::Borrowed(stringify!($name))
+            }
+
+            fn schema_id() -> std::borrow::Cow<'static, str> {
+                std::borrow::Cow::Borrowed(concat!(module_path!(), "::", stringify!($name)))
+            }
+
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                let pattern = match generator.contract() {
+                    schemars::generate::Contract::Deserialize => "^[0-9A-Fa-f]{64}$",
+                    _ => "^[0-9a-f]{64}$",
+                };
+                schemars::json_schema!({
+                    "type": "string",
+                    "description": "A 32-byte SHA-256 content hash in hex.",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": pattern,
+                })
+            }
+        }
+
         impl Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
             where

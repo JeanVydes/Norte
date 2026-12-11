@@ -1,8 +1,7 @@
 //! Shared bounded framing; protocol-specific JSON belongs to its own implementation.
-use crate::HttpRequest;
+use crate::{HttpRequest, duplex::SocketMessage};
 use norte_core::realtime::{
-    DetailedRealtimeFrame, LiveOutput, RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame,
-    TurnDetection,
+    LiveOutput, RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame, TurnDetection,
 };
 use norte_core::{Error, ModelRef, Result, ToolKind, ToolSpec};
 mod fields;
@@ -42,12 +41,13 @@ pub trait SocketProtocol: Send + Sync {
         false
     }
     /// Recognize the required server acknowledgement.
-    fn acknowledged(&self, json: &str, stage: HandshakeStage) -> bool;
+    fn acknowledged(&self, message: &SocketMessage, stage: HandshakeStage) -> bool;
     /// Encode initial session configuration within the supplied byte limit.
     ///
     /// # Errors
     /// Reports unsupported input, invalid wire data or exchange failures.
-    fn setup(&self, model: &ModelRef, config: &RealtimeConfig, max: usize) -> Result<String>;
+    fn setup(&self, model: &ModelRef, config: &RealtimeConfig, max: usize)
+    -> Result<SocketMessage>;
     /// Encode one ordered command without emulation or replay.
     ///
     /// # Errors
@@ -58,37 +58,18 @@ pub trait SocketProtocol: Send + Sync {
         detection: TurnDetection,
         cmd: Cmd,
         max: usize,
-    ) -> Result<String>;
-    /// Decode a complete JSON object after the transport has enforced its inbound frame-byte limit.
+    ) -> Result<SocketMessage>;
+    /// Decode a complete message after the transport has enforced its inbound frame-byte limit.
     /// Implementations parse known variants directly and preserve unknown native payloads.
     ///
     /// # Errors
     /// Reports unsupported input, invalid wire data or exchange failures.
-    fn frame(&self, json: &str, model: &ModelRef, scope: Option<&str>) -> Result<RealtimeFrame>;
-    /// Decode one frame with per-event metadata when the wire reports any.
-    /// The default preserves existing codecs and does not infer missing data.
-    ///
-    /// # Errors
-    /// Has the same protocol error contract as [`Self::frame`].
-    fn frame_detailed(
+    fn frame(
         &self,
-        json: &str,
+        message: &SocketMessage,
         model: &ModelRef,
         scope: Option<&str>,
-    ) -> Result<DetailedRealtimeFrame> {
-        self.frame(json, model, scope).map(Into::into)
-    }
-}
-pub(crate) fn decode(
-    wire: &dyn SocketProtocol,
-    data: &str,
-    model: &ModelRef,
-    scope: Option<&str>,
-) -> Result<DetailedRealtimeFrame> {
-    if !data.trim_start().starts_with('{') {
-        return Err(Error::Codec("realtime frame is not an object".into()));
-    }
-    wire.frame_detailed(data, model, scope)
+    ) -> Result<RealtimeFrame>;
 }
 /// Build a capability error for a condition the selected wire cannot represent.
 #[must_use]

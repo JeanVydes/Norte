@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 
 /// A persistable, non-secret provider job address. A worker must validate the
 /// namespace and encode the id according to its own wire's resource grammar.
+/// The host assigns distinct scopes to independently routed accounts, service planes
+/// or job collections sharing a provider identity. Reusing a scope for two such
+/// collections with overlapping IDs makes old references indistinguishable.
 /// Signed URLs, credentials and transfer locators do not belong here.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "StoredRef")]

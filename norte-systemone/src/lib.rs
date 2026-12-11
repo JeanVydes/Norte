@@ -4,3 +4,6 @@
 pub mod decision;
 
 mod assessment_usage;
+
+/// Inspectable service routes and authentication requirements.
+pub mod presets;

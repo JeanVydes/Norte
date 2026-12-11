@@ -126,3 +126,16 @@ async fn image_generation_output_is_materialized() {
         }
     );
 }
+
+#[tokio::test]
+async fn incomplete_tool_call_reports_the_provider_finish_reason() {
+    let events = drain(&[
+        r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"lookup"}}"#,
+        r#"{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}"#,
+    ])
+    .await.expect("events");
+    assert_eq!(
+        events.last(),
+        Some(&StreamEvent::Finish(FinishReason::Length))
+    );
+}

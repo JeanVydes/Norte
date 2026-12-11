@@ -18,14 +18,33 @@ use std::collections::BTreeSet;
 #[async_trait::async_trait]
 impl BatchResults for GeminiBatch {
     type Source = JobRef;
-    type Output = Generated;
+    type Output = norte_core::Message;
 
     async fn open_results(
         &self,
         job: JobRef,
         limits: ResultLimits,
+    ) -> Result<BatchDelivery<norte_core::Message>> {
+        let model = self.model.clone();
+        Ok(self
+            .native_results(&job, limits)
+            .await?
+            .try_map(move |generated| model.completed_message(generated)))
+    }
+}
+
+impl GeminiBatch {
+    /// Open typed native results, including multiple candidates, response-wide usage
+    /// and wire-only metadata. No normalization or implicit file download occurs.
+    ///
+    /// # Errors
+    /// See the job scope, HTTP and record limits of the portable results reader.
+    pub async fn native_results(
+        &self,
+        job: &JobRef,
+        limits: ResultLimits,
     ) -> Result<BatchDelivery<Generated>> {
-        let mut op = self.operation(&job).await?;
+        let mut op = self.operation(job).await?;
         if let Some(dest) = &mut op.response {
             if dest.responses_file.is_some() && dest.inlined_responses.is_some() {
                 return Err(Error::Codec(

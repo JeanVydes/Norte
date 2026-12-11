@@ -12,8 +12,9 @@ use norte_core::{
     },
 };
 use norte_http::{
-    AuthScheme, Endpoint, HttpRequest, HttpTransport, VendorProfile,
+    AuthRequirement, Endpoint, HttpRequest, HttpTransport, VendorProfile,
     ported::{check_status, read_bounded},
+    vendor::{PresetRoute, WirePreset},
 };
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
@@ -23,14 +24,36 @@ use std::{sync::Arc, time::Duration};
 /// # Errors
 /// Returns an error if the profile cannot be prepared.
 pub fn profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
+    preset()?.profile_with_key(api_key)
+}
+
+/// Inspect public routes and authentication for the native service.
+///
+/// # Errors
+/// Returns an error if the built-in surface is invalid.
+pub fn preset() -> Result<WirePreset<'static>> {
+    use norte_core::operation::InferenceOperation as Op;
+    const ROUTES: &[PresetRoute<'static>] = &[
+        PresetRoute::new(
+            Endpoint::AudioGeneration,
+            "sound-generation",
+            Some(Op::AudioGeneration),
+        ),
+        PresetRoute::new(
+            Endpoint::MusicGeneration,
+            "music",
+            Some(Op::MusicGeneration),
+        ),
+    ];
+    Ok(WirePreset::new(
         "elevenlabs".parse()?,
         "elevenlabs.audio".parse()?,
         "https://api.elevenlabs.io/v1",
+        ROUTES,
     )?
-    .with_auth(AuthScheme::header("xi-api-key", api_key))
-    .with_endpoint(Endpoint::AudioGeneration, "sound-generation")
-    .with_endpoint(Endpoint::MusicGeneration, "music"))
+    .with_auth_requirement(AuthRequirement::Header {
+        name: norte_http::HeaderName::new("xi-api-key")?,
+    }))
 }
 
 /// A profile-bound native audio client.

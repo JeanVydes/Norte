@@ -1,13 +1,13 @@
 //! One application-side consumer for native streams, inline jobs, and authorized file bodies.
 use futures_util::TryStreamExt;
 use norte::{
-    Capabilities, Error, ModelRef, ProviderFileRef, ProviderFiles, Result,
-    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_profile},
+    Capabilities, Error, Message, ModelRef, ProviderFileRef, ProviderFiles, Result,
+    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset},
     batch::{
         BatchDelivery, BatchItem, BatchResults, ItemOutcome, ItemResult, JsonlResults,
         ResultLimits, bind_batch_input,
     },
-    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_profile},
+    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_batch_preset},
     http::{HttpClient, WireAdapter},
     openai::{batch::decode_record, files::OpenAiFiles, presets::openai_responses_profile},
     operation::{InferenceOperation, JobPhase, JobRef},
@@ -26,7 +26,17 @@ async fn consume<S: Send, T: Send>(
     }
 }
 
-fn reference(model: &ModelRef, id: &str) -> Result<JobRef> {
+// A single application signature: its caller never sees a vendor DTO or needs
+// to select a mapper before reading the assistant's parts and origin.
+pub(super) async fn messages_from(
+    port: &dyn BatchResults<Source = JobRef, Output = Message>,
+    job: JobRef,
+    limits: ResultLimits,
+) -> Result<Option<Vec<ItemResult<Message>>>> {
+    consume(port, job, limits).await
+}
+
+pub(super) fn reference(model: &ModelRef, id: &str) -> Result<JobRef> {
     JobRef::new(
         InferenceOperation::Batch,
         model.provider.clone(),
@@ -46,17 +56,19 @@ async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> R
     let messages = Server::start(vec![Answer::bytes(include_bytes!(
         "../../../norte-anthropic/fixtures/message-batch-success.jsonl"
     ))]);
-    let mut profile = anthropic_profile("fixture")?;
+    let mut profile = anthropic_batch_preset()?.profile_with_key("fixture")?;
     profile.provider = model.provider.clone();
     profile.base_url = messages.base.parse().expect("loopback");
     let model_port = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
     let native = AnthropicBatch::new(model_port, Some("space".into()));
     // Submission-input adaptation must not erase the independent result port.
     let native = bind_batch_input(native, Ok::<Vec<BatchItem>, Error>);
-    let rows = consume(&native, reference(&model, "m1")?, ResultLimits::default())
+    let rows = messages_from(&native, reference(&model, "m1")?, ResultLimits::default())
         .await?
         .expect("native message results");
-    assert!(matches!(&rows[0].outcome,ItemOutcome::Succeeded(r) if r.message.text()=="answer"));
+    assert!(
+        matches!(&rows[0].outcome,ItemOutcome::Succeeded(r) if r.text()=="answer" && r.origin.as_ref().is_some_and(|o|o.model.model.as_str()=="reported-revision" && o.finish_reason==norte::FinishReason::Length && o.usage.output_tokens==Some(4)))
+    );
     assert_eq!(messages.one().path(), "/messages/batches/m1/results");
 
     let files = Server::start(vec![Answer::bytes(
@@ -86,15 +98,14 @@ async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> R
     Ok(())
 }
 
-fn inline(rows: &str) -> Answer {
+pub(super) fn inline(rows: &str) -> Answer {
     Answer::json(&format!(
         r#"{{"name":"batches/1","metadata":{{"state":"BATCH_STATE_SUCCEEDED"}},"response":{{"inlinedResponses":{{"inlinedResponses":[{rows}]}}}}}}"#
     ))
 }
 #[tokio::test]
 async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()> {
-    const ROW: &str =
-        r#"{"metadata":{"key":"r"},"response":{"responseId":"answer1","candidates":[]}}"#;
+    const ROW: &str = r#"{"metadata":{"key":"r"},"response":{"responseId":"answer1","modelVersion":"reported-revision","candidates":[{"content":{"role":"model","parts":[{"text":"answer"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"candidatesTokenCount":4}}}"#;
     let server = Server::start(vec![
         inline(ROW),
         inline(""),
@@ -109,7 +120,7 @@ async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()
         inline(r#"{"metadata":{"key":"r"},"response":42}"#),
     ]);
     let model: ModelRef = "host/my-model".parse()?;
-    let mut profile = gemini_profile("fixture")?;
+    let mut profile = gemini_batch_preset()?.profile_with_key("fixture")?;
     profile.provider = model.provider.clone();
     profile.base_url = server.base.parse().expect("loopback");
     let port = GeminiBatch::new(
@@ -121,9 +132,11 @@ async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()
         line_bytes: ROW.len(),
         records: 1,
     };
-    let rows = consume(&port, job.clone(), exact).await?.expect("inline");
+    let rows = messages_from(&port, job.clone(), exact)
+        .await?
+        .expect("inline");
     assert!(
-        matches!(&rows[0].outcome,ItemOutcome::Succeeded(g) if g.response_id.as_deref()==Some("answer1"))
+        matches!(&rows[0].outcome,ItemOutcome::Succeeded(g) if g.text()=="answer" && g.origin.as_ref().is_some_and(|o| o.model.model.as_str()=="reported-revision" && o.finish_reason==norte::FinishReason::Length && o.usage.output_tokens==Some(4)))
     );
     let zero = ResultLimits {
         line_bytes: 0,

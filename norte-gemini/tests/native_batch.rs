@@ -1,4 +1,5 @@
 //! Native long-running batch and structured Gemini count on a local fixture.
+use norte_core::batch::BatchControl as _;
 use norte_core::{
     Capabilities, Message, ModelRef, ModelRequest, Result,
     batch::{BatchItem, ItemId, ItemOutcome, NativeBatch},
@@ -8,7 +9,7 @@ use norte_core::{
 use norte_gemini::{
     batch::{GeminiBatch, GeminiBatchInput, GeminiSubmission},
     generate::GeminiGenerate,
-    presets::gemini_profile,
+    presets::gemini_batch_preset,
 };
 use norte_http::WireAdapter;
 use norte_testing::files_server::{Answer, Server};
@@ -23,7 +24,12 @@ async fn long_running_batch_and_full_request_count() -> Result<()> {
         Answer::json(r#"{"totalTokens":3}"#),
         Answer::json(r#"{"operations":[],"nextPageToken":"next"}"#),
     ]);
-    let mut profile = gemini_profile("fixture")?;
+    let mut profile = gemini_batch_preset()?
+        .profile_with_key("fixture")?
+        .with_endpoint(
+            norte_http::Endpoint::CountTokens,
+            "models/{model}:countTokens",
+        );
     profile = profile
         .with_endpoint(norte_http::Endpoint::BatchSubmit, "alt/{model}:submit")
         .with_endpoint(norte_http::Endpoint::BatchJobs, "alt/jobs")

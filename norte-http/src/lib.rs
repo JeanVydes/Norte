@@ -58,6 +58,7 @@ pub use event::WireEvent;
 #[cfg(not(target_arch = "wasm32"))]
 pub use media::HttpMedia;
 pub use model_stream::decode_model_stream;
+pub use norte_types::AuthRequirement;
 pub use norte_types::{Endpoint, Endpoints, HeaderName, Headers};
 pub use port::{
     Body, BodyStream, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport,

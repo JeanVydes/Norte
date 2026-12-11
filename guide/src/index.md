@@ -1,23 +1,14 @@
 # Norte
 
-Norte is a Rust library for calling language models through a shared API. It
-provides typed messages and tool calls, provider adapters, capability checks,
-and streams of model events.
+Norte is a multimodal inference SDK for Rust. Bind a provider protocol to a
+deployment, supply the model and its capabilities, and call the operation
+your application needs.
 
-Norte is not an agent runtime. It does not create sessions, manage conversation
-history, dispatch tools in a loop, or persist application state. The host
-application decides how those pieces fit together.
+- [Send a first request or choose another operation](getting-started.md).
+- [See which protocols and runtimes are covered](reference/inference.md).
+- [Inspect configuration, authentication, and schema support](reference/configuration.md).
+- [Implement or replace a wire or transport](architecture.md).
+- [Review the evidence behind coverage claims](reference/inference-conformance.md).
 
-## What Norte provides
-
-- A provider-neutral [`Model`](https://docs.rs/norte-core/latest/norte_core/trait.Model.html)
-  interface and request types.
-- OpenAI, Anthropic, and Gemini adapters.
-- Typed capabilities and request validation.
-- Streaming events, tools, media types, and opt-in integration helpers.
-
-## Where to go
-
-- New to the API: [Getting started](getting-started.md).
-- Public crates: [Crates](reference/crates.md).
-- Full API: [Rustdoc](https://docs.rs/norte/).
+The host chooses credentials, models, tools, and context. The SDK owns the
+native request and response formats and transport integration.

@@ -3,6 +3,7 @@
 /// The signals the executor sends to a process group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Signal {
+    #[cfg(unix)]
     Terminate,
     Kill,
 }
@@ -25,6 +26,6 @@ pub(super) fn kill_group(pid: Option<u32>, signal: Signal, child: &mut tokio::pr
         }
     }
     #[cfg(not(unix))]
-    let _ = signal;
+    let _ = (pid, signal);
     let _ = child.start_kill();
 }

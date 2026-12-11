@@ -99,6 +99,7 @@ impl<'de> Deserialize<'de> for VendorExtensionKey {
 
 /// A provider and model pair. The only way to name a model across the API.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModelRef {
     /// The provider that owns the model.
     pub provider: ProviderId,

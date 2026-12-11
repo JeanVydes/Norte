@@ -6,15 +6,16 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::id::ToolName;
-use std::future::Future;
+use crate::tool::{AnyFunction, ToolContext, ToolOutput, ToolSpec};
 
-use crate::tool::{
-    AnyFunction, FnDeclarator, FnExecutor, FunctionDeclaration, ToolArgs, ToolContext,
-    ToolDeclaration, ToolDeclarator, ToolOutput, ToolSpec,
+#[cfg(feature = "schema")]
+use {
+    crate::tool::{
+        FnDeclarator, FnExecutor, FunctionDeclaration, ToolArgs, ToolDeclaration, ToolDeclarator,
+    },
+    serde::{Serialize, de::DeserializeOwned},
+    std::future::Future,
 };
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use std::fmt::Debug as DebugBound;
 
 struct Registered {
     function: Arc<dyn AnyFunction>,
@@ -75,12 +76,13 @@ impl ToolRegistry {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] when the name is already registered.
+    #[cfg(feature = "schema")]
     pub fn register_declaration<A, R>(
         &mut self,
         declaration: FunctionDeclaration<A, R>,
     ) -> Result<()>
     where
-        A: DeserializeOwned + DebugBound + ToolArgs + 'static,
+        A: DeserializeOwned + Debug + ToolArgs + 'static,
         R: Serialize + Send + Sync + 'static,
     {
         self.register(Arc::new(declaration))
@@ -91,9 +93,10 @@ impl ToolRegistry {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] when the name is already registered.
+    #[cfg(feature = "schema")]
     pub fn register_tool_declaration<A>(&mut self, declaration: ToolDeclaration<A>) -> Result<()>
     where
-        A: DeserializeOwned + DebugBound + ToolArgs + 'static,
+        A: DeserializeOwned + Debug + ToolArgs + 'static,
     {
         self.register(Arc::new(declaration))
     }
@@ -105,9 +108,10 @@ impl ToolRegistry {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] when the name is already registered.
+    #[cfg(feature = "schema")]
     pub fn register_declarator<A, R, D>(&mut self, declarator: &D) -> Result<()>
     where
-        A: DeserializeOwned + DebugBound + ToolArgs + 'static,
+        A: DeserializeOwned + Debug + ToolArgs + 'static,
         R: Serialize + Send + Sync + 'static,
         D: FnDeclarator<A, R>,
     {
@@ -120,9 +124,10 @@ impl ToolRegistry {
     /// # Errors
     ///
     /// Returns [`Error::InvalidInput`] when the name is already registered.
+    #[cfg(feature = "schema")]
     pub fn register_tool<A, D>(&mut self, declarator: &D) -> Result<()>
     where
-        A: DeserializeOwned + DebugBound + ToolArgs + 'static,
+        A: DeserializeOwned + Debug + ToolArgs + 'static,
         D: ToolDeclarator<A>,
     {
         self.register_tool_declaration(declarator.declare_tool())
@@ -190,11 +195,13 @@ impl Debug for ToolRegistry {
 }
 
 /// Executor adapter so a plain async closure can back a tool without a struct.
+#[cfg(feature = "schema")]
 pub struct FnTool<A, R, F> {
     function: F,
     _marker: std::marker::PhantomData<fn(A) -> R>,
 }
 
+#[cfg(feature = "schema")]
 impl<A, R, F> FnTool<A, R, F> {
     /// A tool whose executor is `function`.
     #[must_use]
@@ -206,6 +213,7 @@ impl<A, R, F> FnTool<A, R, F> {
     }
 }
 
+#[cfg(feature = "schema")]
 #[async_trait::async_trait]
 impl<A, R, F, Fut> FnExecutor<A, R> for FnTool<A, R, F>
 where

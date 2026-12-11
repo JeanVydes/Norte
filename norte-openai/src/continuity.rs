@@ -76,9 +76,18 @@ impl OpenAiContinuity {
     ///
     /// # Errors
     ///
-    /// Returns a codec error when the payload is not valid `JSON`.
+    /// Returns a codec error for incompatible metadata or invalid JSON.
     pub fn decode(&self, token: &ContinuityToken) -> Result<Value> {
+        if !self.accepts(&token.family, &token.scope, token.schema_version) {
+            return Err(Error::Codec("incompatible OpenAI continuity token".into()));
+        }
         serde_json::from_slice(token.payload()).map_err(Error::from)
+    }
+
+    fn accepts(&self, family: &WireFamily, scope: &ContinuityScope, version: u16) -> bool {
+        family == &self.family
+            && version == SCHEMA_VERSION
+            && matches!(scope, ContinuityScope::Exact(model) if model == &self.model)
     }
 }
 impl ContinuityAdapter for OpenAiContinuity {
@@ -97,9 +106,13 @@ impl ContinuityAdapter for OpenAiContinuity {
         base: Option<ContinuityToken>,
         fragment: ContinuityFragment,
     ) -> Result<ContinuityToken> {
-        if fragment.family != self.family {
+        if !self.accepts(&fragment.family, &fragment.scope, fragment.schema_version)
+            || base.as_ref().is_some_and(|token| {
+                !self.accepts(&token.family, &token.scope, token.schema_version)
+            })
+        {
             return Err(Error::Codec(
-                "openai continuity: fragment belongs to another wire family".to_owned(),
+                "incompatible OpenAI continuity fragment or base".into(),
             ));
         }
         let payload = match fragment.semantics {
@@ -132,7 +145,7 @@ impl ContinuityAdapter for OpenAiContinuity {
         history: &[Message],
         token: &ContinuityToken,
     ) -> ReplayDecision {
-        if token.family != self.family {
+        if token.family != self.family || token.schema_version != SCHEMA_VERSION {
             return ReplayDecision::Drop;
         }
         // Two questions, answered separately: may this material go to that
@@ -140,7 +153,11 @@ impl ContinuityAdapter for OpenAiContinuity {
         // A wire that needs reasoning cannot make a token from another model
         // compatible, so the scope decides first.
         match ReplayDecision::default_for(target, token) {
-            ReplayDecision::Replay => ReplayDecision::Replay,
+            ReplayDecision::Replay
+                if self.accepts(&token.family, &token.scope, token.schema_version) =>
+            {
+                ReplayDecision::Replay
+            }
             _ if mid_tool_loop(history) => ReplayDecision::Block(BLOCK_REASON.to_owned()),
             _ => ReplayDecision::Drop,
         }

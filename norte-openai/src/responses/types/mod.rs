@@ -36,16 +36,18 @@ pub(crate) use items::{
 
 /// The body of one `POST /responses`.
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct ResponsesBody {
+pub(crate) struct ResponsesBody<'a> {
     #[serde(flatten)]
-    pub prompt: ResponsesPrompt,
+    pub prompt: ResponsesPrompt<'a>,
     #[serde(flatten)]
     pub generation: GenerationOptions,
 }
 
 /// The inputs shared between Responses generation and native token counting.
 #[derive(Clone, Debug, Serialize)]
-pub(crate) struct ResponsesPrompt {
+pub(crate) struct ResponsesPrompt<'a> {
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<super::ResponsesContinuation<'a>>,
     pub model: String,
     pub input: Vec<InputItem>,
     #[serde(skip_serializing_if = "Option::is_none")]

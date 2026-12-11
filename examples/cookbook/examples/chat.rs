@@ -15,12 +15,12 @@
 use std::error::Error;
 
 use futures_util::StreamExt;
-use norte_cookbook::weather_tool;
+use norte::testing::ScriptedModel;
 use norte::{
     CallId, Message, Model, ModelRequest, Part, Role, StreamAccumulator, StreamLimits,
     ToolRegistry, ToolResultPart,
 };
-use norte::testing::ScriptedModel;
+use norte_cookbook::weather_tool;
 use serde_json::json;
 
 /// One model round trip over `history`, executing every tool call it asks
@@ -54,7 +54,8 @@ async fn run_turn(
     history.push(answer.clone());
     for call in &calls {
         let output =
-            weather_tool::execute(registry, call.name.as_str(), call.call_id, &call.arguments).await?;
+            weather_tool::execute(registry, call.name.as_str(), call.call_id, &call.arguments)
+                .await?;
         history.push(Message::new(
             Role::Tool,
             vec![Part::ToolResult(ToolResultPart {

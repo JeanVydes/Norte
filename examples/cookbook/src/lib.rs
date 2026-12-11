@@ -12,7 +12,7 @@
 pub mod weather_tool {
     use std::sync::Arc;
 
-    use norte::{FnExecutor, Result, ToolDeclaration, ToolContext, ToolOutput};
+    use norte::{FnExecutor, Result, ToolContext, ToolDeclaration, ToolOutput};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
 

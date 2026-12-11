@@ -1,5 +1,5 @@
 //! Realtime GA wire and handshake.
-use norte_http::duplex::session::SocketProtocol;
+use norte_http::duplex::{SocketMessage, session::SocketProtocol};
 mod receive;
 mod transmit;
 use norte_core::Error;
@@ -27,18 +27,30 @@ impl SocketProtocol for SessionEvents {
     }
     fn acknowledged(
         &self,
-        v: &str,
+        v: &SocketMessage,
         stage: norte_http::duplex::session::framing::HandshakeStage,
     ) -> bool {
-        receive::acknowledged(v, stage)
+        v.utf8()
+            .is_ok_and(|text| receive::acknowledged(text, stage))
     }
-    fn frame(&self, v: &str, _: &ModelRef, _: Option<&str>) -> Result<RealtimeFrame> {
-        receive::openai(v)
+    fn frame(&self, v: &SocketMessage, _: &ModelRef, _: Option<&str>) -> Result<RealtimeFrame> {
+        receive::openai(v.utf8()?)
     }
-    fn setup(&self, model: &ModelRef, config: &RealtimeConfig, max: usize) -> Result<String> {
-        transmit::setup(model, config, max)
+    fn setup(
+        &self,
+        model: &ModelRef,
+        config: &RealtimeConfig,
+        max: usize,
+    ) -> Result<SocketMessage> {
+        transmit::setup(model, config, max).map(SocketMessage::Text)
     }
-    fn command(&self, model: &ModelRef, _: TurnDetection, cmd: Cmd, max: usize) -> Result<String> {
-        transmit::command(model, cmd, max)
+    fn command(
+        &self,
+        model: &ModelRef,
+        _: TurnDetection,
+        cmd: Cmd,
+        max: usize,
+    ) -> Result<SocketMessage> {
+        transmit::command(model, cmd, max).map(SocketMessage::Text)
     }
 }

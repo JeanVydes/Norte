@@ -18,7 +18,48 @@ Draft. Not published.
   tool schema now says so, and a host that needs every call bounded can refuse
   the request and apply its default timeout.
 
+- Realtime audio includes wire-reported format on each event. Session owners
+  read one stream through `receive`. Native socket codecs receive distinct text
+  and binary messages.
+- Construct generation, Batch and other operations with the preset for the
+  selected surface. OpenAI route lookup is available through each preset's
+  `endpoints` method.
+- Batch lifecycle operations now use `BatchControl`, asynchronous submission
+  uses `NativeBatch`, and typed outcomes are available through `BatchResults`.
+- Third-party tools supply a borrowed JSON value for
+  `AnyFunction::parameters_schema`. Core builds can enable the `schema`
+  feature to derive tool schemas from Rust argument types.
+
 ### Added
+- Optional Schemars support for public identifiers, capability descriptors and
+  the credential-free authentication contract.
+- Native OpenAI Responses storage and continuation under caller control.
+  Stateful input can carry only the new turn, including replies to previously
+  emitted tool calls.
+
+### Migration notes
+- Realtime audio is now `RealtimeEvent::Audio { bytes, format }`. Read frames
+  from `RealtimeSession::receive`; `DetailedRealtimeFrame` and
+  `receive_detailed` have been removed. The format is attached to the audio
+  event, so callers no longer need a second metadata lookup by event index.
+- `openai_endpoints()` has been removed. Select the named preset for the
+  operation and read its routes with `preset.endpoints()`; a compatible custom
+  route can still be added to the resulting profile.
+- Typed tool declarations (`ToolArgs`, `FnExecutor`, `FnDeclarator`,
+  `ToolDeclarator`, `FunctionDeclaration`, and their registry helpers) require
+  the `schema` feature. Enable `norte-core/schema` or the facade's `schema`
+  feature to keep deriving schemas from Rust argument types. Dynamic tools can
+  implement `AnyFunction::parameters_schema()` and return a borrowed JSON
+  value without Schemars.
+- `Quirks` is a `BTreeSet<Quirk>` alias: use set operations directly, pass
+  `&Quirk` to `contains`, and expect iteration to yield references.
+- `SseDecoder::push` returns `Vec<Result<SseEvent>>`; handle each frame result
+  and call `finish()` at EOF to validate an unterminated remainder.
+- Batch lifecycle control, native submission and typed results are separate
+  ports. Move lifecycle calls to `BatchControl`, submission to `NativeBatch`,
+  and result retrieval to `BatchResults`; do not treat submission as a
+  lifecycle operation.
+
 
 - `norte-bedrock`, an adapter for Amazon Bedrock's `Converse` and
   `ConverseStream` APIs. Bedrock serves many models behind one wire, so the

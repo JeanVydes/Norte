@@ -19,19 +19,40 @@ mod prepare;
 
 pub(super) use prepare::{Mode, Prepared};
 
-pub(super) use calls::{CallIndex, call_index};
+use calls::CallIndex;
 use messages::build as build_input;
 
-pub(super) fn prepare(
+pub(super) fn prepare<'a>(
     model: &ModelRef,
     continuity: &OpenAiContinuity,
     quirks: &Quirks,
     request: &ModelRequest,
-    mode: Mode,
-) -> Result<Prepared> {
+    reasoning_request: ReasoningRequest,
+    mode: Mode<'a>,
+) -> Result<Prepared<'a>> {
     request.params.validate()?;
     let (instructions, conversation) = split_instructions(&request.messages);
-    let calls = call_index(continuity, &request.messages);
+    let options = mode.options();
+    if let Some(reference) = options.continuation {
+        reference.validate()?;
+    }
+    let calls = calls::index_messages(
+        continuity,
+        options.tool_call_history.iter().chain(&request.messages),
+    );
+    if options.continuation.is_some() {
+        for result in conversation
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(norte_core::Part::as_tool_result)
+        {
+            if !calls.contains_key(&result.call_id) {
+                return Err(Error::InvalidInput(
+                    "a continued Responses tool result requires its original tool call".into(),
+                ));
+            }
+        }
+    }
     let boundaries: &[u32] = if quirks.contains(&Quirk::NoPromptCacheBreakpoints) {
         &[]
     } else {
@@ -40,7 +61,7 @@ pub(super) fn prepare(
     let input = build_input(continuity, &calls, conversation, boundaries)?;
 
     let mut include: Vec<Include> = Vec::new();
-    let reasoning = build_reasoning(request.reasoning);
+    let reasoning = build_reasoning(reasoning_request);
     if reasoning.is_some() {
         include.push(Include::ReasoningEncryptedContent);
     }
@@ -48,6 +69,7 @@ pub(super) fn prepare(
         include.push(Include::MessageOutputTextLogprobs);
     }
     let prompt = ResponsesPrompt {
+        continuation: options.continuation,
         model: model.model.as_str().to_owned(),
         input,
         instructions,
@@ -63,8 +85,8 @@ pub(super) fn prepare(
         text: build_text(request),
     };
     let generation = GenerationOptions {
-        stream: (mode == Mode::Stream).then_some(true),
-        store: false,
+        stream: matches!(mode, Mode::Stream(_)).then_some(true),
+        store: options.store,
         include,
         max_output_tokens: request.params.max_output_tokens,
         temperature: request.params.temperature,

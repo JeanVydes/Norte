@@ -26,6 +26,7 @@ fn compare_batch_host_preflight() -> Result<()> {
         let mut peak = 0;
         for row in rows.iter().take(size) {
             let stored = encode_json_bounded(row, limit, "batch host item bytes")?;
+            preflight.check_item(row)?; // Warm both measured paths outside the timer.
             total = total.saturating_add(stored.len());
             peak = peak.max(stored.capacity());
         }

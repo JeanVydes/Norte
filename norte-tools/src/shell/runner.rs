@@ -17,7 +17,9 @@ use tokio::process::Command;
 
 use norte_core::Result;
 
-use crate::shell::{ShellRequest, Signal, kill_group};
+use crate::shell::ShellRequest;
+#[cfg(unix)]
+use crate::shell::{Signal, kill_group};
 
 /// A process a runner started, and the handles the tool needs to finish it.
 pub struct Spawned {

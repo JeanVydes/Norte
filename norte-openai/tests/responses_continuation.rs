@@ -1,0 +1,181 @@
+//! Local fixtures for stateful Responses and stateless reasoning replay.
+
+use futures_util::TryStreamExt;
+use norte_core::{
+    Capabilities, Message, ModelRef, ModelRequest, Result, StreamEvent, ToolResultPart,
+};
+use norte_http::WireAdapter;
+use norte_openai::{
+    OpenAiResponses, ResponsesContinuation, ResponsesOptions, openai_responses_profile,
+};
+use norte_testing::files_server::{Answer, Server};
+use serde_json::{Value, json};
+
+fn setup(server: &Server) -> Result<(OpenAiResponses, ModelRef)> {
+    let mut profile = openai_responses_profile("fixture")?;
+    profile.base_url = server.base.parse().map_err(|error| {
+        norte_core::Error::InvalidInput(format!("invalid fixture URL: {error}"))
+    })?;
+    let model = ModelRef::new(profile.provider.clone(), "fixture-model".parse()?);
+    let port = OpenAiResponses::new(model.clone(), profile, Capabilities::default())?;
+    Ok((port, model))
+}
+
+fn sse(frames: &[&str]) -> Answer {
+    let mut body = String::new();
+    for json in frames {
+        body.push_str("data: ");
+        body.push_str(json);
+        body.push_str("\n\n");
+    }
+    Answer {
+        status: "200 OK",
+        headers: vec![("content-type".into(), "text/event-stream".into())],
+        body: body.into_bytes(),
+        split_at: Some(13),
+    }
+}
+
+#[tokio::test]
+async fn store_then_continue_with_only_new_input_and_count_a_conversation() -> Result<()> {
+    let completed =
+        sse(&[r#"{"type":"response.completed","response":{"id":"resp_1","status":"completed"}}"#]);
+    let server = Server::start(vec![
+        completed,
+        Answer::status("404 Not Found"),
+        Answer::json(r#"{"input_tokens":8}"#),
+    ]);
+    let (port, model) = setup(&server)?;
+    let request = |text| ModelRequest::new(model.clone(), vec![Message::user(text)]);
+    let events: Vec<_> = port
+        .stream_with_options(
+            request("first"),
+            ResponsesOptions {
+                store: true,
+                ..ResponsesOptions::default()
+            },
+        )
+        .await?
+        .try_collect()
+        .await?;
+    let id = events
+        .iter()
+        .find_map(|event| match event {
+            StreamEvent::ResponseMetadata {
+                provider_response_id,
+                ..
+            } => provider_response_id.as_deref(),
+            _ => None,
+        })
+        .expect("response ID");
+    let options = ResponsesOptions {
+        continuation: Some(ResponsesContinuation::PreviousResponseId(id)),
+        ..ResponsesOptions::default()
+    };
+    assert!(
+        port.stream_with_options(request("second"), options)
+            .await
+            .is_err()
+    );
+    let options = ResponsesOptions {
+        continuation: Some(ResponsesContinuation::Conversation("conv_1")),
+        ..ResponsesOptions::default()
+    };
+    assert_eq!(
+        port.count_with_options(&request("third"), options).await?,
+        8
+    );
+    let seen = server.recorded();
+    assert_eq!(seen.len(), 3);
+    let first: Value = serde_json::from_slice(&seen[0].body)?;
+    let second: Value = serde_json::from_slice(&seen[1].body)?;
+    let count: Value = serde_json::from_slice(&seen[2].body)?;
+    assert_eq!(first["store"], true);
+    assert!(
+        !first
+            .as_object()
+            .expect("body")
+            .contains_key("previous_response_id")
+    );
+    assert_eq!(second["previous_response_id"], "resp_1");
+    assert_eq!(second["store"], false);
+    assert_eq!(
+        second["input"],
+        json!([
+            {"type":"message","role":"user","content":[{"type":"input_text","text":"second"}]}
+        ])
+    );
+    assert_eq!(count["conversation"], "conv_1");
+    assert!(count.get("store").is_none());
+    assert_eq!(seen[2].path(), "/responses/input_tokens");
+    Ok(())
+}
+
+#[tokio::test]
+async fn accumulated_reasoning_and_tool_identifiers_survive_replay() -> Result<()> {
+    let frames = [
+        r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_one","summary":[],"encrypted_content":"opaque-one"}}"#,
+        r#"{"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"rs_two","summary":[],"encrypted_content":"opaque-two"}}"#,
+        r#"{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","id":"fc_one","call_id":"call_original","name":"lookup","arguments":"{}"}}"#,
+        r#"{"type":"response.completed","response":{"status":"completed"}}"#,
+    ];
+    let server = Server::start(vec![sse(&frames), sse(&frames[3..])]);
+    let (port, model) = setup(&server)?;
+    let assistant = norte_core::stream::collect(
+        &port,
+        ModelRequest::new(model.clone(), vec![Message::user("look")]),
+    )
+    .await?;
+    let call = assistant.tool_calls()[0].call_id;
+    let output = Message::tool(vec![ToolResultPart::text(call, "found")]);
+    let replay = port.request_body(&ModelRequest::new(
+        model.clone(),
+        vec![assistant.clone(), output.clone()],
+    ))?;
+    assert_eq!(replay["input"][0]["encrypted_content"], "opaque-one");
+    assert_eq!(replay["input"][1]["encrypted_content"], "opaque-two");
+    assert_eq!(replay["input"][2]["id"], "fc_one");
+    assert_eq!(replay["input"][3]["call_id"], "call_original");
+
+    let foreign = ModelRef::new("different-deployment".parse()?, model.model.clone());
+    let mut foreign_profile = port.profile().clone();
+    foreign_profile.provider = foreign.provider.clone();
+    let foreign_port =
+        OpenAiResponses::new(foreign.clone(), foreign_profile, Capabilities::default())?;
+    assert!(
+        foreign_port
+            .request_body(&ModelRequest::new(foreign, vec![assistant.clone()]))
+            .is_err(),
+        "exact-scope reasoning must not be sent to another provider"
+    );
+    let options = ResponsesOptions {
+        continuation: Some(ResponsesContinuation::PreviousResponseId("resp_1")),
+        ..ResponsesOptions::default()
+    };
+    let request = ModelRequest::new(model, vec![output]);
+    assert!(
+        port.stream_with_options(request.clone(), options)
+            .await
+            .is_err()
+    );
+    let stream = port
+        .stream_with_options(
+            request,
+            ResponsesOptions {
+                tool_call_history: &[assistant],
+                ..options
+            },
+        )
+        .await?;
+    let _: Vec<_> = stream.try_collect().await?;
+    let seen = server.recorded();
+    assert_eq!(seen.len(), 2);
+    let body: Value = serde_json::from_slice(&seen[1].body)?;
+    assert_eq!(
+        body["input"],
+        json!([
+            {"type":"function_call_output","call_id":"call_original","output":"found"}
+        ])
+    );
+    Ok(())
+}

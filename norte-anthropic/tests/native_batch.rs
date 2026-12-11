@@ -1,6 +1,6 @@
 //! Scripted Messages batch requests, unordered item failures and native count.
 use norte_anthropic::{
-    batch::AnthropicBatch, messages::AnthropicMessages, presets::anthropic_profile,
+    batch::AnthropicBatch, messages::AnthropicMessages, presets::anthropic_batch_preset,
 };
 use norte_core::{
     Capabilities, Message, ModelRef, ModelRequest, Result,
@@ -29,7 +29,9 @@ struct Params {
 #[tokio::test]
 async fn inline_messages_and_result_identity_survive_a_failed_item() -> Result<()> {
     let server=Server::start(vec![Answer::json(r#"{"id":"msgbatch_test","processing_status":"ended","request_counts":{"processing":0,"succeeded":0,"errored":1,"canceled":0,"expired":0}}"#),Answer::bytes(br#"{"custom_id":"item1","result":{"type":"errored","error":{"type":"error","error":{"type":"invalid_request_error","message":"invalid"}}}}"#),Answer::json(r#"{"input_tokens":11}"#)]);
-    let mut profile = anthropic_profile("fixture")?;
+    let mut profile = anthropic_batch_preset()?
+        .profile_with_key("fixture")?
+        .with_endpoint(norte_http::Endpoint::CountTokens, "messages/count_tokens");
     profile = profile.with_endpoint(norte_http::Endpoint::BatchJobs, "custom/requests");
     profile.base_url = server.base.parse().expect("loopback");
     let model = ModelRef::new(profile.provider.clone(), "fixture".parse()?);
@@ -98,8 +100,9 @@ async fn completed_messages_share_replay_and_usage_across_buffered_and_streamed_
             .map(|v| Answer::bytes(v.as_bytes()))
             .collect(),
     );
-    let mut profile =
-        anthropic_profile("fixture")?.with_endpoint(Endpoint::BatchJobs, "custom/jobs");
+    let mut profile = anthropic_batch_preset()?
+        .profile_with_key("fixture")?
+        .with_endpoint(Endpoint::BatchJobs, "custom/jobs");
     profile.base_url = server.base.parse().expect("loopback");
     let reference = ModelRef::new(profile.provider.clone(), "host-model".parse()?);
     let adapter = AnthropicMessages::new(reference.clone(), profile, Capabilities::default())?;

@@ -111,6 +111,12 @@ def readme_crate_table():
 render(pathlib.Path("norte/src/lib.rs"), "features", feature_table(), prefix="//! ")
 render(pathlib.Path("guide/src/reference/crates.md"), "crates", crate_table())
 render(pathlib.Path("README.md"), "crates", readme_crate_table())
+render(
+    pathlib.Path("README.md"),
+    "responses-quickstart",
+    "```rust\n" + pathlib.Path("examples/cookbook/examples/responses.rs").read_text() + "```",
+)
+
 
 rows = ["| Operation | Checked native scope | Fixture source |", "| --- | --- | --- |"]
 for row in pathlib.Path("guide/inference-evidence.tsv").read_text().splitlines():
@@ -120,7 +126,7 @@ for row in pathlib.Path("guide/inference-evidence.tsv").read_text().splitlines()
         path = pathlib.Path(filename)
         if not path.is_file():
             drift.append(f"missing inference fixture: {filename}")
-        refs.append(f"[{path.parts[0]}:{path.stem}](../../../{filename})")
+        refs.append(f"[{path.parts[0]}:{path.stem}](https://github.com/JeanVydes/Norte/blob/main/{filename})")
     rows.append(f"| {operation} | {scope} | {', '.join(refs)} |")
 render(pathlib.Path("guide/src/reference/inference.md"), "inference", "\n".join(rows))
 

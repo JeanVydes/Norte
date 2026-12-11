@@ -5,12 +5,12 @@ use norte_core::speech::{
 };
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result};
 use norte_http::HttpClient;
-use norte_openai::{media_inference::OpenAiMediaInference, presets::openai_responses_profile};
+use norte_openai::{media_inference::OpenAiMediaInference, presets::openai_media_preset};
 use norte_testing::files_server::{Answer, Server};
 use std::{num::NonZeroU32, sync::Arc};
 
 fn setup(server: &Server) -> Result<(OpenAiMediaInference, ModelRef)> {
-    let mut profile = openai_responses_profile("fixture")?;
+    let mut profile = openai_media_preset()?.profile_with_key("fixture")?;
     profile.base_url = server
         .base
         .parse()
@@ -226,7 +226,7 @@ async fn abandoning_audio_drops_the_pending_response_body_without_background_rea
         }
     }
     let dropped = Arc::new(AtomicBool::new(false));
-    let profile = openai_responses_profile("fixture")?;
+    let profile = openai_media_preset()?.profile_with_key("fixture")?;
     let model = ModelRef::new(profile.provider.clone(), "fixture".parse()?);
     let api = OpenAiMediaInference::new(
         model.clone(),

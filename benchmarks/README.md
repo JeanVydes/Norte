@@ -1,8 +1,9 @@
 # benchmarks
 
-A benchmark runs the real engine against a real model, prints what happened as it
-happens, and writes the result down as markdown under its own `results/` — so a
-number can be audited later without replaying the run that produced it.
+Live benchmarks run a configured scenario against a real provider and record
+what the provider reports. Deterministic benchmarks measure local SDK behavior
+using synthetic or scripted inputs. Keep these results separate. Only the live
+category requires credentials and quota authorization.
 
 ```
 benchmarks/
@@ -13,7 +14,7 @@ benchmarks/
   ...
 ```
 
-Every benchmark is built on `norte-bench-support`: the markdown report, the JSONL
+Every live benchmark is built on `norte-bench-support`: the markdown report, the JSONL
 trail, the CSV tables, the run manifest, the route and the size accounting all
 come from there, so two benchmarks write their results the same way.
 
@@ -84,7 +85,9 @@ effect of the pace is visible rather than assumed.
 | [`cache-hit`](cache-hit) | What survives a turn, a tool call, a park and an export: cache reads, the bill and the latency of each request | runs |
 | [`latency`](latency) | Time to first token and time per turn, streaming against `finish()` | runs |
 | [`long-context`](long-context) | A long session kept whole against the same session with its history compacted | runs |
+| [`responses-pipeline`](responses-pipeline) | Local Responses encoding and fragmented stream decoding | deterministic |
 | [`roundtrip-fidelity`](roundtrip-fidelity) | Export and import over many sessions, four wires, byte for byte | runs |
+| [`sdk-micro`](sdk-micro) | Batch preflight and incremental SSE throughput with raw samples | deterministic |
 | [`schema-friction`](schema-friction) | How many requests a model spends getting a tool call the schema accepts | runs |
 | [`token-counting`](token-counting) | The provider's counters against the engine's accounting | runs |
 | [`tool-loop`](tool-loop) | How requests and cost grow with declared tools and transcript size | runs |

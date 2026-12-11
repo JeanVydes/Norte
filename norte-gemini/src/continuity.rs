@@ -55,8 +55,17 @@ impl GeminiContinuity {
     ///
     /// # Errors
     ///
-    /// Returns a codec error when the payload is not valid `JSON`.
+    /// Rejects tokens from another wire, schema or exact model, and invalid `JSON`.
     pub fn decode(&self, token: &ContinuityToken) -> Result<Value> {
+        if token.family != self.family
+            || token.schema_version != SCHEMA_VERSION
+            || !matches!(&token.scope, ContinuityScope::Exact(model) if model == &self.model)
+        {
+            return Err(Error::InvalidInput(
+                "Gemini replay requires the original wire, provider, model, and token schema"
+                    .into(),
+            ));
+        }
         serde_json::from_slice(token.payload()).map_err(Error::from)
     }
 }

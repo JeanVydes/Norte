@@ -4,7 +4,7 @@ use super::*;
 use crate::declare_function;
 use crate::tool::registry::FnTool;
 
-#[derive(Debug, JsonSchema, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, schemars::JsonSchema, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
     path: String,

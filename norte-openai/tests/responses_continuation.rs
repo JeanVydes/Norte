@@ -112,6 +112,68 @@ async fn store_then_continue_with_only_new_input_and_count_a_conversation() -> R
 }
 
 #[tokio::test]
+async fn previous_response_id_continuation_returns_the_next_fixture_response() -> Result<()> {
+    let first =
+        sse(&[r#"{"type":"response.completed","response":{"id":"resp_1","status":"completed"}}"#]);
+    let second = sse(&[
+        r#"{"type":"response.output_text.delta","output_index":0,"delta":"continued"}"#,
+        r#"{"type":"response.completed","response":{"id":"resp_2","status":"completed","usage":{"input_tokens":5,"output_tokens":2}}}"#,
+    ]);
+    let server = Server::start(vec![first, second]);
+    let (port, model) = setup(&server)?;
+    let first_events: Vec<_> = port
+        .stream_with_options(
+            ModelRequest::new(model.clone(), vec![Message::user("first turn")]),
+            ResponsesOptions {
+                store: true,
+                ..ResponsesOptions::default()
+            },
+        )
+        .await?
+        .try_collect()
+        .await?;
+    assert!(first_events.iter().any(|event| matches!(
+        event,
+        StreamEvent::ResponseMetadata {
+            provider_response_id: Some(id),
+            ..
+        } if id == "resp_1"
+    )));
+
+    let continued: Vec<_> = port
+        .stream_with_options(
+            ModelRequest::new(model, vec![Message::user("second turn")]),
+            ResponsesOptions {
+                continuation: Some(ResponsesContinuation::PreviousResponseId("resp_1")),
+                ..ResponsesOptions::default()
+            },
+        )
+        .await?
+        .try_collect()
+        .await?;
+    assert!(continued.iter().any(|event| matches!(
+        event,
+        StreamEvent::TextDelta { text, .. } if text == "continued"
+    )));
+    assert!(continued.iter().any(|event| matches!(
+        event,
+        StreamEvent::Usage(usage)
+            if usage.input_tokens == Some(5) && usage.output_tokens == Some(2)
+    )));
+
+    let seen = server.recorded();
+    assert_eq!(seen.len(), 2);
+    let second_body: Value = serde_json::from_slice(&seen[1].body)?;
+    assert_eq!(second_body["previous_response_id"], "resp_1");
+    assert_eq!(
+        second_body["input"],
+        json!([{"type":"message","role":"user","content":[{"type":"input_text","text":"second turn"}]}])
+    );
+    assert_eq!(second_body["store"], false);
+    Ok(())
+}
+
+#[tokio::test]
 async fn accumulated_reasoning_and_tool_identifiers_survive_replay() -> Result<()> {
     let frames = [
         r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_one","summary":[],"encrypted_content":"opaque-one"}}"#,

@@ -28,4 +28,6 @@ does not represent OTLP network export, a batch processor, production load,
 queue saturation, cardinality growth, or a downstream collector. Deliberate
 exporter failures are a fault-injection check, not a reliability score.
 
-The recorded run is in [`results-2026-12-11.txt`](results-2026-12-11.txt).
+The latest recorded run is in
+[`results-2026-12-12.txt`](results-2026-12-12.txt). The earlier run remains
+available at [`results-2026-12-11.txt`](results-2026-12-11.txt) for comparison.

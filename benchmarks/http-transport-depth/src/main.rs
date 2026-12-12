@@ -1,6 +1,8 @@
 //! Exercises the public Responses adapter through the default native transport
 //! against an independently-authored, persistent local HTTP/1.1 peer.
 
+mod tls_h2;
+
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     error::Error,
@@ -116,6 +118,7 @@ async fn main() -> Result<(), BenchError> {
     slow_consumer_scenario().await?;
     cancellation_scenario().await?;
     request_memory_scenario().await?;
+    tls_h2::run().await?;
     Ok(())
 }
 

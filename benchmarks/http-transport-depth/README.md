@@ -39,5 +39,13 @@ retained deltas were zero. A 4 MiB request peaked at about 12.0 MiB of
 additional live heap and 33 MiB process HWM in this run. Treat these as one
 host's end-to-end observations, not isolated SDK allocation guarantees.
 
-This covers local plain HTTP/1.1 only. It does not cover TLS, HTTP/2,
-WebSockets, provider latency, token accounting, or multi-process contention.
+The harness also runs a separate TLS/HTTP/2 scenario using an injected reqwest
+transport that trusts only an ephemeral loopback certificate. Its server
+accepts only ALPN `h2`, verifies 40 requests reuse one connection, then verifies
+64 concurrent requests multiplex on one warmed connection. This validates the
+public adapter with a host-provided transport; it does not change or verify the
+default native transport's certificate trust-store configuration. Evidence is
+in [`results-tls-h2-2026-12-12.txt`](results-tls-h2-2026-12-12.txt).
+
+These local peers do not cover WebSockets, provider latency, token accounting,
+or multi-process contention.

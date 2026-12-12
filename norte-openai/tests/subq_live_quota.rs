@@ -106,10 +106,10 @@ async fn run_one(
         let mut accumulator = StreamAccumulator::new(StreamLimits::default());
         while let Some(event) = stream.next().await {
             let event = event.map_err(classify_error)?;
-            if let StreamEvent::TextDelta { text, .. } = &event
-                && !text.is_empty()
-            {
-                first_text_ms.get_or_insert(started.elapsed().as_millis());
+            if let StreamEvent::TextDelta { text, .. } = &event {
+                if !text.is_empty() {
+                    first_text_ms.get_or_insert(started.elapsed().as_millis());
+                }
             }
             accumulator
                 .apply(event)

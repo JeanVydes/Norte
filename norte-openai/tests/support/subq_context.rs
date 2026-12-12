@@ -40,7 +40,8 @@ pub(super) fn configured_stages(
 pub(super) fn initial_bytes_per_token_milli() -> Result<u64, Box<dyn Error>> {
     let value = match std::env::var("NORTE_SUBQ_CONTEXT_BYTES_PER_TOKEN_MILLI") {
         Ok(value) => value.parse::<u64>()?,
-        Err(std::env::VarError::NotPresent) => 5_500,
+        // This ratio was calibrated against verified 3.5M and 3.7M runs.
+        Err(std::env::VarError::NotPresent) => 4_000,
         Err(error) => return Err(error.into()),
     };
     if value == 0 {
@@ -202,11 +203,10 @@ pub(super) fn forget_cleanup_id(path: Option<PathBuf>) -> Result<(), Box<dyn Err
 fn retryable_cleanup_error(error: &norte_core::Error) -> bool {
     // A code-less 403 is ambiguous; give recently persisted responses a short,
     // bounded chance to become deletable without retrying named permanent denials.
-    if let norte_core::Error::Provider(provider) = error
-        && provider.status == Some(403)
-        && provider.code.is_none()
-    {
-        return true;
+    if let norte_core::Error::Provider(provider) = error {
+        if provider.status == Some(403) && provider.code.is_none() {
+            return true;
+        }
     }
     matches!(
         error.provider_kind(),

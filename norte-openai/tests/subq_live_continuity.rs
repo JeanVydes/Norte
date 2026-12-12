@@ -257,9 +257,10 @@ async fn collect_stream(
             response_id.clone_from(provider_response_id);
             if let (Some(destination), Some(id)) =
                 (cleanup_ids.as_deref_mut(), provider_conversation_id)
-                && safe_conversation_id(id)
             {
-                track_conversation(destination, id);
+                if safe_conversation_id(id) {
+                    track_conversation(destination, id);
+                }
             }
         }
         accumulator

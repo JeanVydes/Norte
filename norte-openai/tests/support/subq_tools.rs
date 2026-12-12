@@ -117,11 +117,12 @@ pub(super) async fn collect_responses(
         } = &event
         {
             response_id.clone_from(provider_response_id);
-            if let Some(id) = provider_conversation_id
-                && safe_conversation_id(id)
-                && !conversation_ids.iter().any(|owned| owned == id)
-            {
-                conversation_ids.push(id.clone());
+            if let Some(id) = provider_conversation_id {
+                let is_new =
+                    safe_conversation_id(id) && !conversation_ids.iter().any(|owned| owned == id);
+                if is_new {
+                    conversation_ids.push(id.clone());
+                }
             }
         }
         match event {

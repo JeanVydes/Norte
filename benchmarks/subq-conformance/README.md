@@ -48,6 +48,19 @@ fails, rerun the same test with `NORTE_SUBQ_CONTEXT_CLEANUP_ONLY=1` to retry
 cleanup without another inference request. The key remains only in
 `SUBQ_API_KEY`.
 
+The quota-controlled Chat ramp accepts `NORTE_SUBQ_QUOTA_CONCURRENCY_STAGES`
+(strictly increasing levels from 1 through 10),
+`NORTE_SUBQ_QUOTA_TARGET_TOKENS_PER_REQUEST` (default 16,000), and
+`NORTE_SUBQ_QUOTA_BUDGET_TOKENS_PER_MINUTE` (default 500,000). Its sliding
+window reserves the estimated input before each batch and stops on provider
+errors. The 2026-12-12 scaled run used a 256-token output cap per request and
+finished with 406,120 reported input tokens across 25 requests. It remained
+under the configured input budget; the complete per-stage and per-request
+observations are in
+[`concurrency-ramp-scaled-2026-12-12.jsonl`](results/concurrency-ramp-scaled-2026-12-12.jsonl).
+Earlier output-cap and provider-error attempts are retained in
+[`concurrency-ramp-attempts-2026-12-12.jsonl`](results/concurrency-ramp-attempts-2026-12-12.jsonl).
+
 The `subq_raw_probe.py` run sends small Chat and Responses requests, checks
 selected invalid values and token-field behavior, tries the undocumented
 Anthropic Messages candidate route, and checks non-stream and stream Responses
@@ -76,6 +89,15 @@ settings were changed.
 | Responses near-maximum follow-up, Savant 1.4 | A 3.7M target was accepted and reported 3,699,185 input tokens, 60 output tokens, 45 reasoning tokens, and 3,699,072 cached input tokens. All three distributed synthetic facts were recovered. Request body was 14,796,550 bytes; preflight encoding 2,162ms; completion 9,808ms. | Effective input was 92.48% of the documented 4M shared input/output context. Cleanup through Norte received a code-less 403; the same resource was subsequently deleted by the documented raw DELETE route with HTTP 200. A prior 3.7M attempt's cleanup could not be classified and its ID was not retained. A 3.9M target was rejected before streaming with 403 `permission`; no provider code or usage was recorded, so it is not treated as an account or model limit. Evidence: [`large-context-near-max-2026-12-12.jsonl`](results/large-context-near-max-2026-12-12.jsonl). |
 | Responses continuation and growing histories, Savant 1.4 | Three `previous_response_id` turns and three equivalent three-turn histories through Chat stateless, Responses stateless, and Responses Conversation all recovered the synthetic facts. | Verified on SDK paths; all owned conversation IDs were deleted. The requests were sequential and small, not a quota/concurrency stress test. Usage and output sizes are in [`continuity-growing-history-2026-12-11.jsonl`](results/continuity-growing-history-2026-12-11.jsonl). |
 | Chat concurrency ramp, Savant 1.4 | Sequential batches at 1, 2, 4, 8 and 10 simultaneous requests all passed the exact synthetic-label check; observed client in-flight peak matched each level. | Verified through the documented 10-request ceiling with no rate-limit/quota rejection. Across the final 25-request campaign, usage was 1,880 input and 869 output tokens. The ramp stops on the first error; latency, first-visible-text and usage are in [`concurrency-ramp-2026-12-11.jsonl`](results/concurrency-ramp-2026-12-11.jsonl). One earlier concurrency-4 response failed literal equality and is retained in the attempts JSONL; punctuation normalization was added and all levels then passed. |
+| Scaled Chat quota-controlled ramp, Savant 1.4 | The full 1/2/4/8/10 ramp passed with observed client in-flight peak matching each level. Each request targeted 16,000 estimated input tokens (63,925 prompt bytes) and allowed up to 256 output tokens. | Verified 25/25 exact synthetic labels, 406,120 input tokens, 716 output tokens, 591 reasoning tokens, and zero provider errors under a configured 500,000 input-token/minute budget. This tests the SDK's quota-controlled batching and concurrency ceiling, not SubQ's actual per-account quota threshold or sustained quota behavior. Latencies and sanitized per-request outcomes are in [`concurrency-ramp-scaled-2026-12-12.jsonl`](results/concurrency-ramp-scaled-2026-12-12.jsonl); earlier attempts, including output-budget exhaustion and one HTTP 403, are in [`concurrency-ramp-attempts-2026-12-12.jsonl`](results/concurrency-ramp-attempts-2026-12-12.jsonl). |
+
+After moving the quota-ramp helpers into smaller support modules to satisfy
+Clippy, a complete rerun was started against the same origin and configuration.
+It stopped at concurrency 1 on a code-less HTTP 403 before receiving usage.
+The request builder and input/output limits were unchanged by that refactor.
+The successful full ramp above was measured immediately before the split; a
+post-split full replay remains pending provider acceptance. The failed replay
+is retained in the attempts JSONL rather than counted as a pass.
 | SystemOne Decisions, Snap 1.3 | Sequential live suite verified named choice plus a three-question request combining two predicates and a rubric-scored answer. Question order, answer names, probability ranges and three rubric levels were checked. | Verified 2 synthetic requests and 4 questions total. Predicate confidence was omitted in this run while score/choice confidence appeared; see the machine result. This is still a small workload, not the 256-question, 2,500-choice or image/context-boundary limits. |
 | Uploaded document as inference input | A 53-byte synthetic text file was uploaded, processed to `ready`, passed to Savant via Responses `input_file`, and its marker was found in the answer. | Verified actual file-backed inference and deletion of both the uploaded file and generated conversation. PDF, CSV, JSON, image uploads and size boundaries remain untested. Evidence: [`file-inference-2026-12-11.jsonl`](results/file-inference-2026-12-11.jsonl). |
 | Inline image input | Responses consumed a synthetic 128×128 PNG containing a solid blue square and identified it as BLUE. | Verified inline image bytes, `image/png`, usage reporting and conversation deletion. This does not exercise uploaded image files, other image formats, multiple images, or size/quality boundaries. Evidence: [`multimodal-2026-12-11.jsonl`](results/multimodal-2026-12-11.jsonl). |

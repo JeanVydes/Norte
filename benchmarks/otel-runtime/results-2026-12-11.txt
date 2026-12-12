@@ -1,0 +1,21 @@
+OpenTelemetry SDK runtime benchmark
+date_utc=2026-12-11
+norte_revision=71e2abba61e7b8292f7e4f7255c76adfb86d272a
+rustc=1.100.1
+platform=x86_64-unknown-linux-gnu
+command=cargo run --release --offline --manifest-path benchmarks/otel-runtime/Cargo.toml
+sdk=opentelemetry_sdk 0.33.1
+fixture=18 neutral events per synthetic model stream
+samples=5 warmup; 150 in-memory/no-instrumentation; 12 slow/failing exporter
+
+otel_sdk=0.33.1 export_mode=local in_memory_and_fault_injected=true
+case=no-instrumentation runs=150 events_per_run=18 median_us=5.66 p95_us=6.08 flush_us=1 flush_ok=true spans=0 metrics=0 failed_spans=0 failed_metrics=0 inference_after_flush=true shutdown_us=1 shutdown_ok=true
+case=in-memory-sdk runs=150 events_per_run=18 median_us=49.52 p95_us=56.29 flush_us=96 flush_ok=true spans=155 metrics=5 failed_spans=0 failed_metrics=0 inference_after_flush=true shutdown_us=174 shutdown_ok=true
+case=slow-batch-local-exporter runs=12 events_per_run=18 median_us=52.17 p95_us=52.66 flush_us=4289 flush_ok=true spans=17 metrics=5 failed_spans=0 failed_metrics=0 inference_after_flush=true shutdown_us=5437 shutdown_ok=true
+case=failing-local-exporter runs=12 events_per_run=18 median_us=48.89 p95_us=50.08 flush_us=4537 flush_ok=false spans=17 metrics=5 failed_spans=17 failed_metrics=5 inference_after_flush=true shutdown_us=14189 shutdown_ok=false
+
+interpretation:
+- The normal case uses the actual Norte OtelLayer and stream observer with an SDK simple span processor, in-memory span exporter, SDK meter provider, periodic reader and in-memory metric exporter.
+- The slow trace exporter is on the SDK batch processor; request completion stayed around 52 us while explicit flush and shutdown paid the 2 ms trace plus 2 ms metric exporter delays.
+- In the failure case all 17 spans and 5 metric exports reported failure, while model-stream execution remained successful; force_flush and shutdown surfaced the errors.
+- These are one local run on one host, a fixed small event stream and in-memory/custom local exporters. They do not establish OTLP network overhead, exporter queue saturation, sustained throughput, production load or confidence intervals.

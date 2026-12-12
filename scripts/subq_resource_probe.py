@@ -3,18 +3,17 @@
 
 import http.client
 import json
+import os
 import ssl
-from pathlib import Path
 
 ORIGIN = "api.subq.ai"
-SECRET_FILE = Path("/home/jean/.config/norte-code/secrets.json")
 BODY_LIMIT = 1_000_000
 
 
 def main() -> None:
-    token = json.loads(SECRET_FILE.read_text(encoding="utf-8")).get("subq")
-    if not isinstance(token, str) or not token:
-        raise RuntimeError("SubQ credential unavailable")
+    token = os.environ.get("SUBQ_API_KEY")
+    if not token:
+        raise RuntimeError("Set SUBQ_API_KEY to run live SubQ checks")
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     connection = http.client.HTTPSConnection(
         ORIGIN, context=ssl.create_default_context(), timeout=90

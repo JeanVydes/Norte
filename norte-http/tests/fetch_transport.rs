@@ -10,8 +10,11 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 use futures_util::StreamExt;
 use wasm_bindgen_test::wasm_bindgen_test;
 
+use norte_core::{ProviderId, WireFamily};
 use norte_http::port::{HttpMethod, HttpRequest, HttpTransport};
 use norte_http::transports::fetch::FetchTransport;
+use norte_http::{Endpoint, VendorProfile};
+use serde_json::json;
 
 fn request() -> HttpRequest {
     let location = web_sys::window()
@@ -142,4 +145,91 @@ async fn fetch_cancellation_and_terminal_states() {
         .expect("empty response");
     assert_eq!(empty.head.status, 204);
     assert!(empty.body.next().await.is_none());
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+let originalFetch, capturedRequest;
+export function beginJsonFixture() {
+    originalFetch = window.fetch;
+    capturedRequest = undefined;
+    window.fetch = async function(request, ...args) {
+        const url = new URL(request.url ?? request, location.href);
+        if (!url.pathname.endsWith('/fixture-json')) return originalFetch.call(this, request, ...args);
+        capturedRequest = {
+            method: request.method,
+            contentType: request.headers.get('content-type'),
+            body: await request.clone().text()
+        };
+        const chunks = [new TextEncoder().encode('{"ok":'), new TextEncoder().encode('true}')];
+        return new Response(new ReadableStream({
+            pull(controller) {
+                if (chunks.length) controller.enqueue(chunks.shift());
+                else controller.close();
+            }
+        }), {status: 201, headers: {'x-request-id': 'browser-json-fixture'}});
+    };
+}
+export function capturedJsonRequest() { return JSON.stringify(capturedRequest); }
+export function endJsonFixture() { window.fetch = originalFetch; }
+"#)]
+extern "C" {
+    fn beginJsonFixture();
+    fn capturedJsonRequest() -> String;
+    fn endJsonFixture();
+}
+
+struct JsonFixture;
+
+impl Drop for JsonFixture {
+    fn drop(&mut self) {
+        endJsonFixture();
+    }
+}
+
+#[wasm_bindgen_test]
+async fn browser_posts_json_and_streams_a_chunked_created_response() {
+    beginJsonFixture();
+    let _fixture = JsonFixture;
+    let origin = web_sys::window()
+        .expect("browser window")
+        .location()
+        .origin()
+        .expect("origin");
+    let profile = VendorProfile::new(
+        ProviderId::new("browser-fixture").expect("provider"),
+        WireFamily::new("browser.fixture").expect("wire"),
+        &origin,
+    )
+    .expect("profile")
+    .with_endpoint(Endpoint::Inference, "fixture-json");
+    let request = HttpRequest::post_json(
+        &profile,
+        "fixture-json",
+        &json!({"task": "synthetic", "count": 2}),
+    )
+    .expect("request");
+    let response = FetchTransport::new().send(request).await.expect("fetch");
+
+    assert_eq!(response.head.status, 201);
+    assert_eq!(
+        response.head.request_id.as_deref(),
+        Some("browser-json-fixture")
+    );
+    let chunks: Vec<_> = response
+        .body
+        .map(|chunk| chunk.expect("chunk"))
+        .collect()
+        .await;
+    let body: Vec<u8> = chunks.concat();
+    assert_eq!(body.as_slice(), br#"{"ok":true}"#);
+
+    let captured: serde_json::Value =
+        serde_json::from_str(&capturedJsonRequest()).expect("captured request");
+    assert_eq!(captured["method"], "POST");
+    assert_eq!(captured["contentType"], "application/json");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(captured["body"].as_str().expect("body"))
+            .expect("body JSON"),
+        json!({"task": "synthetic", "count": 2})
+    );
 }

@@ -1,0 +1,2 @@
+{"case":"sdk-chat-stream","error_kind":"transport","status":null,"transport_timeout":true,"automatic_retries":0,"classification":"no_response_headers_observed","raw_peer_case_before_sdk":"both raw JSON requests returned HTTP 200 and matched BLUE","conversation_created":"not_observed"}
+{"case":"sdk-chat-stream","retry":"isolated_test","status":null,"input_tokens":108,"output_tokens":4,"answer_matches_blue":true,"classification":"verified_on_retry"}

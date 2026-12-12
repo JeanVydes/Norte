@@ -1,0 +1,19 @@
+[package]
+name = "norte-bench-realtime-loopback"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+description = "Offline WebSocket conformance fixtures for Norte realtime."
+
+[dependencies]
+futures-util = "0.3"
+norte-core = { path = "../../norte-core" }
+norte-http = { path = "../../norte-http", features = ["websocket"] }
+norte-openai = { path = "../../norte-openai", features = ["realtime"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
+tokio-tungstenite = "0.26"
+
+[workspace]

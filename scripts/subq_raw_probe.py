@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Independent, sanitized SubQ protocol probes; reads the local credential."""
+"""Independent, sanitized SubQ probes authenticated through SUBQ_API_KEY."""
 
 import http.client
 import json
+import os
 import ssl
-from pathlib import Path
 
 ORIGIN = "api.subq.ai"
-SECRET_FILE = Path("/home/jean/.config/norte-code/secrets.json")
 MAX_RESPONSE_BYTES = 1_000_000
 
 
 def credential() -> str:
-    value = json.loads(SECRET_FILE.read_text(encoding="utf-8")).get("subq")
-    if not isinstance(value, str) or not value:
-        raise RuntimeError("SubQ credential unavailable")
-    return value
+    token = os.environ.get("SUBQ_API_KEY")
+    if not token:
+        raise RuntimeError("Set SUBQ_API_KEY to run live SubQ checks")
+    return token
 
 
 def probe(

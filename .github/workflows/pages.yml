@@ -40,9 +40,8 @@ jobs:
 
   deploy:
     name: Publish to GitHub Pages
-    # Pages has to be enabled once, with "Source: GitHub Actions"; a pull request
-    # builds the guide to prove it compiles and stops there.
-    if: github.event_name != 'pull_request'
+    # The github-pages environment allows deployments from dev only.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
     needs: build
     runs-on: ubuntu-latest
     environment:

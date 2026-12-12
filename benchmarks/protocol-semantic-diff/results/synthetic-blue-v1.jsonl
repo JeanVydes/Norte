@@ -1,0 +1,4 @@
+{"fixture":"synthetic-blue-v1","wire":"openai-responses","expected":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"actual":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"passed":true}
+{"fixture":"synthetic-blue-v1","wire":"openai-chat","expected":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"actual":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"passed":true}
+{"fixture":"synthetic-blue-v1","wire":"anthropic-messages","expected":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"actual":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"passed":true}
+{"fixture":"synthetic-blue-v1","wire":"gemini-generate","expected":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"actual":{"text":"BLUE","input_tokens":10,"output_tokens":2,"finish":"stop"},"passed":true}

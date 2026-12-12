@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.63s
+     Running tests/realtime.rs (/tmp/norte-realtime-loopback-target/debug/build/norte-bench-realtime-loopback/d89254ba73a4c9bf/out/realtime-d89254ba73a4c9bf)
+
+running 3 tests
+test native_socket_preserves_binary_websocket_messages ... ok
+test production_realtime_session_roundtrips_text_audio_usage_and_closes ... ok
+test realtime_session_rejects_an_oversized_server_message ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s

@@ -1,0 +1,2 @@
+{"model":"subq-snap-1.3","wire":"systemone.decisions","questions":3,"question_kinds":["predicate","score","predicate"],"input_tokens":201,"output_tokens":0,"predicate_probability_values":2,"score_levels":3,"score_position":1.999896385579632,"confidence_reported":[false,true,false],"classification":"verified"}
+{"model":"subq-snap-1.3","wire":"systemone.decisions","questions":1,"question_kinds":["choice"],"input_tokens":93,"output_tokens":0,"selected":"blue","probability_values":2,"confidence":0.9997732639312744,"classification":"verified"}

@@ -1,0 +1,21 @@
+Norte TLS and HTTP/2 loopback verification
+date_utc=2026-12-12
+source_revision=working tree after 26e02d0e8f1dd13640acc85e28f642b95eec8e46
+rustc=1.100.1
+platform=Linux 6.12.117+deb13-amd64 x86_64
+command=cargo run --release --offline --manifest-path benchmarks/http-transport-depth/Cargo.toml
+server=local hyper HTTP/2 over TLS; ephemeral rcgen certificate; ALPN restricted to h2
+client=public Responses adapter with injected reqwest transport trusting only the generated certificate
+scope=host-injected TLS/HTTP2 transport; not a check of Norte's default native trust-store configuration
+
+source_sha256 benchmarks/http-transport-depth/src/main.rs=dcc7830b6cb09f5a5923b5eb98f67d6975fe8c316a6d494004a2ad7360a84956
+source_sha256 benchmarks/http-transport-depth/src/tls_h2.rs=3990b6139936a044109896eaa52b6fdc0def928b4dce74095a961291eda55e86
+source_sha256 benchmarks/http-transport-depth/src/tls_h2_server.rs=c11b28b2f550f00fd5dce36c92e459d1edd7e0f8cefeffb41b163b1a2f8b16f4
+
+scenario measured_requests observed_requests sockets tls_h2_connections h2_requests max_active_requests connection_errors elapsed_ms
+tls_h2_reuse 40 40 1 1 40 1 0 647.345
+tls_h2_concurrent 64 65 1 1 65 8 0 176.319
+
+concurrency=one warm-up request established the shared connection before the 64-request concurrent phase
+assertions=TLS certificate verification succeeded; all requests negotiated HTTP/2; 40 sequential requests reused one socket; the warmed connection multiplexed 64 concurrent requests with peak 8 active; all response streams completed; no connection errors
+interpretation=single-host local fixture result, not provider throughput or a claim about the default native transport

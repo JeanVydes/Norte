@@ -1,0 +1,1 @@
+{"operation":"inline_image_input","wire":"openai.responses","mime":"image/png","image_bytes":326,"input_tokens":299,"output_tokens":19,"answer_verified":true,"conversation_cleanup":"verified","classification":"verified"}

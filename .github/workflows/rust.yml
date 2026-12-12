@@ -155,6 +155,20 @@ jobs:
       - name: Run the workspace tests (unit, integration, doc)
         run: cargo test --workspace --all-features --verbose
 
+  local-integration:
+    name: Local OTel and Transport Loopbacks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Exercise persistent HTTP and TLS/HTTP2 loopbacks
+        run: cargo run --release --manifest-path benchmarks/http-transport-depth/Cargo.toml
+      - name: Exercise real OpenTelemetry providers and exporters
+        run: cargo run --release --manifest-path benchmarks/otel-runtime/Cargo.toml
+
   live:
     name: Live Provider Smoke (FR-TEST-2)
     runs-on: ubuntu-latest
@@ -289,6 +303,7 @@ jobs:
       - unused-deps
       - deps
       - test
+      - local-integration
       - docs
       - fuzz
       - audit
@@ -308,6 +323,7 @@ jobs:
              [[ "${{ needs.deny.result }}" != "success" ]] || \
              [[ "${{ needs.unused-deps.result }}" != "success" ]] || \
              [[ "${{ needs.test.result }}" != "success" ]] || \
+             [[ "${{ needs.local-integration.result }}" != "success" ]] || \
              [[ "${{ needs.docs.result }}" != "success" ]] || \
              [[ "${{ needs.fuzz.result }}" != "success" ]] || \
              [[ "${{ needs.audit.result }}" != "success" ]]; then

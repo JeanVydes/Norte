@@ -37,8 +37,9 @@ tokio = { workspace = true }
 norte-http = { workspace = true }
 url = { workspace = true }
 tokio-tungstenite = { workspace = true }
-nix = { version = "0.29", features = ["signal", "process"] }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.29", features = ["signal", "process"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

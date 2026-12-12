@@ -1,0 +1,25 @@
+OpenTelemetry SDK runtime benchmark
+date_utc=2026-12-12
+source_revision=working tree after 26e02d0e8f1dd13640acc85e28f642b95eec8e46
+source_sha256 benchmarks/otel-runtime/src/main.rs=6acba7aca6b2292f0eab676b3113a5590dccf1e936dff84d1d44b632fc6316db
+source_sha256 benchmarks/otel-runtime/src/providers.rs=589f76820963a3faacbc744429f90d68455b65517c7861e8054173082cfd8181
+rustc=1.100.1
+platform=x86_64-unknown-linux-gnu
+command=cargo run --release --offline --manifest-path benchmarks/otel-runtime/Cargo.toml
+sdk=opentelemetry_sdk 0.33.1
+fixture=18 neutral events per synthetic model stream
+samples=5 warmup; 150 no-instrumentation and in-memory; 12 slow/failing exporter
+exporters=SDK InMemorySpanExporter and InMemoryMetricExporter; local synthetic slow/failing SpanExporter and PushMetricExporter
+
+otel_sdk=0.33.1 export_mode=local in_memory_and_fault_injected=true
+case=no-instrumentation runs=150 events_per_run=18 median_us=5.73 p95_us=6.15 flush_us=1 flush_ok=true spans=0 metrics=0 failed_spans=0 failed_metrics=0 inference_after_flush=true shutdown_us=1 shutdown_ok=true
+case=in-memory-sdk runs=150 events_per_run=18 median_us=51.40 p95_us=698.14 flush_us=8441 flush_ok=true spans=155 metrics=5 failed_spans=0 failed_metrics=0 inference_after_flush=true shutdown_us=1279 shutdown_ok=true
+case=slow-batch-local-exporter runs=12 events_per_run=18 median_us=54.69 p95_us=57.69 flush_us=13724 flush_ok=true spans=17 metrics=5 failed_spans=0 failed_metrics=0 inference_after_flush=true shutdown_us=5115 shutdown_ok=true
+case=failing-local-exporter runs=12 events_per_run=18 median_us=53.43 p95_us=54.06 flush_us=2695 flush_ok=false spans=17 metrics=5 failed_spans=17 failed_metrics=5 inference_after_flush=true shutdown_us=4189 shutdown_ok=false
+
+interpretation:
+- The measurement uses Norte's production OtelLayer and stream instrumentation with the actual OpenTelemetry SDK tracer and meter providers.
+- The normal case uses the SDK simple span processor with its in-memory trace exporter and the SDK periodic metrics reader with its in-memory metric exporter.
+- The slow case uses an SDK BatchSpanProcessor and a 2 ms local trace exporter; a local 2 ms metric exporter runs during explicit flush. Pipeline medians remained near 50 us in this run; exporter waiting is captured separately by flush and shutdown timings.
+- The failing case recorded failures for all 17 spans and five metric exports. Flush/shutdown surfaced exporter failure while subsequent model-stream execution remained successful.
+- This is one local run on one host. Percentiles are descriptive for the stated sample sizes; these measurements do not establish OTLP network overhead, queue saturation, sustained throughput, cardinality scaling, or production-load performance.

@@ -1,10 +1,10 @@
 //! Opt-in live conformance probes for the documented `SubQ` Chat-compatible wire.
 //!
 //! Run with `cargo test -p norte-openai --test subq_live -- --ignored --nocapture`.
-//! The test reads the locally authorized credential and emits only sanitized
+//! The test reads `SUBQ_API_KEY` from the environment and emits only sanitized
 //! outcome and usage data.
 
-use std::{error::Error, fs};
+use std::error::Error;
 
 use futures_util::StreamExt;
 use norte_core::{
@@ -21,16 +21,10 @@ use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
 
-fn subq_key() -> Result<String, Box<dyn Error>> {
-    let secrets: Value =
-        serde_json::from_slice(&fs::read("/home/jean/.config/norte-code/secrets.json")?)?;
-    secrets
-        .get("subq")
-        .and_then(Value::as_str)
-        .filter(|key| !key.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| "SubQ credential is missing".into())
-}
+#[path = "support/subq_live.rs"]
+mod subq_live_support;
+
+use subq_live_support::subq_key;
 
 #[tokio::test]
 #[ignore = "authorized live SubQ request; creates and deletes a synthetic file"]

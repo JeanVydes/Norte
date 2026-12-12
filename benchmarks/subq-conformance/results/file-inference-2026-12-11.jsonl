@@ -1,0 +1,1 @@
+{"operation":"uploaded_file_inference","wire":"openai.responses","purpose":"assistants","document_bytes":53,"input_tokens":146,"output_tokens":37,"marker_verified":true,"conversation_cleanup":"verified","file_cleanup":"verified_after_inference","classification":"verified"}

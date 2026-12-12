@@ -1,0 +1,16 @@
+[package]
+name = "norte-bench-otel-runtime"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+norte-core = { path = "../../norte-core" }
+norte-otel = { path = "../../norte-otel" }
+opentelemetry = "=0.33.1"
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace", "metrics", "testing", "experimental_metrics_custom_reader"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros"] }
+futures-util = "=0.3.34"
+async-trait = "=0.1.92"
+
+[workspace]

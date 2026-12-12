@@ -45,3 +45,30 @@ fn a_request_keeps_its_port_its_query_and_its_body_type() {
         _ => panic!("a JSON request carries bytes"),
     }
 }
+
+#[test]
+fn a_wasi_request_preserves_each_supported_http_method() {
+    for method in [
+        HttpMethod::Get,
+        HttpMethod::Post,
+        HttpMethod::Put,
+        HttpMethod::Patch,
+        HttpMethod::Delete,
+    ] {
+        let request = HttpRequest::on(&profile(), method, "events").expect("request");
+        assert_eq!(request.method, method);
+        assert_eq!(request.url().path(), "/v1/events");
+    }
+}
+
+#[test]
+fn a_wasi_request_preserves_synthetic_bearer_auth_as_a_header() {
+    let profile = profile().with_auth(norte_http::AuthScheme::bearer("synthetic-token"));
+    let request =
+        HttpRequest::post_json(&profile, "events", &serde_json::json!({})).expect("request");
+    let prepared = norte_http::prepared::Prepared::new(request).expect("prepared request");
+    assert_eq!(
+        prepared.headers.get("authorization"),
+        Some("Bearer synthetic-token")
+    );
+}

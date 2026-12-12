@@ -1,6 +1,7 @@
 # SubQ live protocol observations
 
-These probes ran on 2026-12-11 against the official `https://api.subq.ai`
+The baseline campaign ran on 2026-12-11; the near-maximum context and cleanup
+follow-up ran on 2026-12-12. Both targeted the official `https://api.subq.ai`
 origin with synthetic inputs and the pinned `subq-savant-1.4` and
 `subq-snap-1.3` model IDs. Raw HTTP calls use Python `http.client` directly,
 independent of Norte request encoders and decoders. The SDK checks use opt-in
@@ -11,18 +12,39 @@ IDs or request IDs.
 
 ## Reproduce
 
-The credential is read from `/home/jean/.config/norte-code/secrets.json` in
-process memory. The scripts send only to `api.subq.ai`, validate TLS and do not
-follow redirects. Do not print shell environment, headers, or the secret file.
-The live tests are ignored by normal CI because they consume quota and need a
-local credential.
+Every live check reads its credential from the `SUBQ_API_KEY` environment
+variable. Nothing in this repository reads a workstation-specific secrets file.
+The scripts send only to `api.subq.ai`, validate TLS and do not follow
+redirects. Do not print shell environment or authorization headers. The live
+tests are ignored by normal CI because they consume quota and need a credential.
 
 ```sh
+# Set SUBQ_API_KEY in the process environment before running these commands.
 python3 scripts/subq_raw_probe.py
 python3 scripts/subq_resource_probe.py
+python3 scripts/subq_raw_differential.py
 cargo test -p norte-openai --test subq_live -- --ignored --test-threads=1 --nocapture
 cargo test -p norte-systemone --test subq_live -- --ignored --nocapture
+cargo test -p norte-openai --test subq_live_context -- --ignored --nocapture
+cargo test -p norte-openai --test subq_live_continuity -- --ignored --nocapture
+cargo test -p norte-openai --test subq_live_quota -- --ignored --nocapture
+cargo test -p norte-openai --test subq_live_file_inference -- --ignored --nocapture
+cargo test -p norte-openai --test subq_live_multimodal -- --ignored --nocapture
+cargo test -p norte-openai --test subq_live_tools -- --ignored --test-threads=1 --nocapture
+cargo test -p norte-openai --test subq_live_parallel_tools -- --ignored --test-threads=1 --nocapture
+cargo test -p norte-openai --test subq_live_structured -- --ignored --test-threads=1 --nocapture
+cargo test -p norte-openai --test subq_live_cache -- --ignored --nocapture
 ```
+
+The context harness accepts `NORTE_SUBQ_CONTEXT_STAGES` (comma-separated
+input-token targets) and `NORTE_SUBQ_CONTEXT_BYTES_PER_TOKEN_MILLI` so one
+already-calibrated stage can be rerun without repeating completed sizes. For a
+single near-maximum stage, set both explicitly and provide a non-existent path
+through `NORTE_SUBQ_CONTEXT_CLEANUP_ID_FILE`; the harness creates that file with
+owner-only permissions before deletion and removes it on success. If deletion
+fails, rerun the same test with `NORTE_SUBQ_CONTEXT_CLEANUP_ONLY=1` to retry
+cleanup without another inference request. The key remains only in
+`SUBQ_API_KEY`.
 
 The `subq_raw_probe.py` run sends small Chat and Responses requests, checks
 selected invalid values and token-field behavior, tries the undocumented
@@ -48,6 +70,29 @@ settings were changed.
 | Anthropic Messages candidate `/v1/messages` | HTTP 404 `not_found_error` / `not_found`. | Candidate path was not found on this account/origin. This does not prove every possible Anthropic-compatible route is unsupported. |
 | [Files](https://docs.subq.ai/endpoints/files-api/), raw and SDK | Purpose `assistants`; upload processed; list and retrieve matched; delete returned true and raw follow-up retrieve returned 404. | Verified this text-file lifecycle. No file content download or document inference was attempted. |
 | [SystemOne Decisions](https://docs.subq.ai/endpoints/decisions-api/), Snap 1.3 | Raw endpoint and SDK returned the named blue/red choice, both probability keys, confidence and input usage. Output tokens were zero. | Verified one synthetic choice question; other question kinds, images and context boundaries remain unverified live. |
+| Responses long context, Savant 1.4 | SDK stream requests measured 178,345; 255,965; 511,885; 999,905; 1,999,885; and 3,499,925 input tokens. Each answer recovered synthetic facts placed at the beginning, middle, and end; every response conversation was deleted. | Verified the requested 128K–2M progression and a 3.5M-token near-maximum workload against the documented 4M context. It does not test exactly 4M. Total measured input was 7,445,910 tokens across quota windows; maximum simultaneous requests was one. Latency and cache counters are in the JSONL evidence. |
+| Responses near-maximum follow-up, Savant 1.4 | A 3.7M target was accepted and reported 3,699,185 input tokens, 60 output tokens, 45 reasoning tokens, and 3,699,072 cached input tokens. All three distributed synthetic facts were recovered. Request body was 14,796,550 bytes; preflight encoding 2,162ms; completion 9,808ms. | Effective input was 92.48% of the documented 4M shared input/output context. Cleanup through Norte received a code-less 403; the same resource was subsequently deleted by the documented raw DELETE route with HTTP 200. A prior 3.7M attempt's cleanup could not be classified and its ID was not retained. A 3.9M target was rejected before streaming with 403 `permission`; no provider code or usage was recorded, so it is not treated as an account or model limit. Evidence: [`large-context-near-max-2026-12-12.jsonl`](results/large-context-near-max-2026-12-12.jsonl). |
+| Responses continuation and growing histories, Savant 1.4 | Three `previous_response_id` turns and three equivalent three-turn histories through Chat stateless, Responses stateless, and Responses Conversation all recovered the synthetic facts. | Verified on SDK paths; all owned conversation IDs were deleted. The requests were sequential and small, not a quota/concurrency stress test. Usage and output sizes are in [`continuity-growing-history-2026-12-11.jsonl`](results/continuity-growing-history-2026-12-11.jsonl). |
+| Chat concurrency ramp, Savant 1.4 | Sequential batches at 1, 2, 4, 8 and 10 simultaneous requests all passed the exact synthetic-label check; observed client in-flight peak matched each level. | Verified through the documented 10-request ceiling with no rate-limit/quota rejection. Across the final 25-request campaign, usage was 1,880 input and 869 output tokens. The ramp stops on the first error; latency, first-visible-text and usage are in [`concurrency-ramp-2026-12-11.jsonl`](results/concurrency-ramp-2026-12-11.jsonl). One earlier concurrency-4 response failed literal equality and is retained in the attempts JSONL; punctuation normalization was added and all levels then passed. |
+| SystemOne Decisions, Snap 1.3 | Sequential live suite verified named choice plus a three-question request combining two predicates and a rubric-scored answer. Question order, answer names, probability ranges and three rubric levels were checked. | Verified 2 synthetic requests and 4 questions total. Predicate confidence was omitted in this run while score/choice confidence appeared; see the machine result. This is still a small workload, not the 256-question, 2,500-choice or image/context-boundary limits. |
+| Uploaded document as inference input | A 53-byte synthetic text file was uploaded, processed to `ready`, passed to Savant via Responses `input_file`, and its marker was found in the answer. | Verified actual file-backed inference and deletion of both the uploaded file and generated conversation. PDF, CSV, JSON, image uploads and size boundaries remain untested. Evidence: [`file-inference-2026-12-11.jsonl`](results/file-inference-2026-12-11.jsonl). |
+| Inline image input | Responses consumed a synthetic 128×128 PNG containing a solid blue square and identified it as BLUE. | Verified inline image bytes, `image/png`, usage reporting and conversation deletion. This does not exercise uploaded image files, other image formats, multiple images, or size/quality boundaries. Evidence: [`multimodal-2026-12-11.jsonl`](results/multimodal-2026-12-11.jsonl). |
+| Function tools and structured output | Chat executed two sequential forced local lookups and returned their synthetic sum. Responses emitted two distinct function calls in one response; Norte replayed both opaque call tokens, submitted both local outputs on `previous_response_id`, and returned the sum. Chat strict JSON Schema returned exactly the two required properties and values. | Verified sequential and same-response parallel round trips, tool-call continuity decoding, output continuation, and closed-schema values. The initial test harness dropped continuity events; the correction is recorded in the attempts JSONL. No external tools were executed. Machine evidence: [`tools-structured-2026-12-11.jsonl`](results/tools-structured-2026-12-11.jsonl). |
+| Prompt cache accounting | Two identical Responses requests with a 65,628-byte synthetic prefix each reported 17,732 input tokens. The second request reported 17,664 cached input tokens; both answers and conversation cleanup passed. | Verified one cold-to-warm reuse pair through reported provider counters. No cache write count was reported, and behavior beyond this model/request shape remains unknown. Evidence: [`cache-accounting-2026-12-11.jsonl`](results/cache-accounting-2026-12-11.jsonl). |
+| Raw protocol vs Norte SDK | Matched raw JSON and SDK SSE requests used the same 33-byte BLUE prompt on Chat and Responses. Both paths returned BLUE and 108 input tokens per wire; raw and SDK output/reasoning token counts varied under sampling. Both Responses conversations were deleted. | Verified request/answer/usage compatibility for these two small text cases; not a latency or broad payload equivalence claim. One transient SDK transport timeout without response headers was retried and passed isolated; see attempts. Evidence: [`raw-sdk-differential-2026-12-11.jsonl`](results/raw-sdk-differential-2026-12-11.jsonl). |
+
+The live context harness first exposed two test issues: a 64-token output cap was entirely consumed by reasoning, and the next check expected field labels instead of the requested values. Both cases were sanitized and retained in [`large-context-attempts-2026-12-11.jsonl`](results/large-context-attempts-2026-12-11.jsonl); the corrected run asks for low reasoning with a 512-token cap and verifies the three values. The successful original stage data is in [`large-context-2026-12-11.jsonl`](results/large-context-2026-12-11.jsonl). Provider-reported `cache_read_tokens` was non-zero only in the 128K request (178,304); larger stages reported zero. The 128K prompt had been repeated during harness calibration, so that cache observation is a warm-prefix result, not a cold-start comparison.
+
+A fixed-point integer-calibration rerun initially verified the 128K, 256K, 512K, 1M and 2M stages, then ended during the sequential 3.5M request with an unclassified transport timeout after 352.770 seconds. That attempt is retained in [`large-context-recheck-attempts-2026-12-11.jsonl`](results/large-context-recheck-attempts-2026-12-11.jsonl), with its five successful stage records in [`large-context-recheck-2026-12-11.jsonl`](results/large-context-recheck-2026-12-11.jsonl). The harness now records stage starts, logs cleanup outcomes before returning errors, and makes up to five delayed retries for transient or code-less cleanup failures. The subsequent full sequence passed all six levels in 157.1 seconds; actual input counts were 178,345; 255,925; 511,865; 999,865; 1,999,605; and 3,499,225, totaling 7,444,830 tokens. It recovered all three synthetic facts at every level and confirmed each conversation deletion. Measurements are in [`large-context-retry-2026-12-11.jsonl`](results/large-context-retry-2026-12-11.jsonl). Cache reads were high in this repeated run because the prefixes had been sent during previous calibration and attempts; they are warm-prefix results.
+
+The 2026-12-12 follow-up measured a larger 3.7M target without rerunning earlier sizes. The accepted Responses request reported 3,699,185 input tokens and recovered the beginning, middle, and end markers. It was warm-cache: 3,699,072 input tokens were reported as cached. The harness measured process RSS/HWM rather than SDK-isolated allocator memory; the JSONL gives RSS before and after request encoding and after the cleanup attempt, plus process high-water RSS. A 3.9M target was rejected before streaming with HTTP 403 and no parsed provider code. The 3.7M completion's Norte cleanup received a code-less HTTP 403; a raw DELETE to the documented conversation resource later returned `200 deleted=true`. A separate blank conversation created with the documented Conversations API was deleted through `Norte HttpClient` in one attempt, so the cleanup behavior needs more investigation for large Responses conversations. One earlier 3.7M attempt had failed cleanup before the ID-file recovery option existed; its remote deletion cannot now be verified. These experiments are evidence of a 3.7M effective request, not a complete cleanup pass or an exact-maximum test. See [`large-context-near-max-2026-12-12.jsonl`](results/large-context-near-max-2026-12-12.jsonl).
+
+The current [SubQ FAQ](https://docs.subq.ai/using-the-api/faq/) says Savant's
+4M context is shared between input and output. Default organization limits are
+listed in [Rate limits](https://docs.subq.ai/using-the-api/rate-limits), with
+organization-specific limits shown in the console. The 3.7M request remained
+below the documented total context and default input-per-minute figures. It
+does not establish account maximums or cold-cache performance at this size.
 
 The SubQ Files documentation, as observed on this date, lists only
 `POST /v1/files`, `GET /v1/files`, `GET /v1/files/{file_id}` and
@@ -60,12 +105,12 @@ was not asserted.
 ## Scope and remaining verification
 
 These observations are a point-in-time check of one authorized account and
-two pinned model IDs, not a service certification. Model aliases, account
-limits, error families beyond the probes above, tool-call round trips,
-multimodal inputs, large context, transient faults, browser/WASI operation and
+two pinned model IDs, not a service certification. Model aliases, broader
+account limits, error families beyond the probes above, additional multimodal
+formats, exact-maximum context, transient faults, browser/WASI operation and
 other provider features remain separate requirements. Re-run with a valid
 credential before relying on provider behavior after service changes.
 
 See [`results/2026-12-11-sanitized.jsonl`](results/2026-12-11-sanitized.jsonl)
 for the machine-readable observations. Local independent benchmark evidence
-is recorded separately under [`../http-loopback`](../http-loopback).
+is recorded separately under [`../http-transport-depth`](../http-transport-depth).

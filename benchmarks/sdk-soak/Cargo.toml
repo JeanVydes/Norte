@@ -1,0 +1,17 @@
+[package]
+name = "norte-bench-sdk-soak"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+description = "Sustained local loopback soak for Norte's production HTTP adapter."
+
+[dependencies]
+futures-util = "0.3"
+norte-core = { path = "../../norte-core" }
+norte-http = { path = "../../norte-http" }
+norte-openai = { path = "../../norte-openai" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "sync", "time"] }
+
+[workspace]

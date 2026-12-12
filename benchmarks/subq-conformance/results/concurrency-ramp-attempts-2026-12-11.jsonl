@@ -1,0 +1,3 @@
+{"concurrency":1,"requests":1,"successes":1,"classification":"verified"}
+{"concurrency":2,"requests":2,"successes":2,"classification":"verified"}
+{"concurrency":4,"requests":4,"successes":3,"classification":"output_equality_check_failed","rate_limited":false,"follow_up":"normalized comparison passed at concurrency 4, then ramp passed at 8 and 10"}

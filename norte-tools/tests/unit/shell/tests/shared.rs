@@ -38,6 +38,7 @@ pub(super) fn file_name(path: &std::path::Path) -> String {
 
 /// Waits for the process to record its own id, so the test never races the
 /// child's first write.
+#[cfg(unix)]
 pub(super) fn read_pid(path: &std::path::Path) -> i32 {
     for _ in 0..500 {
         if let Ok(text) = std::fs::read_to_string(path) {

@@ -83,6 +83,45 @@ cargo check --workspace --all-features --lib --target x86_64-pc-windows-gnu
 
 **Result:** all workspace libraries checked for `x86_64-pc-windows-gnu`. This is cross-compilation evidence, not Windows-native execution or Windows integration testing.
 
+## Windows GNU test compilation follow-up — 2026-12-12
+
+The toolchain packages were extracted rather than installed system-wide because
+the account has no package-install privileges. The full workspace test targets
+compiled and linked for `x86_64-pc-windows-gnu` without running the generated
+executables. GCC 14 POSIX from Debian Trixie and the Rust Windows GNU target were
+used. Debug symbols were disabled and Cargo was limited to two jobs to keep
+linker storage predictable.
+
+Set `NORTE_MINGW_ROOT` to the extracted toolchain root (the wrapper below must
+be generated inside that root so its sysroot remains relocatable), then run:
+
+```sh
+mkdir -p "$NORTE_MINGW_ROOT/usr/local/bin"
+cat > "$NORTE_MINGW_ROOT/usr/local/bin/x86_64-w64-mingw32-gcc" <<'EOF'
+#!/bin/sh
+exec "$NORTE_MINGW_ROOT/usr/bin/x86_64-w64-mingw32-gcc-posix" \
+  -B"$NORTE_MINGW_ROOT/usr/bin/" \
+  --sysroot="$NORTE_MINGW_ROOT/usr/x86_64-w64-mingw32" "$@"
+EOF
+chmod +x "$NORTE_MINGW_ROOT/usr/local/bin/x86_64-w64-mingw32-gcc"
+export PATH="$NORTE_MINGW_ROOT/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$NORTE_MINGW_ROOT/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$NORTE_MINGW_ROOT/usr/local/bin/x86_64-w64-mingw32-gcc"
+export CARGO_TARGET_DIR="${NORTE_WINDOWS_TARGET_DIR:-target-windows-gnu}"
+export CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_BUILD_JOBS=2
+cargo test --workspace --all-features --target x86_64-pc-windows-gnu \
+  --no-run --locked --offline
+```
+
+**Result:** all workspace test targets compiled and linked, producing 100 PE
+test executables. A targeted follow-up also rebuilt all four `norte-tools`
+test executables after moving `nix` to Unix-only dependencies and marking the
+Unix-only PID helper accordingly; it completed without warnings. This confirms
+cross-compilation, not execution under Windows. Native Windows execution remains
+unverified.
+
 ## Lint result
 
 The targeted strict Clippy commands were also attempted for both changed runtime tests:

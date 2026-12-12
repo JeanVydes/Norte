@@ -165,6 +165,7 @@ async fn an_unbounded_call_is_still_cancelled_and_its_group_killed() {
     );
 
     // The group is gone: killed on the way out, unbounded or not.
+    #[cfg(unix)]
     let pid = read_pid(&pid_file);
     #[cfg(unix)]
     assert_eq!(
@@ -206,6 +207,7 @@ async fn a_process_that_ignores_the_polite_signal_is_still_killed() {
     let output = tool.call(request).await.expect("execute");
     assert_eq!(structured(&output)["code"], "timeout");
 
+    #[cfg(unix)]
     let pid = read_pid(&pid_file);
     #[cfg(unix)]
     assert_eq!(

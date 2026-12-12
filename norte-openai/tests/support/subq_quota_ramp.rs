@@ -9,7 +9,7 @@ use norte_openai::OpenAiChat;
 use super::subq_quota_request::Outcome;
 use super::subq_quota_support::{QuotaWindow, quota_prompt};
 
-pub(super) const OUTPUT_LIMIT: u64 = 256;
+pub(super) const OUTPUT_LIMIT: u64 = 512;
 
 pub(super) async fn run_batch(
     model: Arc<OpenAiChat>,

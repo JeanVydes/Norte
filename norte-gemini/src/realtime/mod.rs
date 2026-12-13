@@ -9,6 +9,9 @@ use norte_core::{
 /// Bidirectional content wire accepting setup, serverContent and toolResponse.
 pub struct BidiContent;
 impl SocketProtocol for BidiContent {
+    fn supports_wire_family(&self, family: &norte_core::WireFamily) -> bool {
+        family.matches_any(&[crate::WIRE_REALTIME])
+    }
     fn acknowledged(
         &self,
         v: &SocketMessage,

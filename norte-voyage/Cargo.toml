@@ -1,6 +1,6 @@
 [package]
 name = "norte-voyage"
-description = "Native file batches on Voyage-compatible wires"
+description = "Voyage-compatible reranking and native file batches"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

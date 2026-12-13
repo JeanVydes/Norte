@@ -24,6 +24,14 @@ impl JsonBinding {
         self.bytes
     }
 
+    /// Check that the bound profile names a wire family implemented by an adapter.
+    ///
+    /// # Errors
+    /// Returns an input error when the selected family does not match.
+    pub fn check_wire_family(&self, supported: &[&str]) -> Result<()> {
+        self.binding.profile().validate_wire_family(supported)
+    }
+
     /// Bind a model to an authenticated profile, injected transport and encoded-body size limit.
     ///
     #[must_use]

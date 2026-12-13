@@ -76,7 +76,7 @@ impl AnthropicMessages {
     /// # Errors
     /// Rejects a foreign wire family or quirks this codec cannot apply.
     pub fn new(binding: ModelBinding, capabilities: GenerationCapabilities) -> Result<Self> {
-        if binding.profile().wire().as_str() != WIRE_MESSAGES {
+        if !binding.profile().wire().matches_any(&[WIRE_MESSAGES]) {
             return Err(norte_core::Error::InvalidInput(format!(
                 "anthropic messages requires wire {WIRE_MESSAGES}, received {}",
                 binding.profile().wire()

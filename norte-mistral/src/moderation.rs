@@ -14,6 +14,7 @@ impl ChatModerator {
     /// # Errors
     /// Fails if the profile lacks a supported route.
     pub fn new(binding: JsonBinding) -> Result<Self> {
+        binding.check_wire_family(&[crate::WIRE_MODERATION])?;
         binding.check(Endpoint::ChatModeration)?;
         Ok(Self(binding))
     }

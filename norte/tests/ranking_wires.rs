@@ -21,6 +21,7 @@ fn request() -> RerankRequest {
 }
 fn adapter(
     server: &Server,
+    family: &str,
     wire: impl RankingProtocol + 'static,
     quirks: &[Quirk],
 ) -> Result<HttpReranker> {
@@ -30,7 +31,7 @@ fn adapter(
     );
     let profile = VendorProfile::builder()
         .provider(reference.provider.clone())
-        .wire("ranking")
+        .wire(family)
         .base_url(&server.base)
         .endpoint(Endpoint::Rerank, "rank")
         .quirks(quirks.iter().cloned())
@@ -60,6 +61,7 @@ async fn native_wires_preserve_order_ids_usage_and_requested_controls() -> Resul
         let port = match which {
             0 => adapter(
                 &server,
+                "indexed",
                 IndexedRanking {
                     truncation: Truncation::MaxTokens,
                     documents: Documents::Text,
@@ -68,6 +70,7 @@ async fn native_wires_preserve_order_ids_usage_and_requested_controls() -> Resul
             )?,
             1 => adapter(
                 &server,
+                "indexed",
                 IndexedRanking {
                     truncation: Truncation::Toggle,
                     documents: Documents::Text,
@@ -76,6 +79,7 @@ async fn native_wires_preserve_order_ids_usage_and_requested_controls() -> Resul
             )?,
             _ => adapter(
                 &server,
+                "indexed",
                 IndexedRanking {
                     truncation: Truncation::Unavailable,
                     documents: Documents::TextOrImageUrl,
@@ -124,6 +128,7 @@ async fn known_ranking_counters_reject_strings_instead_of_escaping_as_metadata()
         let server = Server::start(vec![Answer::json(body)]);
         let port = adapter(
             &server,
+            "indexed",
             IndexedRanking {
                 truncation: Truncation::Unavailable,
                 documents: Documents::Text,
@@ -146,6 +151,7 @@ async fn correlation_limits_unsupported_controls_and_status_are_not_ignored() ->
     ]);
     let adapter = adapter(
         &server,
+        "indexed",
         IndexedRanking {
             truncation: Truncation::MaxTokens,
             documents: Documents::Text,
@@ -183,9 +189,21 @@ async fn bedrock_rank_traverses_pages_without_discarding_structured_documents() 
     ]);
     let mut req = request();
     req.documents[0].content = RankInput::JsonDocument(r#"{"title":"Pear","count":1}"#.into());
-    let row = adapter(&server, norte::bedrock::rerank::AgentRanking, &[])?
-        .rerank(req)
-        .await?;
+    let mismatched = adapter(
+        &server,
+        "indexed",
+        norte::bedrock::rerank::AgentRanking,
+        &[],
+    );
+    assert!(matches!(mismatched, Err(Error::InvalidInput(_))));
+    let row = adapter(
+        &server,
+        norte::bedrock::WIRE_AGENT_RUNTIME_RERANK,
+        norte::bedrock::rerank::AgentRanking,
+        &[],
+    )?
+    .rerank(req)
+    .await?;
     assert_eq!(row.results[0].id.as_deref(), Some("apple"));
     let sent = server.recorded();
     let first: Value = serde_json::from_slice(&sent[0].body)?;
@@ -214,6 +232,7 @@ async fn jina_visual_source_uses_the_document_payload_not_an_http_fetch() -> Res
     )));
     adapter(
         &server,
+        "indexed",
         IndexedRanking {
             truncation: Truncation::Unavailable,
             documents: Documents::TextOrImageUrl,

@@ -7,7 +7,8 @@
 //! `direct_tools` adds the calls a model can ask for.
 //!
 //! ```sh
-//! cargo run -p norte-cookbook --example turn
+//! OPENROUTER_API_KEY=... OPENROUTER_MODEL=... \
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example turn
 //! ```
 
 use std::error::Error;
@@ -16,12 +17,11 @@ use futures_util::StreamExt;
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
 use norte::{
-    GenerationCapabilities, Message, Modality, Model, ModelRequest, Role, StreamAccumulator, StreamEvent,
-    StreamLimits, StreamingGranularity,
+    GenerationCapabilities, Message, Modality, Model, ModelRequest, Role, StreamAccumulator,
+    StreamEvent, StreamLimits, StreamingGranularity,
 };
 
-/// The endpoint and model are examples; the credential comes from the host environment.
-const MODEL: &str = "openai/gpt-6.2-sol";
+/// The endpoint is an example; the model and credential come from the host environment.
 const ENDPOINT: &str = "https://openrouter.ai/api/v1";
 
 #[tokio::main]
@@ -33,10 +33,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .endpoint(Endpoint::Inference, "chat/completions")
         .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
         .build()?;
+    let model_id = std::env::var("OPENROUTER_MODEL")?;
     let model = OpenAiChat::new(
         ServiceBinding::builder(profile)
             .build()?
-            .bind_model(MODEL)?,
+            .bind_model(model_id)?,
         GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)

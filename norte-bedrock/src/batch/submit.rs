@@ -10,6 +10,7 @@ use norte_http::{Endpoint, HttpRequest};
 impl NativeBatch for BedrockBatch {
     type Input = BedrockBatchInput;
     async fn submit(&self, input: Self::Input) -> Result<BatchJob> {
+        self.validate_wire()?;
         if input.model.provider != *self.service.profile().provider()
             || input.name.trim().is_empty()
             || input.role_arn.trim().is_empty()

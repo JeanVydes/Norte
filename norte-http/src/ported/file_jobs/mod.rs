@@ -12,6 +12,12 @@ use norte_core::{
 pub use snapshot::Snapshot;
 /// Wire-specific request, response and pagination behavior for native file batch jobs.
 pub trait FileProtocol: Send + Sync {
+    /// Whether this codec implements the profile's declared wire family.
+    /// Custom protocols may accept any host-defined family; built-in protocols
+    /// name the family they encode.
+    fn supports_wire_family(&self, _: &norte_core::WireFamily) -> bool {
+        true
+    }
     /// Whether this native file wire understands a profile-defined deviation.
     fn supports_quirk(&self, _: &crate::Quirk) -> bool {
         false
@@ -60,6 +66,12 @@ impl FileBatch {
         binding: ModelBinding,
         scope: Option<String>,
     ) -> Result<Self> {
+        if !protocol.supports_wire_family(binding.profile().wire()) {
+            return Err(Error::InvalidInput(format!(
+                "batch codec does not support wire family `{}`",
+                binding.profile().wire()
+            )));
+        }
         binding
             .profile()
             .validate_quirks(|q| protocol.supports_quirk(q))?;

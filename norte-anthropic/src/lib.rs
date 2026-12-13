@@ -25,6 +25,9 @@ pub use norte_http::HttpMedia as AnthropicMedia;
 /// Wire family name of the Messages API.
 pub const WIRE_MESSAGES: &str = "anthropic.messages";
 
+/// Wire family name of the native Files API.
+pub const WIRE_FILES: &str = "anthropic.files";
+
 /// Builds a capability descriptor from host-supplied `JSON`.
 ///
 /// # Errors

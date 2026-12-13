@@ -41,6 +41,24 @@ pub const WIRE_CHAT: &str = "openai.chat";
 /// Wire family name of the embeddings API.
 pub const WIRE_EMBEDDINGS: &str = "openai.embeddings";
 
+/// Wire family name of the native batch control API.
+pub const WIRE_BATCH: &str = "openai.batch";
+
+/// Wire family name of the native Files and Uploads APIs.
+pub const WIRE_FILES: &str = "openai.files";
+
+/// Wire family name of the Images and Audio APIs.
+pub const WIRE_MEDIA: &str = "openai.media";
+
+/// Wire family name of the bounded Decisions API.
+pub const WIRE_DECISIONS: &str = "openai.decisions";
+
+/// Wire family name of the native Moderations API.
+pub const WIRE_MODERATION: &str = "openai.moderations";
+
+/// Wire family name of the native Realtime API.
+pub const WIRE_REALTIME: &str = "openai.realtime";
+
 /// Builds a capability descriptor from host-supplied `JSON`.
 ///
 /// The framework never carries a model table: the host reads this from its own

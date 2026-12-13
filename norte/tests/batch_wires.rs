@@ -5,6 +5,25 @@ use norte::http::ported::file_jobs::FileBatch;
 use norte::http::{ServiceBinding, VendorProfile};
 use norte::testing::files_server::{Answer, Server};
 use norte::{ModelRef, ProviderFileRef, Result, batch::NativeBatch, operation::JobPhase};
+
+#[test]
+fn file_batch_protocols_reject_foreign_wire_families() -> Result<()> {
+    let server = Server::start(vec![]);
+    let model = ModelRef::new("fixture".parse()?, "example".parse()?);
+    let profile = VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire(norte::voyage::WIRE_BATCH)
+        .base_url(&server.base)
+        .endpoint(norte::http::Endpoint::BatchJobs, "batches")
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model)?;
+    assert!(FileBatch::new(norte::mistral::batch::Jobs, binding.clone(), None).is_err());
+    assert!(FileBatch::new(norte::voyage::batch::Batches, binding, None).is_ok());
+    assert!(server.recorded().is_empty());
+    Ok(())
+}
 #[tokio::test]
 async fn native_file_jobs_keep_protocol_scope_and_pagination() -> Result<()> {
     for numbered in [true, false] {
@@ -30,7 +49,11 @@ async fn native_file_jobs_keep_protocol_scope_and_pagination() -> Result<()> {
         let model = ModelRef::new("fixture".parse()?, "example".parse()?);
         let profile = VendorProfile::builder()
             .provider(model.provider.clone())
-            .wire("fixture")
+            .wire(if numbered {
+                norte::mistral::WIRE_BATCH
+            } else {
+                norte::voyage::WIRE_BATCH
+            })
             .base_url(&server.base)
             .endpoint(
                 norte::http::Endpoint::BatchJobs,

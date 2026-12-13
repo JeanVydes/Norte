@@ -11,6 +11,9 @@ use norte_http::HttpRequest;
 /// JSON-based GA Realtime wire.
 pub struct SessionEvents;
 impl SocketProtocol for SessionEvents {
+    fn supports_wire_family(&self, family: &norte_core::WireFamily) -> bool {
+        family.matches_any(&[crate::WIRE_REALTIME])
+    }
     fn initial_ack(&self) -> bool {
         true
     }

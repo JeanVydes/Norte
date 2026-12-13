@@ -51,6 +51,53 @@ jobs:
       - name: Check against the declared MSRV
         run: cargo check --workspace --all-features --all-targets
 
+  cookbook:
+    name: Cookbook (stable)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/cookbook
+      - name: Check cookbook formatting
+        run: cargo fmt --manifest-path examples/cookbook/Cargo.toml -- --check
+      - name: Compile every cookbook target and feature
+        run: cargo check --manifest-path examples/cookbook/Cargo.toml --all-features --all-targets --locked
+      - name: Lint cookbook targets
+        run: cargo clippy --manifest-path examples/cookbook/Cargo.toml --all-features --all-targets --locked -- -D warnings
+      - name: Run deterministic cookbook tests
+        run: cargo test --manifest-path examples/cookbook/Cargo.toml --all-features --all-targets --locked
+
+  cookbook-msrv:
+    name: Cookbook (MSRV 1.85)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.85.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/cookbook
+      - name: Compile cookbook at its declared MSRV
+        run: cargo check --manifest-path examples/cookbook/Cargo.toml --all-features --all-targets --locked
+
+  guide-rust:
+    name: Compile Guide Rust Examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile Rust fences from the mdBook guide
+        run: python3 scripts/check-guide-rust.py
+
   generated-docs:
     name: Generated Docs Freshness (AGENTS.md 15)
     runs-on: ubuntu-latest
@@ -303,6 +350,9 @@ jobs:
       - unused-deps
       - deps
       - test
+      - cookbook
+      - cookbook-msrv
+      - guide-rust
       - local-integration
       - docs
       - fuzz
@@ -323,6 +373,9 @@ jobs:
              [[ "${{ needs.deny.result }}" != "success" ]] || \
              [[ "${{ needs.unused-deps.result }}" != "success" ]] || \
              [[ "${{ needs.test.result }}" != "success" ]] || \
+             [[ "${{ needs.cookbook.result }}" != "success" ]] || \
+             [[ "${{ needs.cookbook-msrv.result }}" != "success" ]] || \
+             [[ "${{ needs.guide-rust.result }}" != "success" ]] || \
              [[ "${{ needs.local-integration.result }}" != "success" ]] || \
              [[ "${{ needs.docs.result }}" != "success" ]] || \
              [[ "${{ needs.fuzz.result }}" != "success" ]] || \

@@ -9,7 +9,7 @@
 //! to emit it into. The layer decides; the caller sees the difference.
 //!
 //! ```sh
-//! cargo run -p norte-cookbook --example layer
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example layer
 //! ```
 
 use std::collections::BTreeMap;

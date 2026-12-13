@@ -2,7 +2,7 @@
 //! A protocol never selects a model, provider or credential by name.
 use crate::{Endpoint, ModelBinding, ported::binding::JsonBinding};
 use norte_core::rerank::{RankLimits, RerankRequest, RerankResponse, Reranker};
-use norte_core::{Error, ModelRef, Result};
+use norte_core::{Error, ModelRef, Result, WireFamily};
 
 /// Canonical, profile-authenticated exchange available to a ranking protocol.
 /// No absolute destination or replacement credential can be supplied by a decoder.
@@ -35,6 +35,18 @@ impl RankExchange {
 /// implementation can implement the neutral core Reranker trait directly.
 #[async_trait::async_trait]
 pub trait RankingProtocol: Send + Sync {
+    /// Whether this protocol implements `family`.
+    ///
+    /// Profile-driven protocols may support any host-declared family and can
+    /// keep the default. Protocols with a fixed native family should override
+    /// this so a mismatched codec cannot be bound silently. An implementation
+    /// may accept several families when they share its request and response
+    /// contract.
+    #[must_use]
+    fn supports_wire_family(&self, _: &WireFamily) -> bool {
+        true
+    }
+
     /// Whether this protocol implements the specified profile deviation.
     fn supports_quirk(&self, _: &crate::Quirk) -> bool {
         false
@@ -66,6 +78,12 @@ impl HttpReranker {
         protocol: impl RankingProtocol + 'static,
         limits: RankLimits,
     ) -> Result<Self> {
+        if !protocol.supports_wire_family(binding.profile().wire()) {
+            return Err(Error::InvalidInput(format!(
+                "ranking protocol does not implement wire family {}",
+                binding.profile().wire()
+            )));
+        }
         // Independently bound encoded overhead: raw text may need six JSON bytes per source
         // byte, and Bedrock adds a fixed per-document wrapper. Never reserve this budget eagerly.
         let bytes = limits

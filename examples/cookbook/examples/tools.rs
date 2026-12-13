@@ -9,7 +9,7 @@
 //! go to the provider.
 //!
 //! ```sh
-//! cargo run -p norte-cookbook --example tools
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example tools
 //! ```
 
 use norte::{FnExecutor, Result, ToolMetadata, ToolOutput, ToolRegistry};

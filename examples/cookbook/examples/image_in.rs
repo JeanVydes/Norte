@@ -9,7 +9,8 @@
 //! text only is refused with a typed error rather than a silent drop.
 //!
 //! ```sh
-//! cargo run -p norte-cookbook --example image-in
+//! OPENAI_COMPATIBLE_API_KEY=... OPENAI_COMPATIBLE_MODEL=... \
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example image-in
 //! ```
 
 use std::error::Error;
@@ -23,28 +24,31 @@ use norte::{
     ModelRequest, Part, Role, StreamEvent, StreamingGranularity, TextPart, Usage,
 };
 
-/// The endpoint and model are examples; the credential comes from the host environment.
-const MODEL: &str = "openai/gpt-6.2-sol";
-const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-
 /// A 1×1 PNG: the smallest thing that is still a real image.
 const ONE_PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(ONE_PIXEL_PNG)?;
+    let provider = std::env::var("OPENAI_COMPATIBLE_PROVIDER").unwrap_or_else(|_| "openai".into());
+    let endpoint = std::env::var("OPENAI_COMPATIBLE_BASE_URL")
+        .unwrap_or_else(|_| "https://api.openai.com/v1".into());
+    let model_id =
+        std::env::var("OPENAI_COMPATIBLE_MODEL").unwrap_or_else(|_| "gpt-4o-mini".into());
 
     let profile = VendorProfile::builder()
-        .provider("openrouter")
+        .provider(provider)
         .wire(WIRE_CHAT)
-        .base_url(ENDPOINT)
+        .base_url(endpoint)
         .endpoint(Endpoint::Inference, "chat/completions")
-        .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
+        .auth(AuthScheme::bearer(std::env::var(
+            "OPENAI_COMPATIBLE_API_KEY",
+        )?))
         .build()?;
     let model = OpenAiChat::new(
         ServiceBinding::builder(profile)
             .build()?
-            .bind_model(MODEL)?,
+            .bind_model(model_id)?,
         GenerationCapabilities::builder()
             // Both directions: this recipe sends an image and asks about it.
             .input(Modality::Text)

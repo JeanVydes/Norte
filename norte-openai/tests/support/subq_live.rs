@@ -23,26 +23,18 @@ pub(super) fn subq_key() -> Result<String, Box<dyn Error>> {
 )]
 pub(crate) fn subq_profile(wire: &str) -> Result<VendorProfile, Box<dyn Error>> {
     let provider = ProviderId::new("subq")?;
-    let endpoint = match wire {
-        norte_openai::WIRE_CHAT => Endpoint::Inference,
-        norte_openai::WIRE_RESPONSES => Endpoint::Responses,
-        _ => return Err("unsupported SubQ test wire".into()),
-    };
-    Ok(VendorProfile::builder()
+    let mut profile = VendorProfile::builder()
         .provider(provider)
         .wire(WireFamily::new(wire)?)
         .base_url("https://api.subq.ai/v1")
-        .endpoint(
-            endpoint,
-            match endpoint {
-                Endpoint::Inference => "chat/completions",
-                Endpoint::Responses => "responses",
-                _ => return Err("unsupported SubQ endpoint".into()),
-            },
-        )
-        .endpoint(Endpoint::Files, "files")
-        .auth(AuthScheme::bearer(subq_key()?))
-        .build()?)
+        .auth(AuthScheme::bearer(subq_key()?));
+    profile = match wire {
+        norte_openai::WIRE_CHAT => profile.endpoint(Endpoint::Inference, "chat/completions"),
+        norte_openai::WIRE_RESPONSES => profile.endpoint(Endpoint::Responses, "responses"),
+        norte_openai::WIRE_FILES => profile.endpoint(Endpoint::Files, "files"),
+        _ => return Err("unsupported SubQ test wire".into()),
+    };
+    Ok(profile.build()?)
 }
 
 pub(crate) fn model_binding(

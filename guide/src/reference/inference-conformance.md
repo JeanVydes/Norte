@@ -102,20 +102,34 @@ compares the previous intermediate JSON value with the typed production path.
 It reports latency percentiles for the full local request and response path
 through an injected transport.
 
-## Final-phase evidence (2026-12-11)
+## Local runtime evidence
 
-The [native HTTP loopback workload](../../../benchmarks/http-loopback) drives
+The [native HTTP loopback workload](https://github.com/JeanVydes/Norte/tree/main/benchmarks/http-loopback) drives
 the public Responses adapter and default HTTP client through a local TCP
 server. It measures four conversation sizes, preserves all 31 per-size timing
 samples, counts encoder allocation requests and records process RSS/HWM.
-The [paired comparison](../../../benchmarks/http-loopback/results/paired-2026-12-11.md)
+The [paired comparison](https://github.com/JeanVydes/Norte/blob/main/benchmarks/http-loopback/results/paired-2026-12-11.md)
 shows identical encoder allocation counts and noisy timing: it does not
 establish a speedup. RSS/HWM and allocation requests are distinct metrics.
-The [OpenTelemetry wrapper sample](../../../benchmarks/otel-overhead-2026-12-11.txt)
-measures the local stream wrapper and event observation only; it does not
-include an OpenTelemetry SDK provider, exporter, or network.
 
-The [parser fuzz campaign](../../../benchmarks/fuzz) ran all seven fuzz targets
+The later [HTTP transport-depth workload](https://github.com/JeanVydes/Norte/blob/main/benchmarks/http-transport-depth/README.md)
+adds persistent HTTP/1.1 reuse, concurrent requests, delayed consumption,
+cancellation and repeated request-body sizes with allocation and memory
+measurements. A separate [TLS/HTTP/2 loopback](https://github.com/JeanVydes/Norte/blob/main/benchmarks/http-transport-depth/results-tls-h2-2026-12-12.txt)
+uses an injected Reqwest transport and ephemeral certificate: its peer accepts
+only ALPN `h2` and verifies one reused connection for both sequential and
+multiplexed requests. This validates the public adapter with that injected
+transport; it is not a claim about default transport certificate setup.
+The [OpenTelemetry runtime benchmark](https://github.com/JeanVydes/Norte/blob/main/benchmarks/otel-runtime/README.md)
+uses Norte's production `OtelLayer` with actual OpenTelemetry SDK tracer and
+meter providers, in-memory exporters, and local slow/failing exporter
+fixtures. The retained run reports stream-pipeline timing separately from
+flush and shutdown. It verifies exporter failures do not turn a successful
+scripted model stream into an inference error. This is a local synthetic
+workload; it does not measure OTLP network export, sustained throughput,
+queue saturation, cardinality growth or production load.
+
+The [parser fuzz campaign](https://github.com/JeanVydes/Norte/tree/main/benchmarks/fuzz) ran all seven fuzz targets
 for 20,000 cases each, with no crash. Its starting seed archive and summary
 runner are checked in so the run does not depend on ignored local corpus files.
 
@@ -126,12 +140,20 @@ test passed against local peers. The WASI ranking fixture passed through
 Wasmtime against a local peer. These verify the exercised paths, not all SDK
 operations or provider CORS behavior.
 
-The [SubQ live observations](../../../benchmarks/subq-conformance) were made
-against the official API with synthetic inputs and pinned model IDs. Chat,
-Responses, Files and Decisions each passed the recorded case; Responses
-conversation continuation and file lifecycle resources were cleaned up. The
-report lists untested features and avoids extending one account's observations
-to other models or deployments.
+The [SubQ live observations](https://github.com/JeanVydes/Norte/tree/main/benchmarks/subq-conformance) were made
+against the documented API origin with synthetic inputs and pinned model IDs.
+The evidence includes small Chat and Responses requests, three
+`previous_response_id` continuation turns, equivalent growing histories
+through Chat stateless, Responses stateless and Responses Conversation, Files,
+uploaded-file inference, inline image, tools, structured output, cache
+accounting and System One Decisions. Created files and identified conversation
+resources were deleted or their cleanup outcome is recorded. Responses
+returned a conversation ID even when `store: false`; the report distinguishes
+this observed resource behavior from the provider's zero-data-retention option
+and from a general retention guarantee. The candidate `/v1/messages` route
+returned 404; this does not establish that every possible Messages-compatible
+route is unsupported. The report scopes each result to the tested account,
+model and request shape.
 
 ## Limits of verification
 

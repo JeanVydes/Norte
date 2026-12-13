@@ -66,8 +66,11 @@ impl AnthropicFiles {
     /// A Files port against a validated service binding.
     ///
     /// # Errors
-    /// Returns an error when the profile has no valid Files collection route.
+    /// Returns an error when the profile uses another wire family or has no valid Files route.
     pub fn new(service: ServiceBinding) -> Result<Self> {
+        service
+            .profile()
+            .validate_wire_family(&[crate::WIRE_FILES])?;
         service.profile().collection_route(Endpoint::Files)?;
         Ok(Self {
             service,

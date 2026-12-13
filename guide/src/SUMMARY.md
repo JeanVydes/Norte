@@ -8,6 +8,7 @@
   - [Service configuration and public contracts](reference/configuration.md)
   - [Public API migration](reference/public-api-migration.md)
 - [Inference operations and portability](reference/inference.md)
+  - [Conversation continuity](reference/continuity.md)
   - [Assessment semantics](reference/assessments.md)
   - [Wire conventions](reference/wire-conventions.md)
   - [Inference contract checks](reference/inference-conformance.md)

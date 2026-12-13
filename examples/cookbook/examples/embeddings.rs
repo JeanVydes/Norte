@@ -11,7 +11,8 @@
 //! only if the model's capabilities declare it.
 //!
 //! ```sh
-//! cargo run -p norte-cookbook --example embeddings
+//! EMBEDDING_API_KEY=... EMBEDDING_MODEL=text-embedding-3-small \
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example embeddings
 //! ```
 
 use std::error::Error;
@@ -22,18 +23,24 @@ use norte::{
     EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EncodingFormat, Modality, Part,
 };
 
-/// The endpoint, provider and model are examples; the credential comes from the host environment.
-const PROVIDER: &str = "openrouter";
-const MODEL: &str = "openai/text-embedding-3-small";
-const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let provider = std::env::var("EMBEDDING_PROVIDER").unwrap_or_else(|_| "openai".into());
+    let endpoint =
+        std::env::var("EMBEDDING_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into());
+    let model_id =
+        std::env::var("EMBEDDING_MODEL").unwrap_or_else(|_| "text-embedding-3-small".into());
+    let dimensions = match std::env::var("EMBEDDING_DIMENSIONS") {
+        Ok(value) => value.parse::<u32>()?,
+        Err(std::env::VarError::NotPresent) => 1536,
+        Err(error) => return Err(error.into()),
+    };
+
     // What this model can do, declared by the host from whatever source it
     // trusts. Text in, a fixed width out, and a width the request may choose.
     let capabilities = EmbeddingCapabilities::builder()
         .input(Modality::Text)
-        .dimensions(1536)
+        .dimensions(dimensions)
         .supports_dimensions(true)
         .max_batch(64)
         .encoding_format(EncodingFormat::Base64)
@@ -43,16 +50,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // authenticate them and which wire to speak are the host's to choose, so
     // the same adapter reaches OpenAI, a router or a gateway.
     let profile = VendorProfile::builder()
-        .provider(PROVIDER)
+        .provider(provider)
         .wire(WIRE_EMBEDDINGS)
-        .base_url(ENDPOINT)
+        .base_url(endpoint)
         .endpoint(Endpoint::Embedding, "embeddings")
-        .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
+        .auth(AuthScheme::bearer(std::env::var("EMBEDDING_API_KEY")?))
         .build()?;
     let model = OpenAiEmbeddings::new(
         ServiceBinding::builder(profile)
             .build()?
-            .bind_model(MODEL)?,
+            .bind_model(model_id)?,
         capabilities,
     )?;
 
@@ -64,8 +71,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         vec![Part::text("a tool loop is several requests, not one")],
     ];
     let request = EmbeddingRequest::new(model.reference().clone(), inputs)
-        // Only because the capabilities above declare a width is choosable.
-        .with_dimensions(256)
         // Only because they declare base64; float is the default.
         .with_encoding_format(EncodingFormat::Base64);
 

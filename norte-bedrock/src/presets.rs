@@ -6,7 +6,7 @@ use norte_http::{
     vendor::{PresetResource, PresetRoute, WirePreset},
 };
 
-use crate::WIRE_CONVERSE;
+use crate::{WIRE_BATCH, WIRE_CONVERSE};
 
 /// Provider id of `Amazon Bedrock`.
 const BEDROCK_PROVIDER: &str = "bedrock";
@@ -98,7 +98,7 @@ pub fn converse(region: &str) -> Result<WirePreset<'static>> {
 pub fn batch(region: &str) -> Result<WirePreset<'static>> {
     Ok(regional(
         region,
-        "bedrock-batch",
+        WIRE_BATCH,
         &format!("https://bedrock.{region}.amazonaws.com"),
         CONTROL,
     )?

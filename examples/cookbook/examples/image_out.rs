@@ -1,111 +1,69 @@
-//! A picture out: what a model produces, and where those bytes go.
-//!
-//! A generation that is not text arrives as `Part::Media` on the folded result —
-//! the stream carries it as `MediaStart`/`MediaChunk` first, and the accumulator
-//! assembles those into one part. No engine is involved: this is the `Model`
-//! port and the accumulator it feeds.
-//!
-//! The bytes come back as `MediaSource::Inline` unless a blob store was given,
-//! in which case the adapter writes them there and the part names a `BlobId`.
-//! Either way the recipe decides what lands on disk.
+//! Image generation through the explicit Images API media adapter.
 //!
 //! ```sh
-//! cargo run -p norte-cookbook --example image-out
+//! OPENAI_API_KEY=... OPENAI_IMAGE_MODEL=... \
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example image-out
 //! ```
+//!
+//! The adapter returns owned image bytes. This recipe writes them below
+//! `NORTE_OUTPUT_DIR`, or below the operating system temporary directory when
+//! no output directory is configured.
 
-use std::error::Error;
-use std::fs;
+use std::{error::Error, fs, path::PathBuf};
 
-use futures_util::StreamExt;
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
-use norte::openai::{OpenAiChat, WIRE_CHAT};
-use norte::{
-    GenerationCapabilities, MediaSource, Message, Modality, Model, ModelRequest, Part, StreamAccumulator,
-    StreamEvent, StreamLimits, StreamingGranularity,
-};
-
-/// The endpoint and model are examples; the credential comes from the host environment.
-const MODEL: &str = "openai/gpt-6.2-sol";
-const ENDPOINT: &str = "https://openrouter.ai/api/v1";
+use norte::image_inference::{ImageGenerator, ImagePrompt};
+use norte::openai::media_inference::OpenAiMediaInference;
+use norte::{MediaSource, ModelId, ModelRef, ProviderId};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    let model = ModelRef::new(
+        ProviderId::new("openai")?,
+        ModelId::new(std::env::var("OPENAI_IMAGE_MODEL")?)?,
+    );
+    let endpoint =
+        std::env::var("OPENAI_BASE_URL").unwrap_or_else(|_| "https://api.openai.com/v1".into());
     let profile = VendorProfile::builder()
-        .provider("openrouter")
-        .wire(WIRE_CHAT)
-        .base_url(ENDPOINT)
-        .endpoint(Endpoint::Inference, "chat/completions")
-        .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
+        .provider(model.provider.clone())
+        .wire("openai.media")
+        .base_url(endpoint)
+        .endpoint(Endpoint::ImageGeneration, "images/generations")
+        .auth(AuthScheme::bearer(std::env::var("OPENAI_API_KEY")?))
         .build()?;
-    let model = OpenAiChat::new(
-        ServiceBinding::builder(profile)
-            .build()?
-            .bind_model(MODEL)?,
-        GenerationCapabilities::builder()
-            .input(Modality::Text)
-            // The declaration has to say the model produces images, or the
-            // adapter refuses the request instead of dropping the part.
-            .output(Modality::Text)
-            .output(Modality::Image)
-            .streaming(StreamingGranularity::Delta)
-            .build()?,
-    )?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model.clone())?;
+    let media = OpenAiMediaInference::new(binding, None)?;
 
-    let mut stream = model
-        .stream(ModelRequest::new(
-            model.reference().clone(),
-            vec![Message::user(
-                "Draw a 64 by 64 image: a red circle on a white background.",
-            )],
+    let output = media
+        .generate_image(ImagePrompt::new(
+            model,
+            "Draw a 64 by 64 image: a red circle on a white background.",
         ))
         .await?;
+    let output_dir = std::env::var_os("NORTE_OUTPUT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("norte-cookbook-image-out"));
+    fs::create_dir_all(&output_dir)?;
 
-    // Folds the deltas into parts, the way a runtime does. Media arrives in
-    // chunks, so it is assembled rather than printed as it lands.
-    let mut accumulator = StreamAccumulator::new(StreamLimits::default());
-    while let Some(event) = stream.next().await {
-        let event: StreamEvent = event?;
-        if let StreamEvent::TextDelta { text, .. } = &event {
-            print!("{text}");
-        }
-        // `apply` returns the part an event completed, if it completed one.
-        accumulator.apply(event)?;
-    }
-    let folded = accumulator.finish()?;
-
-    let mut saved = 0;
-    for part in &folded.parts {
-        let Part::Media(media) = part else { continue };
-        match &media.source {
-            MediaSource::Inline(bytes) => {
-                // `MimeType` has no extension helper: the shape of a name is the
-                // host's business, so the recipe picks its own suffix.
-                let suffix = if media.mime.to_string().ends_with("png") {
-                    "png"
-                } else {
-                    "img"
-                };
-                let path = format!("out-{saved}.{suffix}");
-                fs::write(&path, bytes)?;
-                println!("wrote {path} ({} bytes, {})", bytes.len(), media.mime);
-                saved += 1;
-            }
-            // With a blob store wired in, the part names an id instead and the
-            // bytes are read back from it. Where media is stored is the host's
-            // decision, not the recipe's.
-            other => println!("media held elsewhere: {other:?}"),
+    for (index, image) in output.images.iter().enumerate() {
+        let MediaSource::Inline(bytes) = &image.media.source else {
+            return Err("the Images API returned a non-inline image source".into());
+        };
+        let extension = match image.media.mime.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            "image/webp" => "webp",
+            other => return Err(format!("unsupported returned image type: {other}").into()),
+        };
+        let path = output_dir.join(format!("image-{index}.{extension}"));
+        fs::write(&path, bytes)?;
+        println!("wrote {} ({} bytes)", path.display(), bytes.len());
+        if let Some(prompt) = &image.revised_prompt {
+            println!("revised prompt: {prompt}");
         }
     }
-
-    if saved == 0 {
-        println!("the model produced no image this time");
-    }
-    println!(
-        "stopped: {:?} · {} in · {} out",
-        folded.finish_reason,
-        folded.usage.input_tokens.unwrap_or(0),
-        folded.usage.output_tokens.unwrap_or(0)
-    );
-
+    println!("provider-reported usage: {:?}", output.usage);
     Ok(())
 }

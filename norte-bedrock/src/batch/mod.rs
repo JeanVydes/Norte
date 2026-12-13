@@ -101,7 +101,23 @@ impl BedrockBatch {
     pub fn new(service: ServiceBinding, scope: Option<String>) -> Self {
         Self { service, scope }
     }
+    /// Binds a Bedrock batch control profile and checks its wire eagerly.
+    ///
+    /// # Errors
+    /// Rejects a profile that declares another wire family.
+    pub fn try_new(service: ServiceBinding, scope: Option<String>) -> Result<Self> {
+        service
+            .profile()
+            .validate_wire_family(&[crate::WIRE_BATCH])?;
+        Ok(Self { service, scope })
+    }
+    fn validate_wire(&self) -> Result<()> {
+        self.service
+            .profile()
+            .validate_wire_family(&[crate::WIRE_BATCH])
+    }
     fn resource(&self, reference: &JobRef, method: HttpMethod, stop: bool) -> Result<HttpRequest> {
+        self.validate_wire()?;
         reference.validate_owner(
             InferenceOperation::Batch,
             self.service.profile().provider(),
@@ -206,6 +222,7 @@ impl norte_core::batch::BatchControl for BedrockBatch {
             invocation_job_summaries: Vec<Snapshot>,
             next_token: Option<String>,
         }
+        self.validate_wire()?;
         if !(1..=100).contains(&limit) {
             return Err(Error::InvalidInput("page size must be 1..=100".into()));
         }

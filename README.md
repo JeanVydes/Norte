@@ -16,6 +16,14 @@ typed operation contracts and native provider adapters. Use the same
 application-facing port across compatible implementations while preserving
 native behavior for each protocol.
 
+A provider is the service or deployment identity; a wire is the protocol it
+speaks; a model ID and its capabilities are supplied by the host. These are
+separate choices. For example, `OpenAiResponses` encodes the Responses wire,
+while `VendorProfile` supplies the provider identity, origin, route and
+authentication. A compatible deployment can use that adapter without being
+identified as OpenAI. Norte does not select a model or infer capabilities from
+its name.
+
 ## Choose an operation
 
 - Generate text and tool calls, stream output, count prompt tokens, embed inputs,
@@ -46,12 +54,22 @@ shows manual profile configuration; the provider presets are documented below.
 
 <!-- BEGIN GENERATED: responses-quickstart -->
 ```rust
+//! OpenAI Responses with an explicitly configured service profile.
+//!
+//! Set `OPENAI_API_KEY` and `OPENAI_MODEL`, then run:
+//!
+//! ```sh
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example responses
+//! ```
+
 use std::{env, error::Error};
 
-use futures_util::StreamExt;
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
-use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
+use norte::{GenerationCapabilities, Modality, StreamingGranularity};
+
+#[path = "support/model.rs"]
+mod support;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -60,7 +78,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .wire(WIRE_RESPONSES)
         .base_url("https://api.openai.com/v1")
         .endpoint(Endpoint::Responses, "responses")
-        .endpoint(Endpoint::CountTokens, "responses/input_tokens")
         .auth(AuthScheme::bearer(env::var("OPENAI_API_KEY")?))
         .build()?;
     let model = OpenAiResponses::new(
@@ -70,21 +87,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
+            .streaming(StreamingGranularity::Delta)
             .build()?,
     )?;
-    let mut stream = model
-        .stream(ModelRequest::new(
-            model.reference().clone(),
-            vec![Message::user("Explain a prompt cache in one sentence.")],
-        ))
-        .await?;
-
-    while let Some(event) = stream.next().await {
-        if let StreamEvent::TextDelta { text, .. } = event? {
-            print!("{text}");
-        }
-    }
-    println!();
+    let _assembled = support::run(&model, "Explain a prompt cache in one sentence.").await?;
     Ok(())
 }
 ```
@@ -92,6 +98,186 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 See the [cookbook](examples/cookbook/README.md) for native embeddings,
 multimodal input and output, tools, and tests with a scripted model.
+
+The same Responses adapter can bind to a compatible service with its own
+provider identity, origin, credential and model. This second, compiled recipe
+uses the Responses wire with SubQ's service configuration:
+
+<!-- BEGIN GENERATED: subq-responses-quickstart -->
+```rust
+//! SubQ Responses continuation through the OpenAI Responses wire.
+//!
+//! Set `SUBQ_API_KEY` and `SUBQ_MODEL`, then run:
+//!
+//! ```sh
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example subq_responses
+//! ```
+//!
+//! The request leaves `store` false, but that alone is not a promise that the
+//! provider keeps no conversation resource. This recipe records each safe
+//! conversation id returned by the provider and deletes it after the turns.
+
+use std::{env, error::Error};
+
+use futures_util::StreamExt;
+use norte::http::{AuthScheme, Endpoint, HttpMethod, HttpRequest, ServiceBinding, VendorProfile};
+use norte::openai::{OpenAiResponses, ResponsesContinuation, ResponsesOptions, WIRE_RESPONSES};
+use norte::{
+    GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamAccumulator, StreamEvent,
+    StreamLimits,
+};
+
+const BASE_URL: &str = "https://api.subq.ai/v1";
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let profile = VendorProfile::builder()
+        .provider("subq")
+        .wire(WIRE_RESPONSES)
+        .base_url(BASE_URL)
+        .endpoint(Endpoint::Responses, "responses")
+        .auth(AuthScheme::bearer(env::var("SUBQ_API_KEY")?))
+        .build()?;
+    let model = OpenAiResponses::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(env::var("SUBQ_MODEL")?)?,
+        GenerationCapabilities::builder()
+            .input(Modality::Text)
+            .output(Modality::Text)
+            .build()?,
+    )?;
+
+    let mut conversations = Vec::new();
+    let first = run_turn(
+        &model,
+        "Remember the synthetic code word LILAC.",
+        None,
+        &mut conversations,
+    )
+    .await;
+    let second = match &first {
+        Ok(response_id) => {
+            run_turn(
+                &model,
+                "What was the synthetic code word? Reply with only the word.",
+                Some(response_id),
+                &mut conversations,
+            )
+            .await
+        }
+        Err(_) => Err("first Responses turn failed".into()),
+    };
+    let cleanup = delete_conversations(&model, &conversations).await;
+
+    let generation = match (first, second) {
+        (Ok(_), Ok(_)) => Ok(()),
+        (Err(error), _) => Err(error),
+        (_, Err(error)) => Err(error),
+    };
+    match (generation, cleanup) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(()), Err(_)) => Err("SubQ generation completed but conversation cleanup failed".into()),
+        (Err(_), Err(_)) => Err("SubQ generation and conversation cleanup failed".into()),
+    }
+}
+
+async fn run_turn(
+    model: &OpenAiResponses,
+    prompt: &str,
+    previous_response_id: Option<&str>,
+    conversations: &mut Vec<String>,
+) -> std::result::Result<String, Box<dyn Error>> {
+    let request = ModelRequest::new(model.reference().clone(), vec![Message::user(prompt)]);
+    let options = ResponsesOptions {
+        store: false,
+        continuation: previous_response_id.map(ResponsesContinuation::PreviousResponseId),
+        ..ResponsesOptions::default()
+    };
+    let mut stream = model.stream_with_options(request, options).await?;
+    let mut accumulator = StreamAccumulator::new(StreamLimits::default());
+    let mut response_id = None;
+    let mut unsafe_conversation_id = false;
+
+    while let Some(event) = stream.next().await {
+        let event = event?;
+        if let StreamEvent::ResponseMetadata {
+            provider_response_id,
+            provider_conversation_id,
+            ..
+        } = &event
+        {
+            if provider_response_id.is_some() {
+                response_id.clone_from(provider_response_id);
+            }
+            if let Some(id) = provider_conversation_id {
+                if safe_conversation_id(id) {
+                    if !conversations.iter().any(|seen| seen == id) {
+                        conversations.push(id.clone());
+                    }
+                } else {
+                    unsafe_conversation_id = true;
+                }
+            }
+        }
+        if let StreamEvent::TextDelta { text, .. } = &event {
+            print!("{text}");
+        }
+        match event {
+            StreamEvent::Continuity { index, fragment } => {
+                accumulator.merge_continuity(index, fragment, model.continuity())?;
+            }
+            other => {
+                accumulator.apply(other)?;
+            }
+        }
+    }
+
+    if unsafe_conversation_id {
+        return Err("provider returned a conversation id unsafe for cleanup routing".into());
+    }
+    let answer = accumulator.finish()?;
+    let finish_reason = answer
+        .finish_reason
+        .as_ref()
+        .ok_or("Responses stream ended without a Finish event")?;
+    println!(
+        "\nfinish reason: {finish_reason:?}; usage: {:?}; parts: {}",
+        answer.usage,
+        answer.parts.len()
+    );
+    let response_id = response_id.ok_or("provider omitted the response id needed to continue")?;
+    Ok(response_id)
+}
+
+fn safe_conversation_id(id: &str) -> bool {
+    id.starts_with("conv_")
+        && id.len() < 160
+        && id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+async fn delete_conversations(
+    model: &OpenAiResponses,
+    ids: &[String],
+) -> std::result::Result<(), Box<dyn Error>> {
+    for id in ids {
+        let path = format!("conversations/{id}");
+        let request = HttpRequest::on(model.profile(), HttpMethod::Delete, &path)?;
+        let response = model.transport().send(request).await?;
+        norte::http::ported::check_status(response).await?;
+    }
+    Ok(())
+}
+```
+<!-- END GENERATED: subq-responses-quickstart -->
+
+SubQ Messages is not shown as compatible: the candidate `/v1/messages` route
+returned HTTP 404 in the recorded account/origin probe. That observation does
+not establish that every possible Messages-compatible deployment is
+unsupported.
 
 ## Bind a wire and transport
 
@@ -104,10 +290,27 @@ The application owns credentials, model choice, conversation storage,
 authorization for tools, and scheduling. Norte owns request encoding, stream
 framing, response decoding, and the native operations exposed by its ports.
 
+The composition is `VendorProfile` → `ServiceBinding` → `ModelBinding` →
+operation adapter when an operation is model-bound. Service-scoped operations,
+such as provider Files or Batch control, use the service binding directly.
+Transport and authentication are configured at the service boundary and are
+shared by model bindings on that service.
+
 Enable `schema` for Schemars descriptions of public contracts and automatic
 typed tool declarations. Serde support and tool execution with an explicit
 JSON schema are available independently. See the
 [generated feature reference](norte/src/lib.rs) for adapters and integrations.
+
+## Optional service presets
+
+Presets are credential-free service descriptors. They report a provider and
+wire, base URL, relative routes, supported authentication requirements,
+public headers and typed protocol quirks. They do not provide credentials,
+model IDs, per-model capabilities, transport instances or an adapter. Inspect
+the descriptor before adding host authentication, then customize it through
+`VendorProfile::builder()` or reproduce the same fields manually. The main
+quickstart and cookbook recipes use manual configuration so those choices
+remain visible.
 
 ## Crates
 
@@ -124,7 +327,7 @@ JSON schema are available independently. See the
 | [`norte-gemini`](norte-gemini/) | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content. |
 | [`norte-bedrock`](norte-bedrock/) | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity. |
 | [`norte-mistral`](norte-mistral/) | Native file jobs, classification and moderation on Mistral-compatible wires. |
-| [`norte-voyage`](norte-voyage/) | Native file batches on Voyage-compatible wires. |
+| [`norte-voyage`](norte-voyage/) | Voyage-compatible reranking and native file batches. |
 | [`norte-systemone`](norte-systemone/) | System One decision snapshots over a host-configured HTTP wire. |
 | [`norte-stability`](norte-stability/) | Native Stability image generation and inpainting over Norte HTTP. |
 | [`norte-elevenlabs`](norte-elevenlabs/) | Native sound effects and music generation over Norte HTTP. |
@@ -137,6 +340,7 @@ JSON schema are available independently. See the
 ## Documentation
 
 - [Inference capability and runtime matrix](guide/src/reference/inference.md)
+- [Conversation continuity and provider state](guide/src/reference/continuity.md)
 - [Public API migration guide](guide/src/reference/public-api-migration.md)
 - [User guide](https://jeanvydes.github.io/Norte/)
 - [API reference](https://docs.rs/norte/)
@@ -145,9 +349,10 @@ JSON schema are available independently. See the
 - [Cookbook](examples/cookbook/README.md)
 - [Benchmarks](benchmarks/README.md)
 
-Run the workspace checks with `cargo fmt --all -- --check`,
-`cargo clippy --workspace --all-targets -- -D warnings`, and
-`cargo test --workspace`.
+Run the local workspace, cookbook and guide checks with `python3 scripts/check.py`.
+CI also checks the declared MSRV, stable and beta toolchains, generated-document
+freshness, browser and WASI targets, transport loopbacks, fuzzing and dependency
+security. Live provider checks remain separate and require credentials.
 
 ## License
 

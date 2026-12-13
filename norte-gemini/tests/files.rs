@@ -10,10 +10,13 @@ use norte_testing::files_server::{Answer, Server};
 
 use norte_gemini::files::GeminiFiles;
 
+#[path = "files/wire.rs"]
+mod wire;
+
 fn profile(base: &str) -> Result<VendorProfile> {
     VendorProfile::builder()
         .provider("google")
-        .wire("google.gemini")
+        .wire(norte_gemini::WIRE_FILES)
         .base_url(format!("{base}/v1beta"))
         .endpoint(Endpoint::Files, "files")
         .endpoint(Endpoint::Uploads, "upload/v1beta/files")
@@ -259,7 +262,7 @@ async fn a_profile_route_keeps_the_gemini_resource_name_in_one_segment() -> Resu
     let server = Server::start(vec![Answer::json(r#"{"name":"files/a/b"}"#)]);
     let profile = VendorProfile::builder()
         .provider("google")
-        .wire("google.gemini")
+        .wire(norte_gemini::WIRE_FILES)
         .base_url(format!("{}/v1beta", server.base))
         .endpoint(Endpoint::Files, "tenant/files")
         .endpoint(Endpoint::Uploads, "upload/v1beta/files")

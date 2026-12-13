@@ -86,6 +86,7 @@ async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> R
         .preset(openai_presets::responses()?)
         .auth(norte::http::AuthScheme::bearer("fixture"))
         .provider(model.provider.clone())
+        .wire(norte_openai::WIRE_FILES)
         .base_url(&files.base)
         .endpoint(norte::http::Endpoint::Files, "files")
         .build()?;

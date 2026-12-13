@@ -96,6 +96,7 @@ impl SystemOneDecision {
     /// # Errors
     /// Fails if the profile has no matching endpoint.
     pub fn new(binding: JsonBinding, limits: DecisionLimits) -> Result<Self> {
+        binding.check_wire_family(&[crate::WIRE_DECISIONS])?;
         binding.check(norte_http::Endpoint::Decision)?;
         if limits.questions == 0
             || limits.name_chars == 0

@@ -2,6 +2,26 @@
 
 Norte is a set of SDK ports and adapters, not the agent that uses them. The host selects models, supplies credentials and storage, authorizes tools, and controls execution. The [crate reference](reference/crates.md) is generated from Cargo metadata.
 
+## Service and operation composition
+
+For model-bound work, the host composes `VendorProfile` → `ServiceBinding` →
+`ModelBinding` → operation adapter. The profile supplies provider identity,
+wire family, origin, routes, typed quirks and authentication configuration;
+the service binding owns the validated profile and transport; the model
+binding adds the host-selected model identity. Files and job-control ports
+that only address a service use `ServiceBinding` directly.
+
+Provider identity does not select the codec. Before use, each native adapter
+checks that the profile's `WireFamily` matches the protocol its codec
+implements. An injected or reusable codec can explicitly accept multiple
+families through `supports_wire_family`; that declaration is the codec's
+compatibility contract. Compatible services can reuse a codec with their own
+provider identity, origin and routes. Capability declarations describe what
+the host allows for the selected model; they are not inferred from provider or
+model names and do not certify account entitlements. A genuinely different
+protocol is implemented through an injected port without adding a vendor-name
+dispatcher.
+
 ## Dependency boundaries
 
 - `norte-types` owns cross-cutting value types; `norte-core` owns model, tool, file, media and continuity contracts. Neither selects a provider or opens HTTP connections.

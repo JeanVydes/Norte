@@ -17,6 +17,17 @@ compatibility wrapper.
 The naming change is deliberately breaking. A source search should find no
 remaining public constructor or adapter setter from the removed column.
 
+## Profiles by wire family
+
+Build profiles for the codec and wire-family pairs your application uses. A
+shared host or origin does not imply a shared protocol: configure separate
+Chat, Files, Batch, Decisions, Moderation, Media and Realtime profiles when
+those endpoints use different wire families. Each profile carries the
+matching family and its own relative routes and authentication setup. Profiles
+may use the same base URL. A reusable codec can serve more than one family
+when its `supports_wire_family` contract explicitly permits them. Services
+that truly share one family, routes and transport can share a `ServiceBinding`.
+
 ## Profiles and service bindings
 
 Replace `VendorProfile::new(...)` and the profile fluent setters with one

@@ -20,19 +20,13 @@ operation. Authentication and response status handling run through Norte HTTP.
   It does not call structured generation, execute actions or choose policy thresholds.
 
 ```rust
-use norte_core::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question, QuestionKind};
-use norte_core::Result;
-use std::collections::BTreeMap;
+use norte::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question};
+use norte::Result;
 
-async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionOutcome> {
-    let response = model.decide(DecisionRequest {
-        state: Evidence::Text(text),
-        media: Vec::new(),
-        questions: BTreeMap::from([("readable".into(), Question {
-            instructions: "Is the writing legible?".into(),
-            kind: QuestionKind::Predicate { positive: None, negative: None },
-        })]),
-    }).await?;
+pub async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionOutcome> {
+    let request = DecisionRequest::new(Evidence::text(text))
+        .with_question("readable", Question::predicate("Is the writing legible?"))?;
+    let response = model.decide(request).await?;
     Ok(response.outcome)
 }
 ```

@@ -164,3 +164,40 @@ fn json_wires_decode_utf8_binary_and_reject_non_json_bytes() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn realtime_codecs_validate_wire_families_before_socket_open() -> Result<()> {
+    use norte::http::{VendorProfile, duplex::session::SocketProtocol};
+
+    let profile = |wire: &str| {
+        VendorProfile::builder()
+            .provider("host")
+            .wire(wire)
+            .base_url("https://example.test")
+            .build()
+    };
+    let openai = norte::openai::realtime::SessionEvents;
+    let gemini = norte::gemini::realtime::BidiContent;
+
+    assert!(
+        openai
+            .validate_profile(&profile(norte::openai::WIRE_REALTIME)?)
+            .is_ok()
+    );
+    assert!(
+        gemini
+            .validate_profile(&profile(norte::gemini::WIRE_REALTIME)?)
+            .is_ok()
+    );
+    assert!(
+        openai
+            .validate_profile(&profile(norte::gemini::WIRE_REALTIME)?)
+            .is_err()
+    );
+    assert!(
+        gemini
+            .validate_profile(&profile(norte::openai::WIRE_REALTIME)?)
+            .is_err()
+    );
+    Ok(())
+}

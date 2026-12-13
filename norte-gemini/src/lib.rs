@@ -34,6 +34,18 @@ pub const WIRE_GENERATE: &str = "google.gemini";
 /// Wire family name of the synchronous embeddings API.
 pub const WIRE_EMBEDDINGS: &str = "google.gemini.embeddings";
 
+/// Wire family name of the native Files API.
+pub const WIRE_FILES: &str = "google.gemini.files";
+
+/// Wire family name of Gemini's bounded Decisions surface.
+pub const WIRE_DECISIONS: &str = "gemini.decisions";
+
+/// Wire family name of the Gemini Live bidirectional API.
+pub const WIRE_REALTIME: &str = "google.gemini.realtime";
+
+/// Wire family name of the Cloud Veo long-running video API.
+pub const WIRE_CLOUD_VEO: &str = "google.cloud-veo";
+
 /// Builds a capability descriptor from host-supplied `JSON`.
 ///
 /// # Errors

@@ -3,7 +3,7 @@ use crate::{HttpRequest, duplex::SocketMessage};
 use norte_core::realtime::{
     LiveOutput, RealtimeCommand as Cmd, RealtimeConfig, RealtimeFrame, TurnDetection,
 };
-use norte_core::{Error, ModelRef, Result, ToolKind, ToolSpec};
+use norte_core::{Error, ModelRef, Result, ToolKind, ToolSpec, WireFamily};
 mod fields;
 pub use fields::reported_tokens;
 /// Which provider acknowledgement gates the next bidirectional session transition.
@@ -16,6 +16,12 @@ pub enum HandshakeStage {
 }
 /// Structural behavior of one native bidirectional wire. No provider identifiers select this.
 pub trait SocketProtocol: Send + Sync {
+    /// Whether this codec implements the profile's declared wire family.
+    /// Custom codecs may accept host-defined families; built-in codecs name
+    /// the families they encode.
+    fn supports_wire_family(&self, _: &WireFamily) -> bool {
+        true
+    }
     /// Whether this wire supports the host's deviation. A third-party codec can
     /// store the interpreted configuration when the host constructs the codec.
     fn supports_quirk(&self, _: &crate::Quirk) -> bool {
@@ -27,6 +33,12 @@ pub trait SocketProtocol: Send + Sync {
     /// # Errors
     /// Rejects unsupported or contradictory quirks before network I/O.
     fn validate_profile(&self, profile: &crate::VendorProfile) -> Result<()> {
+        if !self.supports_wire_family(profile.wire()) {
+            return Err(Error::InvalidInput(format!(
+                "realtime codec does not support wire family `{}`",
+                profile.wire()
+            )));
+        }
         profile.validate_quirks(|q| self.supports_quirk(q))
     }
     /// Optionally bind protocol-specific query parameters before canonical preparation.

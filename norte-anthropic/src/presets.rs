@@ -12,7 +12,7 @@ use norte_http::{
     vendor::{PresetRoute, WirePreset},
 };
 
-use crate::WIRE_MESSAGES;
+use crate::{WIRE_FILES, WIRE_MESSAGES};
 
 /// Provider id of `Anthropic`.
 const ANTHROPIC_PROVIDER: &str = "anthropic";
@@ -48,7 +48,7 @@ pub fn messages() -> Result<WirePreset<'static>> {
 /// # Errors
 /// Returns an error if the built-in surface is invalid.
 pub fn files() -> Result<WirePreset<'static>> {
-    service_preset("anthropic.files", FILES)
+    service_preset(WIRE_FILES, FILES)
 }
 
 /// Native Messages and Batch routes required by the Messages batch adapter.

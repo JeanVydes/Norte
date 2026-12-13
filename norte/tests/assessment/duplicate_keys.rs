@@ -61,9 +61,23 @@ async fn named_maps_reject_repeated_question_names_labels_and_level_indices() ->
         }))
     };
     let server = Server::start(responses().chain(responses()).collect());
-    let binding = |route| support::bind(&server, Endpoint::Decision, route, 4096);
-    let gemini = GeminiDecision::new(binding("decisions")?)?;
-    let systemone = SystemOneDecision::new(binding("systemone")?, support::decision_limits())?;
+    let gemini = GeminiDecision::new(support::bind_wire(
+        &server,
+        Endpoint::Decision,
+        "decisions",
+        4096,
+        norte_gemini::WIRE_DECISIONS,
+    )?)?;
+    let systemone = SystemOneDecision::new(
+        support::bind_wire(
+            &server,
+            Endpoint::Decision,
+            "systemone",
+            4096,
+            norte_systemone::WIRE_DECISIONS,
+        )?,
+        support::decision_limits(),
+    )?;
     for model in [&gemini as &dyn DecisionModel, &systemone] {
         assert!(
             matches!(model.decide(request()).await?.outcome, DecisionOutcome::Answers(answers) if answers.len() == 2)

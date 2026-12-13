@@ -10,6 +10,25 @@ use norte_stability::{StabilityImages, presets};
 use norte_testing::files_server::{Answer, Server};
 use std::sync::Arc;
 
+#[test]
+fn image_adapter_rejects_another_wire_before_http() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("host")
+        .wire("elevenlabs.audio")
+        .base_url(&server.base)
+        .endpoint(norte_http::Endpoint::ImageGeneration, "generate")
+        .endpoint(norte_http::Endpoint::ImageEditing, "inpaint")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "deployment".parse()?);
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model)?;
+    assert!(StabilityImages::new(binding).is_err());
+    assert!(server.recorded().is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn generation_and_white_mask_inpainting_preserve_seeds_and_filter_results() -> Result<()> {
     let png = b"\x89PNG\r\n\x1a\n";

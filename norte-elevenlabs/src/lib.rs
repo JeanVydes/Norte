@@ -4,6 +4,9 @@
 //! [music composition](https://elevenlabs.io/docs/api-reference/music/compose) uses milliseconds and instrumental conditioning.
 //! The client neither constructs composition plans nor performs background polling.
 #![forbid(unsafe_code)]
+/// Wire family name of native `ElevenLabs` sound and music generation.
+pub const WIRE_AUDIO: &str = "elevenlabs.audio";
+
 use norte_core::{
     Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result, Usage,
     audio_inference::{
@@ -46,7 +49,7 @@ pub mod presets {
         ];
         Ok(WirePreset::new(
             "elevenlabs".parse()?,
-            "elevenlabs.audio".parse()?,
+            crate::WIRE_AUDIO.parse()?,
             "https://api.elevenlabs.io/v1",
             ROUTES,
         )?
@@ -65,8 +68,9 @@ impl ElevenLabsAudio {
     /// Bind a host-controlled profile and transport without contacting the service.
     ///
     /// # Errors
-    /// Returns an error if the profile declares a quirk this adapter cannot honor.
+    /// Returns an error if the profile declares another wire family or a quirk this adapter cannot honor.
     pub fn new(binding: ModelBinding) -> Result<Self> {
+        binding.profile().validate_wire_family(&[WIRE_AUDIO])?;
         binding.profile().validate_quirks(|_| false)?;
         Ok(Self { binding })
     }

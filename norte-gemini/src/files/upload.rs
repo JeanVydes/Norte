@@ -49,6 +49,7 @@ impl UploadProtocol {
         transport: &dyn HttpTransport,
         request: FileUploadRequest,
     ) -> Result<(Self, FileSource)> {
+        profile.validate_wire_family(&[crate::WIRE_FILES])?;
         if request.purpose.is_some() || request.expiration.is_some() {
             return Err(Error::Unsupported {
                 what: "a custom purpose or expiration on a gemini file".to_owned(),
@@ -158,7 +159,7 @@ mod tests {
     fn profile() -> VendorProfile {
         VendorProfile::builder()
             .provider("google")
-            .wire("google.gemini")
+            .wire(crate::WIRE_FILES)
             .base_url("https://generativelanguage.googleapis.com/v1beta")
             .endpoint(Endpoint::Uploads, "upload/v1beta/files")
             .build()

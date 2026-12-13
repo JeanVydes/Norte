@@ -1,5 +1,8 @@
 //! Named presets for native and compatible service surfaces.
-use crate::{WIRE_CHAT, WIRE_EMBEDDINGS, WIRE_RESPONSES, endpoints};
+use crate::{
+    WIRE_BATCH, WIRE_CHAT, WIRE_DECISIONS, WIRE_EMBEDDINGS, WIRE_FILES, WIRE_MEDIA,
+    WIRE_MODERATION, WIRE_REALTIME, WIRE_RESPONSES, endpoints,
+};
 use norte_core::{ProviderId, Result, WireFamily, operation::InferenceOperation as Op};
 use norte_http::{
     AuthRequirement, Endpoint,
@@ -71,13 +74,13 @@ pub(super) const CHAT_SURFACE: Surface = Surface(WIRE_CHAT, &[CHAT, MODELS]);
 pub(super) const RESPONSES_SURFACE: Surface = Surface(WIRE_RESPONSES, &[RESPONSES, COUNT, MODELS]);
 pub(super) const EMBEDDINGS_SURFACE: Surface = Surface(WIRE_EMBEDDINGS, &[EMBEDDING, MODELS]);
 
-const BATCH_SURFACE: Surface = Surface("openai.batch", &[BATCH]);
-const FILES_SURFACE: Surface = Surface("openai.files", &[FILES, UPLOADS]);
-const REALTIME_SURFACE: Surface = Surface("openai.realtime", &[REALTIME]);
-const DECISION_SURFACE: Surface = Surface("openai.decisions", &[DECISION]);
-const MODERATION_SURFACE: Surface = Surface("openai.moderations", &[MODERATION]);
+const BATCH_SURFACE: Surface = Surface(WIRE_BATCH, &[BATCH]);
+const FILES_SURFACE: Surface = Surface(WIRE_FILES, &[FILES, UPLOADS]);
+const REALTIME_SURFACE: Surface = Surface(WIRE_REALTIME, &[REALTIME]);
+const DECISION_SURFACE: Surface = Surface(WIRE_DECISIONS, &[DECISION]);
+const MODERATION_SURFACE: Surface = Surface(WIRE_MODERATION, &[MODERATION]);
 const MEDIA_SURFACE: Surface = Surface(
-    "openai.media",
+    WIRE_MEDIA,
     &[
         GENERATED_IMAGE,
         EDITED_IMAGE,

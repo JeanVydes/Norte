@@ -28,6 +28,7 @@ impl MistralClassifier {
     /// # Errors
     /// Returns a capability error when the profile has no classification route.
     pub fn new(binding: JsonBinding) -> Result<Self> {
+        binding.check_wire_family(&[crate::WIRE_CLASSIFICATION])?;
         binding
             .check(Endpoint::Classification)
             .or_else(|_| binding.check(Endpoint::ChatClassification))?;

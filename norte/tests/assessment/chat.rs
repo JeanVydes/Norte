@@ -30,18 +30,20 @@ async fn distinct_chat_envelopes_preserve_roles_and_visual_evidence() -> Result<
             ))],
         ),
     ]];
-    let c = MistralClassifier::new(support::bind(
+    let c = MistralClassifier::new(support::bind_wire(
         &s,
         Endpoint::ChatClassification,
         "chat/classifications",
         2048,
+        norte_mistral::WIRE_CLASSIFICATION,
     )?)?;
     c.classify(ClassificationInput::Chats(&chats)).await?;
-    let m = ChatModerator::new(support::bind(
+    let m = ChatModerator::new(support::bind_wire(
         &s,
         Endpoint::ChatModeration,
         "chat/moderations",
         2048,
+        norte_mistral::WIRE_MODERATION,
     )?)?;
     m.moderate(ModerationInput::Chats(chats)).await?;
     let recorded = s.recorded();
@@ -62,13 +64,19 @@ async fn image_and_sample_policies_reject_before_an_http_request() -> Result<()>
     use norte_core::{Error, moderation::ModerationPart};
     use norte_openai::moderation::OpenAiModerator;
     let s = Server::start(vec![]);
-    let moderator =
-        OpenAiModerator::new(support::bind(&s, Endpoint::Moderation, "moderate", 256)?)?;
-    let classifier = MistralClassifier::new(support::bind(
+    let moderator = OpenAiModerator::new(support::bind_wire(
+        &s,
+        Endpoint::Moderation,
+        "moderate",
+        256,
+        norte_openai::WIRE_MODERATION,
+    )?)?;
+    let classifier = MistralClassifier::new(support::bind_wire(
         &s,
         Endpoint::Classification,
         "classify",
         256,
+        norte_mistral::WIRE_CLASSIFICATION,
     )?)?;
     assert!(matches!(
         moderator.moderate(ModerationInput::Texts(vec![])).await,

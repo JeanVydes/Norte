@@ -13,6 +13,28 @@ use norte_core::{
 };
 use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
+
+#[tokio::test]
+async fn batch_rejects_another_wire_before_http() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("bedrock")
+        .wire(norte_bedrock::WIRE_CONVERSE)
+        .base_url(&server.base)
+        .endpoint(norte_http::Endpoint::BatchJobs, "jobs")
+        .endpoint(norte_http::Endpoint::BatchList, "jobs")
+        .build()?;
+    let service = ServiceBinding::builder(profile).build()?;
+    assert!(BedrockBatch::try_new(service.clone(), None).is_err());
+    assert!(
+        BedrockBatch::new(service, None)
+            .list(None, 5)
+            .await
+            .is_err()
+    );
+    assert!(server.recorded().is_empty());
+    Ok(())
+}
 #[tokio::test]
 async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Result<()> {
     let id = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/abcdefghijkl";

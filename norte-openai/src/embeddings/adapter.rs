@@ -39,7 +39,7 @@ impl OpenAiEmbeddings {
     /// # Errors
     /// Rejects a foreign wire family or profile quirk this codec cannot apply.
     pub fn new(binding: ModelBinding, capabilities: EmbeddingCapabilities) -> Result<Self> {
-        if binding.profile().wire().as_str() != WIRE_EMBEDDINGS {
+        if !binding.profile().wire().matches_any(&[WIRE_EMBEDDINGS]) {
             return Err(Error::InvalidInput(format!(
                 "openai embeddings requires wire {WIRE_EMBEDDINGS}, received {}",
                 binding.profile().wire()

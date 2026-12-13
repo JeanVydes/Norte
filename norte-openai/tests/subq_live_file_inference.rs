@@ -11,7 +11,7 @@ use norte_core::{
 };
 use norte_http::{HttpClient, ServiceBinding};
 use norte_openai::files::OpenAiFiles;
-use norte_openai::{OpenAiResponses, ResponsesOptions, WIRE_CHAT, WIRE_RESPONSES};
+use norte_openai::{OpenAiResponses, ResponsesOptions, WIRE_FILES, WIRE_RESPONSES};
 
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
@@ -24,7 +24,7 @@ const DOCUMENT: &[u8] = b"Norte SDK synthetic document.\nDOCUMENT_FACT=teal-731\
 #[ignore = "authorized SubQ file inference; uploads and deletes one synthetic file"]
 async fn subq_uploaded_text_file_is_used_as_responses_inference_input() -> Result<(), Box<dyn Error>>
 {
-    let files_profile = subq_profile(WIRE_CHAT)?;
+    let files_profile = subq_profile(WIRE_FILES)?;
     let files = OpenAiFiles::new(ServiceBinding::builder(files_profile).build()?)?;
     let uploaded = files
         .upload(

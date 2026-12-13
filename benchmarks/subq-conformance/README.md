@@ -131,6 +131,17 @@ was not asserted.
 
 ## Scope and remaining verification
 
+The PR #8 follow-up ran one synthetic Chat stream against SubQ on SDK revision
+`7b23bde`. The adapter assembled `BLUE`, reported `Stop`, and preserved the
+provider's reported usage of 108 input and 21 output tokens. Reproduce with
+`SUBQ_API_KEY` set in the process environment:
+
+```sh
+cargo test -p norte-openai --test subq_live subq_chat_stream_matches_native_text_usage_and_finish -- --ignored --exact --nocapture
+```
+
+See the [sanitized PR #8 result](results/pr8-chat-2026-12-13.jsonl).
+
 These observations are a point-in-time check of one authorized account and
 two pinned model IDs, not a service certification. Model aliases, broader
 account limits, error families beyond the probes above, additional multimodal

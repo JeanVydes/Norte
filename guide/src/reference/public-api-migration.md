@@ -93,6 +93,16 @@ model take `ServiceBinding` (for example OpenAI Files, OpenAI Batch and
 Anthropic/Gemini Files). WebSocket `SocketConnector` takes a `ModelBinding`.
 Ranking takes a `ModelBinding`, a protocol codec and `RankLimits`.
 
+### Batch construction
+
+Prefer `OpenAiBatch::try_new` or `BedrockBatch::try_new` when assembling host
+bindings. Both check the wire family at construction. OpenAI also checks the
+`BatchJobs` collection route there. Bedrock checks the route for the specific
+operation when invoked (`BatchSubmit`, `BatchList`, or `BatchJobs`). The
+infallible `new` constructors preserve source compatibility and defer
+validation. Submission, listing, retrieval, and cancellation on either adapter
+validate the family and the route they use before transport I/O.
+
 ## Capabilities and presets
 
 `norte_core::Capabilities` no longer exists. Use `GenerationCapabilities` for
@@ -119,6 +129,15 @@ constraints is validated on deserialization. Schemars support remains behind
 the existing `schema` feature; it is not a required dependency.
 
 ## Downstream impact
+
+| Responsibility | Consumer API |
+| --- | --- |
+| Compose services and models | Build a `VendorProfile`, inject a shared `Arc<dyn HttpTransport>` through `ServiceBinding::builder(...).transport(...)`, and call `bind_model` for model-scoped operations. Reuse the same transport across compatible service profiles. |
+| Declare capabilities and execute | Give each adapter its operation-specific capability descriptor. Use `Model` and `ModelRequest` for generation, and consume `StreamEvent` or assemble it with `StreamAccumulator`. Use the matching core operation trait for other operations. |
+| Apply policy and tools | Compose `Layer` implementations with `LayerStack`. The host invokes its tools with `ToolContext`, correlates results by tool-call ID, and controls authorization, cancellation, and iteration limits. |
+| Manage provider resources | Use `ProviderFiles`, `NativeBatch`, and `BatchControl`. Persist `ProviderFileRef` or `JobRef` together with the host's service configuration key and resource scope. Restore the matching account, collection, routes and adapter with fresh credentials. Store a reference to credentials in host configuration. |
+| Preserve continuity | Persist a `ContinuityToken` with its wire, model, and service context. Store provider response and conversation IDs separately, and use `ResponsesOptions` when the service supports continuation by ID. Keep host history, `SessionId` correlation, and any `SESSION_EXTENSION` prompt cache value separate. |
+| Export telemetry | Supply the host's providers and instruments through `Telemetry`; use `OtelLayer` for operation observations and `OtelTransport` for HTTP observations. Keep exporter flush and shutdown under host control. |
 
 This is a breaking Norte SDK change. Downstream integrations should update
 their imports and constructors in one change, supply credentials through their

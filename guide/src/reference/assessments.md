@@ -33,6 +33,18 @@ pub async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionO
 
 ## Protocol boundaries
 
+### Decisions route evidence
+
+| Preset | Provider evidence | Norte evidence |
+| --- | --- | --- |
+| `norte_openai::presets::decision()` | The [OpenAI API reference](https://developers.openai.com/api/reference/resources/decisions/methods/create) documents `POST https://api.openai.com/v1/decisions` with bearer authentication. | The codec has local wire fixtures. Access for a specific project or model requires separate verification. |
+| `norte_gemini::presets::decision()` | The [Google Codelab](https://codelabs.developers.google.com/getting-started-with-gemini-decisions-api) selects `v1beta`. The official [Python Decisions client](https://github.com/googleapis/python-genai/blob/main/google/genai/_gaos/decisions.py) sends `POST /{api_version}/decisions`, and its [Developer API client](https://github.com/googleapis/python-genai/blob/main/google/genai/_api_client.py) configures `generativelanguage.googleapis.com` and `x-goog-api-key`. | The codec has local wire fixtures. Access for a specific project or model requires separate verification. |
+
+The presets describe routes and authentication requirements. Choose a model
+and declare its supported inputs and limits using evidence for your deployment.
+
+### Wire behavior
+
 The [Mistral classifier specification](https://docs.mistral.ai/api/endpoint/classifiers)
 defines different request envelopes for native raw-text and chat endpoints.
 Chat assessments preserve system/user/assistant roles, plain text and user

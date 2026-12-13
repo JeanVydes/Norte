@@ -1,0 +1,1 @@
+{"sdk_revision":"7b23bde3ea39b557936b638750541dd2dd536b2b","case":"subq_chat_stream_matches_native_text_usage_and_finish","origin":"api.subq.ai","path":"/v1/chat/completions","wire":"openai.chat","model":"subq-savant-1.4","synthetic_answer":"BLUE","finish":"Stop","usage":{"input_tokens":108,"output_tokens":21,"total_tokens":129}}

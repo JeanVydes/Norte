@@ -2,14 +2,19 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use futures_util::StreamExt;
-use norte_anthropic::{AnthropicMessages, WIRE_MESSAGES};
+use norte::{
+    anthropic::{AnthropicMessages, WIRE_MESSAGES},
+    http::{AuthScheme, Endpoint, GenerationWire, ServiceBinding, SseDecoder, VendorProfile},
+    openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, presets::responses},
+    testing::{
+        files_server::{Answer, Server},
+        text_capabilities,
+    },
+};
 use norte_core::{
     FinishReason, GenerationCapabilities, Message, Model, ModelRef, ModelRequest,
     ProviderErrorKind, Result, StreamEvent,
 };
-use norte_http::{AuthScheme, Endpoint, GenerationWire, ServiceBinding, SseDecoder, VendorProfile};
-use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, presets::responses};
-use norte_testing::files_server::{Answer, Server};
 use serde::Serialize;
 use std::{error::Error, time::Duration};
 
@@ -65,7 +70,7 @@ async fn check_wire<'a, M, F>(
 ) -> std::result::Result<Vec<PassedCase<'a>>, Box<dyn Error>>
 where
     M: GenerationWire + Model,
-    F: Fn(norte_http::ModelBinding, GenerationCapabilities) -> Result<M>,
+    F: Fn(norte::http::ModelBinding, GenerationCapabilities) -> Result<M>,
 {
     let mut passed = Vec::new();
     for ending in [Ending::NativeStop, Ending::EofBeforeStop] {
@@ -115,10 +120,7 @@ where
                 .endpoint(Endpoint::Inference, route)
                 .build()?;
             let service = ServiceBinding::builder(profile).build()?;
-            let adapter = build(
-                service.bind_reference(model)?,
-                norte_testing::text_capabilities(),
-            )?;
+            let adapter = build(service.bind_reference(model)?, text_capabilities())?;
             tokio::time::timeout(Duration::from_secs(5), assert_contract(&adapter, ending))
                 .await??;
             assert_eq!(peer.one().path(), format!("/{route}"));

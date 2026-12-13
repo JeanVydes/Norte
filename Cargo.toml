@@ -23,7 +23,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.2"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -32,23 +32,23 @@ homepage = "https://jeanvydes.github.io/Norte/"
 authors = ["Jean Vides <j@vyde.dev>"]
 
 [workspace.dependencies]
-norte-macros = { path = "norte-macros", version = "0.0.2" }
-norte-core = { path = "norte-core", version = "0.0.2" }
-norte-types = { path = "norte-types", version = "0.0.2" }
-norte-http = { path = "norte-http", version = "0.0.2" }
-norte-anthropic = { path = "norte-anthropic", version = "0.0.2" }
-norte-openai = { path = "norte-openai", version = "0.0.2" }
-norte-gemini = { path = "norte-gemini", version = "0.0.2" }
-norte-elevenlabs = { path = "norte-elevenlabs", version = "0.0.2" }
-norte-stability = { path = "norte-stability", version = "0.0.2" }
-norte-mistral = { path = "norte-mistral", version = "0.0.2" }
-norte-voyage = { path = "norte-voyage", version = "0.0.2" }
-norte-systemone = { path = "norte-systemone", version = "0.0.2" }
-norte-bedrock = { path = "norte-bedrock", version = "0.0.2" }
-norte-otel = { path = "norte-otel", version = "0.0.2" }
-norte-tools = { path = "norte-tools", version = "0.0.2" }
-norte-testing = { path = "norte-testing", version = "0.0.2" }
-norte-mcp = { path = "norte-mcp", version = "0.0.2" }
+norte-macros = { path = "norte-macros", version = "0.1.0" }
+norte-core = { path = "norte-core", version = "0.1.0" }
+norte-types = { path = "norte-types", version = "0.1.0" }
+norte-http = { path = "norte-http", version = "0.1.0" }
+norte-anthropic = { path = "norte-anthropic", version = "0.1.0" }
+norte-openai = { path = "norte-openai", version = "0.1.0" }
+norte-gemini = { path = "norte-gemini", version = "0.1.0" }
+norte-elevenlabs = { path = "norte-elevenlabs", version = "0.1.0" }
+norte-stability = { path = "norte-stability", version = "0.1.0" }
+norte-mistral = { path = "norte-mistral", version = "0.1.0" }
+norte-voyage = { path = "norte-voyage", version = "0.1.0" }
+norte-systemone = { path = "norte-systemone", version = "0.1.0" }
+norte-bedrock = { path = "norte-bedrock", version = "0.1.0" }
+norte-otel = { path = "norte-otel", version = "0.1.0" }
+norte-tools = { path = "norte-tools", version = "0.1.0" }
+norte-testing = { path = "norte-testing", version = "0.1.0" }
+norte-mcp = { path = "norte-mcp", version = "0.1.0" }
 
 tokio-tungstenite = "0.26"
 

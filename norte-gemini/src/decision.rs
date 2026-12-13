@@ -43,19 +43,19 @@ enum Source<'a> {
 }
 fn request<'a>(b: &JsonBinding, r: &'a DecisionRequest) -> Result<Snapshot<'a>> {
     norte_core::decision::validation::check_questions(b.byte_limit(), r, 1000)?;
-    let Evidence::Text(text) = &r.state else {
+    let Evidence::Text(text) = r.state() else {
         return Err(b.unsupported("structured decision evidence"));
     };
     b.bound(text.len())?;
     let mut total = text.len();
-    let input = if r.media.is_empty() {
+    let input = if r.media().is_empty() {
         Input::Text(text)
     } else {
         let mut content = Vec::new();
         if !text.is_empty() {
             content.push(Content::Text { text });
         }
-        for m in &r.media {
+        for m in r.media() {
             total = total
                 .saturating_add(m.inline_len())
                 .saturating_add(match &m.source {
@@ -93,7 +93,7 @@ fn request<'a>(b: &JsonBinding, r: &'a DecisionRequest) -> Result<Snapshot<'a>> 
         Input::Parts(content)
     };
     let mut questions = BTreeMap::new();
-    for (name, q) in &r.questions {
+    for (name, q) in r.questions() {
         if name.trim() != name || name.chars().any(char::is_control) {
             return Err(invalid("invalid question name"));
         }

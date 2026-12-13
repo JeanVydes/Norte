@@ -17,7 +17,7 @@ impl GeminiFiles {
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Codec("gemini files: the response carries no name".to_owned()))?;
         let mut metadata = FileMetadata::new(ProviderFileRef {
-            provider: self.profile.provider.clone(),
+            provider: self.service.profile().provider().clone(),
             id: id.to_owned(),
             inference_uri: string(file, "uri"),
             scope: self.scope.clone(),

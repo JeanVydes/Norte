@@ -40,7 +40,7 @@ use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, Run};
 use norte_core::stream::collect;
 use norte_core::{
-    Capabilities, ContinuityAdapter, Error as NorteError, FinishReason, Message, Model, ModelId,
+    GenerationCapabilities, ContinuityAdapter, Error as NorteError, FinishReason, Message, Model, ModelId,
     ModelRef, ModelRequest, ModelStream, ProviderError, ProviderErrorKind, ProviderId, StreamEvent,
 };
 use norte_http::is_transient;
@@ -109,7 +109,7 @@ impl Failure {
 /// A model that fails the first scripted turns and answers the rest.
 struct FlakyModel {
     reference: ModelRef,
-    capabilities: Capabilities,
+    capabilities: GenerationCapabilities,
     continuity: OpaqueContinuity,
     plan: Vec<Failure>,
     calls: AtomicU64,
@@ -160,7 +160,7 @@ impl Model for FlakyModel {
         &self.reference
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         &self.capabilities
     }
 

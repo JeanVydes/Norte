@@ -16,20 +16,16 @@ use std::error::Error;
 
 use base64::Engine as _;
 use futures_util::StreamExt;
-use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
+use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
 use norte::{
-    Capabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model,
+    GenerationCapabilities, MediaKind, MediaPart, MediaSource, Message, MimeType, Modality, Model,
     ModelRequest, Part, Role, StreamEvent, StreamingGranularity, TextPart, Usage,
 };
 
-/// The endpoint, model and key this recipe talks to, spelled out so the file
-/// can be copied and run without setting anything in the environment. A real
-/// host reads them from its own configuration; a placeholder key is what a
-/// recipe can ship, and the provider answers it with an authentication error.
+/// The endpoint and model are examples; the credential comes from the host environment.
 const MODEL: &str = "openai/gpt-6.2-sol";
 const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-const API_KEY: &str = "sk-or-REPLACE_ME";
 
 /// A 1×1 PNG: the smallest thing that is still a real image.
 const ONE_PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
@@ -38,18 +34,24 @@ const ONE_PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 async fn main() -> Result<(), Box<dyn Error>> {
     let bytes = base64::engine::general_purpose::STANDARD.decode(ONE_PIXEL_PNG)?;
 
+    let profile = VendorProfile::builder()
+        .provider("openrouter")
+        .wire(WIRE_CHAT)
+        .base_url(ENDPOINT)
+        .endpoint(Endpoint::Inference, "chat/completions")
+        .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
+        .build()?;
     let model = OpenAiChat::new(
-        format!("openrouter/{MODEL}").parse()?,
-        VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
-            .with_endpoints(norte::openai::presets::openai_chat_preset()?.endpoints())
-            .with_auth(AuthScheme::bearer(API_KEY)),
-        Capabilities::builder()
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(MODEL)?,
+        GenerationCapabilities::builder()
             // Both directions: this recipe sends an image and asks about it.
             .input(Modality::Text)
             .input(Modality::Image)
             .output(Modality::Text)
             .streaming(StreamingGranularity::Delta)
-            .build(),
+            .build()?,
     )?;
 
     // `Inline` keeps the bytes in the request. `Blob` would name a

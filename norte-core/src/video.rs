@@ -63,6 +63,33 @@ pub struct VideoRequest {
     pub destination: String,
 }
 
+impl VideoRequest {
+    /// Creates a video request with explicit condition and destination, using
+    /// provider-default rendering controls.
+    #[must_use]
+    pub fn new(
+        model: ModelRef,
+        prompt: impl Into<String>,
+        condition: VideoCondition,
+        destination: impl Into<String>,
+    ) -> Self {
+        Self {
+            model,
+            prompt: prompt.into(),
+            condition,
+            rendering: VideoRendering::default(),
+            destination: destination.into(),
+        }
+    }
+
+    /// Sets native rendering controls, which the selected wire validates.
+    #[must_use]
+    pub fn with_rendering(mut self, rendering: VideoRendering) -> Self {
+        self.rendering = rendering;
+        self
+    }
+}
+
 /// One provider snapshot, including filtered results even when no clip was returned.
 pub struct VideoSnapshot {
     /// Address for subsequent calls.

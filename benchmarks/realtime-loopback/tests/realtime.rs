@@ -6,7 +6,7 @@ use norte_core::{
     realtime::{LiveOutput, RealtimeCommand, RealtimeConnector, RealtimeEvent, RealtimeSession},
 };
 use norte_http::{
-    Endpoint, HttpMethod, HttpRequest, VendorProfile,
+    Endpoint, HttpMethod, HttpRequest, ServiceBinding, VendorProfile,
     duplex::{
         NativeSocket, SocketMessage,
         session::{SessionLimits, SocketConnector},
@@ -172,14 +172,19 @@ async fn realtime_session_rejects_an_oversized_server_message() -> Result<(), Te
 fn connector(base: &str, limits: SessionLimits) -> Result<SocketConnector, TestError> {
     let profile = profile(base)?;
     let model = ModelRef::new(profile.provider.clone(), "gpt-realtime-fixture".parse()?);
-    Ok(SocketConnector::new(SessionEvents, profile, model, limits))
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model)?;
+    Ok(SocketConnector::new(SessionEvents, binding, limits))
 }
 
 fn profile(base: &str) -> Result<VendorProfile, TestError> {
-    Ok(
-        VendorProfile::new("openai".parse()?, "openai.realtime".parse()?, base)?
-            .with_endpoint(Endpoint::Realtime, "v1/realtime"),
-    )
+    Ok(VendorProfile::builder()
+        .provider("openai")
+        .wire("openai.realtime")
+        .base_url(base)
+        .endpoint(Endpoint::Realtime, "v1/realtime")
+        .build()?)
 }
 
 async fn receive_text<S>(

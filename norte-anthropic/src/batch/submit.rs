@@ -4,7 +4,7 @@ use norte_core::{
     Error, Model, Result,
     batch::{BatchBody, BatchItem, BatchJob, PreparedRows},
 };
-use norte_http::{HttpMethod, HttpRequest, WireAdapter};
+use norte_http::{HttpMethod, HttpRequest};
 #[derive(serde::Serialize)]
 struct Row<B> {
     custom_id: String,

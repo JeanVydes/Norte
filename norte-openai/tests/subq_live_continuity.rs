@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use norte_core::{
     Message, Model, ModelRequest, Role, StreamAccumulator, StreamEvent, StreamLimits,
 };
-use norte_http::{HttpClient, HttpRequest, WireAdapter};
+use norte_http::{HttpClient, HttpRequest};
 use norte_openai::{
     OpenAiChat, OpenAiResponses, ResponsesContinuation, ResponsesOptions, WIRE_CHAT, WIRE_RESPONSES,
 };
@@ -19,7 +19,7 @@ use serde_json::Value;
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
 
-use subq_live_support::{reasoning_capabilities, subq_profile, subq_reference};
+use subq_live_support::{model_binding, reasoning_capabilities, subq_profile, subq_reference};
 
 #[path = "support/subq_continuity.rs"]
 mod continuity_support;
@@ -32,10 +32,12 @@ async fn subq_continuity_and_equivalent_growing_histories() -> Result<(), Box<dy
     let reference = subq_reference()?;
     let chat_profile = subq_profile(WIRE_CHAT)?;
     let responses_profile = subq_profile(WIRE_RESPONSES)?;
-    let chat = OpenAiChat::new(reference.clone(), chat_profile, reasoning_capabilities())?;
+    let chat = OpenAiChat::new(
+        model_binding(reference.clone(), chat_profile)?,
+        reasoning_capabilities(),
+    )?;
     let responses = OpenAiResponses::new(
-        reference.clone(),
-        responses_profile.clone(),
+        model_binding(reference.clone(), responses_profile.clone())?,
         reasoning_capabilities(),
     )?;
     let client = HttpClient::new()?;

@@ -13,8 +13,8 @@ use std::{
 };
 
 use futures_util::TryStreamExt;
-use norte_core::{Capabilities, Message, Model, ModelRef, ModelRequest, StreamEvent};
-use norte_http::{Endpoint, VendorProfile, WireAdapter};
+use norte_core::{GenerationCapabilities, Message, Model, ModelRequest, StreamEvent};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile, GenerationWire};
 use norte_openai::OpenAiResponses;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -84,14 +84,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let mut profile = VendorProfile::new(
-        "fixture".parse()?,
-        "openai.responses".parse()?,
-        &format!("http://{address}/v1"),
-    )?;
-    profile = profile.with_endpoint(Endpoint::Responses, "responses");
-    let reference = ModelRef::new(profile.provider.clone(), "loopback".parse()?);
-    let adapter = OpenAiResponses::new(reference, profile, Capabilities::default())?;
+    let profile = VendorProfile::builder()
+        .provider("fixture")
+        .wire("openai.responses")
+        .base_url(format!("http://{address}/v1"))
+        .endpoint(Endpoint::Responses, "responses")
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_model("loopback")?;
+    let adapter = OpenAiResponses::new(binding, GenerationCapabilities::default())?;
 
     println!(
         "messages request_bytes response_bytes encoder_allocations encoder_requested_bytes repeats median_us p95_us connections vmrss_kib vmhwm_kib"

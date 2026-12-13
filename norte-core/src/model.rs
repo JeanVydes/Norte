@@ -5,7 +5,7 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::capability::Capabilities;
+use crate::capability::GenerationCapabilities;
 use crate::domain::continuity::{ContinuityFragment, ContinuityToken, ReplayDecision};
 use crate::domain::message::Message;
 use crate::error::{Error, Result};

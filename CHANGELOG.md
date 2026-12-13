@@ -13,6 +13,14 @@ Draft. Not published.
 
 ### Changed
 
+- The public construction path is consolidated: build profiles with
+  `VendorProfile::builder()`, select transports in `ServiceBinding`, bind
+  provider-scoped model IDs with `bind_model`, and pass `ModelBinding` to
+  model-specific adapters. Presets are credential-free descriptors consumed
+  by the same profile builder. `Capabilities` is replaced by
+  `GenerationCapabilities`; operation declarations use
+  `OperationCapabilities`.
+
 - `ShellLimits::allow_indefinite` is on by default, so a `shell` request with
   `timeout_ms: 0` runs without a bound unless the host turns the flag off. The
   tool schema now says so, and a host that needs every call bounded can refuse
@@ -75,8 +83,8 @@ Draft. Not published.
   crate ships no model table: the host supplies the capabilities, the model
   reference and a profile. The streaming response is an AWS `EventStream`, a
   binary framing of headers and a JSON payload, not SSE, so `norte-http` now
-  decodes that framing as its own protocol and `WireAdapter` declares which
-  framing it decodes instead of naming SSE for every wire.
+  decodes that framing as its own protocol while generation codecs retain
+  operation-specific request and stream inspection hooks.
 - AWS Signature Version 4 in `norte-http`, as an authentication scheme a
   profile carries. It covers the method, path, query, headers and body hash, so
   every transport signs the request it is about to send, after the URL and the

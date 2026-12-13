@@ -146,12 +146,12 @@ impl HttpTransport for ScriptedTransport {
 ///
 /// Returns an error when the provider id, wire family or URL is invalid.
 pub fn profile() -> Result<norte_http::VendorProfile> {
-    Ok(norte_http::VendorProfile::new(
-        norte_core::ProviderId::new("acme")?,
-        norte_core::WireFamily::new("acme.wire")?,
-        "http://127.0.0.1:8080/v1",
-    )?
-    .with_endpoint(norte_http::Endpoint::Inference, "events"))
+    norte_http::VendorProfile::builder()
+        .provider(norte_core::ProviderId::new("acme")?)
+        .wire(norte_core::WireFamily::new("acme.wire")?)
+        .base_url("http://127.0.0.1:8080/v1")
+        .endpoint(norte_http::Endpoint::Inference, "events")
+        .build()
 }
 
 /// A request to the scripted profile.

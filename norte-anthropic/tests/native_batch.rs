@@ -1,14 +1,13 @@
 //! Scripted Messages batch requests, unordered item failures and native count.
-use norte_anthropic::{
-    batch::AnthropicBatch, messages::AnthropicMessages, presets::anthropic_batch_preset,
-};
+use norte_anthropic::{batch::AnthropicBatch, messages::AnthropicMessages, presets::batch};
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, Result,
+    GenerationCapabilities, GenerationSupport, Message, ModelRef, ModelRequest, Result,
+    SupportedParam,
     batch::{BatchItem, ItemId, ItemOutcome, NativeBatch},
     operation::JobPhase,
     token_count::TokenCounter,
 };
-use norte_http::WireAdapter;
+use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 
 #[derive(serde::Deserialize)]
@@ -29,13 +28,26 @@ struct Params {
 #[tokio::test]
 async fn inline_messages_and_result_identity_survive_a_failed_item() -> Result<()> {
     let server=Server::start(vec![Answer::json(r#"{"id":"msgbatch_test","processing_status":"ended","request_counts":{"processing":0,"succeeded":0,"errored":1,"canceled":0,"expired":0}}"#),Answer::bytes(br#"{"custom_id":"item1","result":{"type":"errored","error":{"type":"error","error":{"type":"invalid_request_error","message":"invalid"}}}}"#),Answer::json(r#"{"input_tokens":11}"#)]);
-    let mut profile = anthropic_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(norte_http::Endpoint::CountTokens, "messages/count_tokens");
-    profile = profile.with_endpoint(norte_http::Endpoint::BatchJobs, "custom/requests");
-    profile.base_url = server.base.parse().expect("loopback");
-    let model = ModelRef::new(profile.provider.clone(), "fixture".parse()?);
-    let messages = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
+    let profile = VendorProfile::builder()
+        .preset(batch()?)
+        .auth(AuthScheme::header("x-api-key", "fixture"))
+        .base_url(&server.base)
+        .endpoint(norte_http::Endpoint::CountTokens, "messages/count_tokens")
+        .endpoint(norte_http::Endpoint::BatchJobs, "custom/requests")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "fixture".parse()?);
+    let messages = AnthropicMessages::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model.clone())?,
+        GenerationCapabilities::builder()
+            .generation(
+                GenerationSupport::builder()
+                    .supported(SupportedParam::MaxOutputTokens)
+                    .build(),
+            )
+            .build()?,
+    )?;
     let port = AnthropicBatch::new(messages.clone(), None);
     let mut req = ModelRequest::new(model, vec![Message::user("hello")]);
     req.params.max_output_tokens = Some(193);
@@ -100,12 +112,19 @@ async fn completed_messages_share_replay_and_usage_across_buffered_and_streamed_
             .map(|v| Answer::bytes(v.as_bytes()))
             .collect(),
     );
-    let mut profile = anthropic_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(Endpoint::BatchJobs, "custom/jobs");
-    profile.base_url = server.base.parse().expect("loopback");
-    let reference = ModelRef::new(profile.provider.clone(), "host-model".parse()?);
-    let adapter = AnthropicMessages::new(reference.clone(), profile, Capabilities::default())?;
+    let profile = VendorProfile::builder()
+        .preset(batch()?)
+        .auth(AuthScheme::header("x-api-key", "fixture"))
+        .base_url(&server.base)
+        .endpoint(Endpoint::BatchJobs, "custom/jobs")
+        .build()?;
+    let reference = ModelRef::new(profile.provider().clone(), "host-model".parse()?);
+    let adapter = AnthropicMessages::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(reference.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let port = AnthropicBatch::new(adapter, None);
     let job = norte_core::operation::JobRef::new(
         norte_core::operation::InferenceOperation::Batch,

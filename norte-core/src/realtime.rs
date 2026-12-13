@@ -1,6 +1,7 @@
 //! Bidirectional inference ports; only the owner can receive events or close
 //! the session. Sending admits a bounded local command, not a remote promise.
 use crate::{Result, ToolSpec, Usage};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 mod audio;
@@ -77,7 +78,7 @@ pub enum RealtimeCommand {
         /// Mono PCM16 samples in little-endian byte order.
         pcm: Vec<u8>,
         /// Sample rate in Hz.
-        rate: u32,
+        rate: NonZeroU32,
     },
     /// Commit buffered input on a protocol that supports it.
     CommitAudio,

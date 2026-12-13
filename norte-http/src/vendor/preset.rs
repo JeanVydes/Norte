@@ -1,6 +1,6 @@
 //! Optional configuration for one wire surface. The host still chooses the adapter and model.
 use super::VendorProfile;
-use crate::{AuthRequirement, AuthScheme, Endpoint, Endpoints, Quirk, Quirks};
+use crate::{AuthRequirement, Endpoint, Endpoints, Quirk, Quirks};
 use norte_core::{Error, ProviderId, Result, WireFamily, operation::InferenceOperation};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
@@ -65,6 +65,7 @@ pub struct WirePreset<'a> {
     routes: &'a [PresetRoute<'a>],
     authentication: Vec<AuthRequirement>,
     default_headers: BTreeMap<String, String>,
+    declaration_error: Option<String>,
 }
 
 impl<'a> WirePreset<'a> {
@@ -79,29 +80,10 @@ impl<'a> WirePreset<'a> {
         routes: &'a [PresetRoute<'a>],
     ) -> Result<Self> {
         let url = VendorProfile::parse_base(base)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(Error::InvalidInput(
-                "preset requires an HTTP(S) service base without credentials, query or fragment"
-                    .into(),
-            ));
-        }
+        super::builder::validate_base_url(&url)?;
         let mut endpoints = BTreeSet::new();
         for route in routes {
-            if route.path.is_empty()
-                || route.path.starts_with('/')
-                || route.path.contains(['#', '\\'])
-                || route.path.contains("://")
-            {
-                return Err(Error::InvalidInput(
-                    "preset endpoint must be a nonempty relative resource".into(),
-                ));
-            }
+            super::builder::validate_relative_route(route.endpoint, route.path)?;
             if !endpoints.insert(route.endpoint) {
                 return Err(Error::InvalidInput(format!(
                     "duplicate preset endpoint {}",
@@ -117,19 +99,27 @@ impl<'a> WirePreset<'a> {
             quirks: Quirks::new(),
             authentication: Vec::new(),
             default_headers: BTreeMap::new(),
+            declaration_error: None,
         })
     }
 
     /// Declare a wire deviation using the same vocabulary as a host profile.
     #[must_use]
     pub fn with_quirk(mut self, quirk: Quirk) -> Self {
-        self.quirks.insert(quirk);
+        if !self.quirks.insert(quirk) || super::builder::has_duplicate_quirk_variant(&self.quirks) {
+            self.declaration_error = Some("duplicate preset quirk".into());
+        }
         self
     }
 
     /// Declare another authentication mechanism supported by this surface.
     #[must_use]
     pub fn with_auth_requirement(mut self, requirement: AuthRequirement) -> Self {
+        if self.authentication.contains(&requirement) {
+            self.declaration_error = Some("duplicate preset authentication requirement".into());
+        } else if let Err(error) = requirement.validate() {
+            self.declaration_error = Some(error.to_owned());
+        }
         self.authentication.push(requirement);
         self
     }
@@ -148,7 +138,15 @@ impl<'a> WirePreset<'a> {
         name: impl Into<String>,
         value: impl Into<String>,
     ) -> Self {
-        self.default_headers.insert(name.into(), value.into());
+        let name = name.into();
+        if self
+            .default_headers
+            .keys()
+            .any(|existing| existing.eq_ignore_ascii_case(&name))
+        {
+            self.declaration_error = Some("duplicate preset header name".into());
+        }
+        self.default_headers.insert(name, value.into());
         self
     }
 
@@ -156,26 +154,6 @@ impl<'a> WirePreset<'a> {
     #[must_use]
     pub fn default_headers(&self) -> &BTreeMap<String, String> {
         &self.default_headers
-    }
-
-    /// Bind a token using this surface's sole advertised token mechanism.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the preset requires a different credential or
-    /// declares multiple mechanisms that the caller must choose between.
-    pub fn profile_with_key(&self, key: impl Into<String>) -> Result<VendorProfile> {
-        let auth = match self.authentication() {
-            [AuthRequirement::Bearer] => AuthScheme::bearer(key),
-            [AuthRequirement::Header { name }] => AuthScheme::header(name.as_str(), key),
-            [AuthRequirement::Query { name }] => AuthScheme::query(name, key),
-            _ => {
-                return Err(Error::InvalidInput(
-                    "preset does not declare a single token mechanism".into(),
-                ));
-            }
-        };
-        Ok(self.profile(auth))
     }
 
     /// Which provider this optional configuration describes.
@@ -212,16 +190,21 @@ impl<'a> WirePreset<'a> {
             .collect()
     }
 
-    /// Materialize only this surface's routes, using credentials supplied by the host.
-    /// Use ordinary profile builders for deployment-specific overrides and extra headers.
-    #[must_use]
-    pub fn profile(&self, auth: AuthScheme) -> VendorProfile {
-        let mut profile =
-            VendorProfile::from_base(self.provider.clone(), self.wire.clone(), self.base.clone())
-                .with_endpoints(self.endpoints())
-                .with_auth(auth);
-        profile.headers.clone_from(&self.default_headers);
-        profile.quirks.clone_from(&self.quirks);
-        profile
+    pub(super) fn into_parts(self) -> super::WirePresetParts {
+        let endpoints: Endpoints = self
+            .routes
+            .iter()
+            .map(|route| (route.endpoint, route.path.to_owned()))
+            .collect();
+        super::WirePresetParts {
+            provider: self.provider,
+            wire: self.wire,
+            base_url: self.base,
+            endpoints,
+            quirks: self.quirks,
+            authentication: self.authentication,
+            headers: self.default_headers,
+            declaration_error: self.declaration_error,
+        }
     }
 }

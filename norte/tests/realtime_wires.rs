@@ -2,7 +2,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 use futures_util::{SinkExt, StreamExt};
 use norte::http::duplex::session::{SessionLimits, SocketConnector};
-use norte::http::{AuthScheme, Endpoint, VendorProfile};
+use norte::http::{AuthScheme, Endpoint, ModelBinding, ServiceBinding, VendorProfile};
 use norte::realtime::RealtimeConnector;
 use norte::{
     Error, ModelRef, Result,
@@ -23,14 +23,19 @@ async fn start(
 async fn fixture() -> Result<(TcpListener, VendorProfile, ModelRef)> {
     let server = TcpListener::bind("127.0.0.1:0").await?;
     let model = ModelRef::new("fixture".parse()?, "test".parse()?);
-    let profile = VendorProfile::new(
-        model.provider.clone(),
-        "fixture".parse()?,
-        &format!("http://{}", server.local_addr()?),
-    )?
-    .with_endpoint(Endpoint::Realtime, "live")
-    .with_auth(AuthScheme::bearer("local-fixture"));
+    let profile = VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire("fixture")
+        .base_url(format!("http://{}", server.local_addr()?))
+        .endpoint(Endpoint::Realtime, "live")
+        .auth(AuthScheme::bearer("local-fixture"))
+        .build()?;
     Ok((server, profile, model))
+}
+fn model_binding(profile: VendorProfile, model: ModelRef) -> Result<ModelBinding> {
+    ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model)
 }
 type Socket = WebSocketStream<TcpStream>;
 async fn send(s: &mut Socket, v: Value) -> Result<()> {
@@ -79,8 +84,7 @@ async fn openai_uses_a_real_duplex_session_and_wakes_retained_senders() -> Resul
     let mut session = start(
         &SocketConnector::new(
             norte::openai::realtime::SessionEvents,
-            profile.clone(),
-            model.clone(),
+            model_binding(profile.clone(), model.clone())?,
             SessionLimits::default(),
         ),
         &RealtimeConfig::new(LiveOutput::Text),
@@ -129,8 +133,7 @@ async fn audio_session_does_not_infer_openai_output_format() -> Result<()> {
     });
     let mut session = SocketConnector::new(
         norte::openai::realtime::SessionEvents,
-        profile,
-        model,
+        model_binding(profile, model)?,
         SessionLimits::default(),
     )
     .open(&RealtimeConfig::new(LiveOutput::Audio))
@@ -179,8 +182,7 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
     let mut session = start(
         &SocketConnector::new(
             norte::gemini::realtime::BidiContent,
-            profile.clone(),
-            model.clone(),
+            model_binding(profile.clone(), model.clone())?,
             SessionLimits::default(),
         ),
         &cfg,
@@ -189,7 +191,7 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
     let _ = session.receive().await?;
     session.sender().try_send(Cmd::Audio {
         pcm: vec![0, 1],
-        rate: 16000,
+        rate: std::num::NonZeroU32::new(16000).expect("nonzero sample rate"),
     })?;
     let frame = session.receive().await?.expect("turn");
     let chunks: Vec<_> = frame
@@ -253,8 +255,7 @@ async fn queue_overflow_is_reported_once_and_close_releases_all_handles() -> Res
     });
     let mut session = SocketConnector::new(
         norte::openai::realtime::SessionEvents,
-        profile.clone(),
-        model.clone(),
+        model_binding(profile.clone(), model.clone())?,
         SessionLimits::new(1024, 1, Duration::from_secs(2))?,
     )
     .open(&RealtimeConfig::new(LiveOutput::Text))

@@ -16,7 +16,8 @@ pub(super) struct Envelope {
 
 impl Envelope {
     pub(super) fn finish(self, r: &DecisionRequest) -> Result<DecisionResponse> {
-        let outcome = DecisionOutcome::Answers(typed(self.answers, &r.questions, Answer::resolve)?);
+        let outcome =
+            DecisionOutcome::Answers(typed(self.answers, r.questions(), Answer::resolve)?);
         Ok(DecisionResponse {
             outcome,
             model: Some(self.model),

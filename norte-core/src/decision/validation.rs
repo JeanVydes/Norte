@@ -24,7 +24,7 @@ pub enum EvidenceRef<'a> {
 /// # Errors
 /// Rejects oversized input, malformed JSON and scalar values offered as structured evidence.
 pub fn evidence(budget: usize, r: &DecisionRequest) -> Result<EvidenceRef<'_>> {
-    match &r.state {
+    match r.state() {
         Evidence::Text(text) => {
             bound(text.len(), budget)?;
             Ok(EvidenceRef::Text(text))
@@ -44,11 +44,11 @@ pub fn evidence(budget: usize, r: &DecisionRequest) -> Result<EvidenceRef<'_>> {
 /// # Errors
 /// Rejects excessive input bytes, empty names, or counts outside one through the supplied maximum.
 pub fn check_questions(budget: usize, r: &DecisionRequest, max: usize) -> Result<()> {
-    if !(1..=max).contains(&r.questions.len()) {
+    if !(1..=max).contains(&r.questions().len()) {
         return Err(invalid("decision question count outside native limits"));
     }
     let mut total = 0usize;
-    for (name, q) in &r.questions {
+    for (name, q) in r.questions() {
         if name.is_empty() {
             return Err(invalid("invalid question name"));
         }

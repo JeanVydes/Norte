@@ -5,9 +5,9 @@ use norte_core::{
     rerank::{RankDocument, RankInput, RankLimits, RerankRequest, Reranker},
 };
 use norte_http::ported::ranking::HttpReranker;
-use norte_http::{Endpoint, VendorProfile, transports::fetch::FetchTransport};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile, transports::fetch::FetchTransport};
 use norte_voyage::rerank::{Documents, IndexedRanking, Truncation};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::sync::Arc;
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
 let old;
@@ -33,37 +33,37 @@ extern "C" {
 async fn browser_executes_a_provider_blind_buffered_ranking_request() {
     let host = serve();
     let model: ModelRef = "fixture-origin/fixture".parse().expect("model");
-    let profile = VendorProfile::new(
-        model.provider.clone(),
-        "indexed".parse().expect("wire"),
-        &host,
-    )
-    .expect("origin")
-    .with_endpoint(Endpoint::Rerank, "rank-fixture");
+    let profile = VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire("indexed")
+        .base_url(&host)
+        .endpoint(Endpoint::Rerank, "rank-fixture")
+        .build()
+        .expect("origin");
+    let binding = ServiceBinding::builder(profile)
+        .transport(Arc::new(FetchTransport::new()))
+        .build()
+        .expect("service")
+        .bind_reference(model)
+        .expect("model binding");
     let port = HttpReranker::new(
-        model,
-        profile,
+        binding,
         IndexedRanking {
             truncation: Truncation::Unavailable,
             documents: Documents::Text,
         },
-        RankLimits {
-            documents: NonZeroUsize::MIN,
-            input_bytes: NonZeroUsize::new(128).expect("cap"),
-        },
-        Arc::new(FetchTransport::new()),
+        RankLimits::builder()
+            .documents(1)
+            .input_bytes(128)
+            .build()
+            .expect("limits"),
     )
     .expect("bind");
     let result = port
-        .rerank(RerankRequest {
-            query: RankInput::Text("green".into()),
-            documents: vec![RankDocument {
-                id: Some("original".into()),
-                content: RankInput::Text("tree".into()),
-            }],
-            top_k: None,
-            truncation: None,
-        })
+        .rerank(RerankRequest::new(
+            RankInput::text("green"),
+            vec![RankDocument::new(RankInput::text("tree")).with_id("original")],
+        ))
         .await;
     restore();
     let result = result.expect("Fetch");

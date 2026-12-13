@@ -46,7 +46,7 @@ use norte_bench_support::{
 };
 use norte_core::stream::collect;
 use norte_core::{
-    Capabilities, Digest, Message, Modality, Model, ModelRequest, StreamingGranularity, TurnOptions,
+    GenerationCapabilities, Digest, Message, Modality, Model, ModelRequest, StreamingGranularity, TurnOptions,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -254,7 +254,7 @@ async fn run_arm(
 ) -> Result<Arm, String> {
     let captured = new_capture();
     let adapter = route
-        .openai(text_capabilities())
+        .openai(text_capabilities().map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?;
     let model = RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
     let context_messages = context.len();
@@ -332,8 +332,8 @@ async fn run_arm(
     Ok(arm)
 }
 
-fn text_capabilities() -> Capabilities {
-    Capabilities::builder()
+fn text_capabilities() -> norte_core::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)

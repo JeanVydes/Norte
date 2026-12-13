@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use norte_core::{EmbeddingModel, EmbeddingRequest, Error, Result};
 use norte_http::port::{BodyStream, HttpHead, HttpRequest, HttpResponse, HttpTransport};
-use norte_http::{Endpoint, VendorProfile, WireAdapter};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile};
 use norte_openai::OpenAiEmbeddings;
 
 /// A transport that answers every request with the same recorded body.
@@ -40,30 +40,24 @@ impl HttpTransport for Recorded {
 }
 
 fn profile() -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
-        norte_core::ProviderId::new("acme")?,
-        norte_core::WireFamily::new("acme.embeddings")?,
-        "https://api.example.com/v1",
-    )?
-    .with_endpoint(Endpoint::Embedding, "embeddings"))
+    VendorProfile::builder()
+        .provider(norte_core::ProviderId::new("acme")?)
+        .wire(norte_core::WireFamily::new(norte_openai::WIRE_EMBEDDINGS)?)
+        .base_url("https://api.example.com/v1")
+        .endpoint(Endpoint::Embedding, "embeddings")
+        .build()
 }
 
 fn adapter(body: &'static str) -> Result<OpenAiEmbeddings> {
     let profile = profile()?;
-    let reference = norte_core::ModelRef::new(
-        profile.provider.clone(),
-        norte_core::ModelId::new("text-embedding-3-small")?,
-    );
     // A host declares what its model accepts; this one takes text.
-    let mut capabilities = norte_core::EmbeddingCapabilities::default();
-    capabilities.modalities.allow_input(
-        norte_core::Modality::Text,
-        norte_core::ModalityLimits::default(),
-    );
-    Ok(
-        <OpenAiEmbeddings as WireAdapter>::new(reference, profile, capabilities)?
-            .with_transport(Arc::new(Recorded(body))),
-    )
+    let capabilities = norte_core::EmbeddingCapabilities::builder()
+        .input(norte_core::Modality::Text)
+        .build()?;
+    let service = ServiceBinding::builder(profile)
+        .transport(Arc::new(Recorded(body)))
+        .build()?;
+    OpenAiEmbeddings::new(service.bind_model("text-embedding-3-small")?, capabilities)
 }
 
 #[tokio::test]

@@ -1,14 +1,14 @@
 //! The host separates independently routed collections even under one provider identity.
+use super::preset_profile;
 use norte::{
-    Capabilities, Error, ModelRef, Result,
-    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset},
+    Error, GenerationCapabilities, ModelRef, Result,
+    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets as anthropic_presets},
     batch::BatchControl,
-    http::{Endpoint, HttpClient, WireAdapter},
-    openai::{batch::OpenAiBatch, presets::openai_batch_preset},
+    http::{Endpoint, ServiceBinding},
+    openai::{batch::OpenAiBatch, presets as openai_presets},
     operation::{InferenceOperation, JobPhase, JobRef},
     testing::files_server::{Answer, Server},
 };
-use std::sync::Arc;
 
 async fn wrong_scope(control: &dyn BatchControl, reference: &JobRef) {
     assert!(matches!(
@@ -30,23 +30,35 @@ async fn collection_namespace_is_checked_before_lookup_or_cancellation() -> Resu
     let second = Server::start(vec![Answer::json(
         r#"{"id":"shared-id","processing_status":"ended","request_counts":{"processing":0,"succeeded":1,"errored":0,"canceled":0,"expired":0}}"#,
     )]);
-    let mut p = openai_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(Endpoint::BatchJobs, "first/assigned");
-    p.provider = model.provider.clone();
-    p.base_url = first.base.parse().expect("loopback");
+    let p = preset_profile(
+        openai_presets::batch()?,
+        &model,
+        &first.base,
+        norte::http::AuthScheme::bearer("fixture"),
+    )?
+    .into_builder()
+    .endpoint(Endpoint::BatchJobs, "first/assigned")
+    .build()?;
     let a = OpenAiBatch::new(
-        p,
-        Arc::new(HttpClient::new()?),
+        ServiceBinding::builder(p).build()?,
         Some("one-account/first-collection".into()),
     );
-    let mut p = anthropic_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(Endpoint::BatchJobs, "second/assigned");
-    p.provider = model.provider.clone();
-    p.base_url = second.base.parse().expect("loopback");
+    let p = preset_profile(
+        anthropic_presets::batch()?,
+        &model,
+        &second.base,
+        norte::http::AuthScheme::header("x-api-key", "fixture"),
+    )?
+    .into_builder()
+    .endpoint(Endpoint::BatchJobs, "second/assigned")
+    .build()?;
     let b = AnthropicBatch::new(
-        AnthropicMessages::new(model.clone(), p, Capabilities::default())?,
+        AnthropicMessages::new(
+            norte::http::ServiceBinding::builder(p)
+                .build()?
+                .bind_reference(model.clone())?,
+            GenerationCapabilities::default(),
+        )?,
         Some("one-account/second-collection".into()),
     );
     let key = |scope: &str| {

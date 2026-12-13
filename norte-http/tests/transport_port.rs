@@ -71,11 +71,11 @@ impl HttpTransport for Recorded {
 }
 
 fn profile() -> norte_core::Result<VendorProfile> {
-    VendorProfile::new(
-        norte_core::ProviderId::new("acme")?,
-        norte_core::WireFamily::new("acme.wire")?,
-        "https://api.example.com/v1",
-    )
+    VendorProfile::builder()
+        .provider(norte_core::ProviderId::new("acme")?)
+        .wire(norte_core::WireFamily::new("acme.wire")?)
+        .base_url("https://api.example.com/v1")
+        .build()
 }
 
 #[tokio::test]

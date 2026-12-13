@@ -2,11 +2,9 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte_anthropic::{AnthropicMessages, WIRE_MESSAGES};
-use norte_core::{
-    Capabilities, FinishReason, ModelRef, ProviderId, StreamEvent, Usage, WireFamily,
-};
+use norte_core::{GenerationCapabilities, FinishReason, ModelRef, StreamEvent, Usage};
 use norte_gemini::{GeminiGenerate, WIRE_GENERATE};
-use norte_http::{SseEvent, SseStream, VendorProfile, WireAdapter};
+use norte_http::{Endpoint, ServiceBinding, SseEvent, SseStream, VendorProfile, GenerationWire};
 use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, WIRE_RESPONSES};
 use serde::Serialize;
 
@@ -70,27 +68,38 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let mut failed = false;
     for (name, provider, family, base_url, model, events, decoder) in cases {
-        let reference = ModelRef::new(ProviderId::new(provider)?, model.parse()?);
-        let profile = VendorProfile::new(
-            reference.provider.clone(),
-            WireFamily::new(family)?,
-            base_url,
-        )?;
+        let (endpoint, route) = match decoder {
+            Decoder::Responses => (Endpoint::Responses, "responses"),
+            Decoder::Chat => (Endpoint::Inference, "chat/completions"),
+            Decoder::Anthropic => (Endpoint::Inference, "messages"),
+            Decoder::Gemini => (
+                Endpoint::Inference,
+                "models/{model}:streamGenerateContent?alt=sse",
+            ),
+        };
+        let profile = VendorProfile::builder()
+            .provider(provider)
+            .wire(family)
+            .base_url(base_url)
+            .endpoint(endpoint, route)
+            .build()?;
+        let binding = ServiceBinding::builder(profile).build()?.bind_model(model)?;
+        let reference = binding.reference().clone();
         let stream = match decoder {
             Decoder::Responses => {
-                let adapter = OpenAiResponses::new(reference, profile, Capabilities::default())?;
+                let adapter = OpenAiResponses::new(binding, GenerationCapabilities::default())?;
                 adapter.decode_stream(stream_of(events))
             }
             Decoder::Chat => {
-                let adapter = OpenAiChat::new(reference, profile, Capabilities::default())?;
+                let adapter = OpenAiChat::new(binding, GenerationCapabilities::default())?;
                 adapter.decode_stream(stream_of(events))
             }
             Decoder::Anthropic => {
-                let adapter = AnthropicMessages::new(reference, profile, Capabilities::default())?;
+                let adapter = AnthropicMessages::new(binding, GenerationCapabilities::default())?;
                 adapter.decode_stream(stream_of(events))
             }
             Decoder::Gemini => {
-                let adapter = GeminiGenerate::new(reference, profile, Capabilities::default())?;
+                let adapter = GeminiGenerate::new(binding, GenerationCapabilities::default())?;
                 adapter.decode_stream(stream_of(events))
             }
         };

@@ -51,13 +51,26 @@ mod tests {
     }
 
     #[test]
-    fn default_provider_builds_a_model_without_network_or_runtime() {
-        let capabilities = Capabilities::builder()
+    fn provider_preset_composes_through_public_builders() {
+        let capabilities = GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
-            .build();
-        let model = norte::presets::openai_responses("gpt-5", "sk-test", capabilities.clone())
-            .expect("a model");
+            .build()
+            .expect("valid capabilities");
+        let profile = norte::http::VendorProfile::builder()
+            .preset(norte::presets::openai::responses().expect("Responses preset"))
+            .auth(norte::http::AuthScheme::bearer("sk-test"))
+            .build()
+            .expect("profile");
+        let model = norte::openai::OpenAiResponses::new(
+            norte::http::ServiceBinding::builder(profile)
+                .build()
+                .expect("service")
+                .bind_model("gpt-5")
+                .expect("model binding"),
+            capabilities.clone(),
+        )
+        .expect("adapter");
         let model: &dyn Model = &model;
         assert_eq!(model.reference().to_string(), "openai/gpt-5");
         assert_eq!(model.capabilities(), &capabilities);

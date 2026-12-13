@@ -2,14 +2,28 @@
 //! configuration is bound once outside the application functions.
 #![cfg(not(target_arch = "wasm32"))]
 use norte::{
-    Capabilities, Message, ModelRef, ModelRequest, Result,
+    GenerationCapabilities, Message, ModelRef, ModelRequest, Result,
     batch::{BatchItem, BatchJob, ItemId, NativeBatch, bind_batch_input},
-    http::{HttpClient, WireAdapter},
-    image_inference::{ImageGenerator, ImagePrompt, ImageRendering},
+    http::{HttpClient, ServiceBinding},
+    image_inference::{ImageGenerator, ImagePrompt},
     testing::files_server::{Answer, Server},
     token_count::TokenCounter,
 };
-use std::{num::NonZeroU32, sync::Arc};
+use std::sync::Arc;
+
+fn preset_profile(
+    preset: norte::http::vendor::WirePreset<'_>,
+    model: &ModelRef,
+    base_url: &str,
+    auth: norte::http::AuthScheme,
+) -> Result<norte::http::VendorProfile> {
+    norte::http::VendorProfile::builder()
+        .preset(preset)
+        .provider(model.provider.clone())
+        .base_url(base_url)
+        .auth(auth)
+        .build()
+}
 async fn count_then_submit(
     count: &dyn TokenCounter,
     submit: &dyn NativeBatch<Input = Vec<BatchItem>>,
@@ -27,13 +41,7 @@ async fn count_then_submit(
 }
 async fn draw(port: &dyn ImageGenerator, model: &ModelRef) -> Result<usize> {
     let result = port
-        .generate_image(ImagePrompt {
-            model: model.clone(),
-            prompt: "a tree".into(),
-            size: None,
-            count: NonZeroU32::MIN,
-            rendering: ImageRendering::default(),
-        })
+        .generate_image(ImagePrompt::new(model.clone(), "a tree"))
         .await?;
     Ok(result.images.len())
 }
@@ -41,12 +49,12 @@ async fn draw(port: &dyn ImageGenerator, model: &ModelRef) -> Result<usize> {
 #[tokio::test]
 async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> Result<()> {
     use norte::anthropic::{
-        AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset,
+        AnthropicMessages, batch::AnthropicBatch, presets as anthropic_presets,
     };
     use norte::gemini::{
         GeminiGenerate,
         batch::{GeminiBatch, GeminiBatchInput, GeminiSubmission},
-        presets::gemini_batch_preset,
+        presets as gemini_presets,
     };
     let model: ModelRef = "arbitrary-deployment/selected".parse()?;
     let messages = Server::start(vec![
@@ -55,12 +63,17 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
             r#"{"id":"m1","processing_status":"in_progress","request_counts":{"processing":1,"succeeded":0,"errored":0,"canceled":0,"expired":0}}"#,
         ),
     ]);
-    let mut profile = anthropic_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(norte::http::Endpoint::CountTokens, "messages/count_tokens");
-    profile.provider = model.provider.clone();
-    profile.base_url = messages.base.parse().expect("local URL");
-    let m = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
+    let profile = preset_profile(
+        anthropic_presets::batch()?,
+        &model,
+        &messages.base,
+        norte::http::AuthScheme::header("x-api-key", "fixture"),
+    )?;
+    let service = norte::http::ServiceBinding::builder(profile).build()?;
+    let m = AnthropicMessages::new(
+        service.bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let (tokens, job) =
         count_then_submit(&m, &AnthropicBatch::new(m.clone(), None), &model).await?;
     assert_eq!((tokens, job.reference.id()), (7, "m1"));
@@ -68,15 +81,17 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
         Answer::json(r#"{"totalTokens":13}"#),
         Answer::json(r#"{"name":"batches/g1","metadata":{"state":"BATCH_STATE_PENDING"}}"#),
     ]);
-    let mut profile = gemini_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(
-            norte::http::Endpoint::CountTokens,
-            "models/{model}:countTokens",
-        );
-    profile.provider = model.provider.clone();
-    profile.base_url = generate.base.parse().expect("local URL");
-    let g = GeminiGenerate::new(model.clone(), profile, Capabilities::default())?;
+    let profile = preset_profile(
+        gemini_presets::batch()?,
+        &model,
+        &generate.base,
+        norte::http::AuthScheme::header("x-goog-api-key", "fixture"),
+    )?;
+    let service = norte::http::ServiceBinding::builder(profile).build()?;
+    let g = GeminiGenerate::new(
+        service.bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let inline = bind_batch_input(GeminiBatch::new(g.clone(), None), |items| {
         Ok(GeminiSubmission {
             display_name: "fixture job".into(),
@@ -92,22 +107,39 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
 
 #[tokio::test]
 async fn one_caller_generates_an_image_on_json_and_multipart_wires() -> Result<()> {
-    use norte::openai::{media_inference::OpenAiMediaInference, presets::openai_media_preset};
-    use norte::stability::{StabilityImages, profile};
+    use norte::openai::{media_inference::OpenAiMediaInference, presets as openai_presets};
+    use norte::stability::StabilityImages;
     let model: ModelRef = "my-deployment/image-model".parse()?;
     let a = Server::start(vec![Answer::json(
         r#"{"data":[{"b64_json":"iVBORw0KGgo="}]}"#,
     )]);
     let b = Server::start(vec![Answer::bytes(b"\x89PNG\r\n\x1a\n")]);
-    let mut json = openai_media_preset()?.profile_with_key("fixture")?;
-    json.provider = model.provider.clone();
-    json.base_url = a.base.parse().expect("fixture");
-    let mut multipart = profile("fixture")?;
-    multipart.provider = model.provider.clone();
-    multipart.base_url = b.base.parse().expect("fixture");
+    let json = preset_profile(
+        openai_presets::media()?,
+        &model,
+        &a.base,
+        norte::http::AuthScheme::bearer("fixture"),
+    )?;
+    let multipart = norte::http::VendorProfile::builder()
+        .preset(norte::stability::presets::images()?)
+        .auth(norte::http::AuthScheme::bearer("fixture"))
+        .provider(model.provider.clone())
+        .base_url(&b.base)
+        .build()?;
     let http = Arc::new(HttpClient::new()?);
-    let x = OpenAiMediaInference::new(model.clone(), json, http.clone(), None)?;
-    let y = StabilityImages::new(model.clone(), multipart, http)?;
+    let x = OpenAiMediaInference::new(
+        ServiceBinding::builder(json)
+            .transport(http.clone())
+            .build()?
+            .bind_reference(model.clone())?,
+        None,
+    )?;
+    let y = StabilityImages::new(
+        ServiceBinding::builder(multipart)
+            .transport(http)
+            .build()?
+            .bind_reference(model.clone())?,
+    )?;
     for port in [&x as &dyn ImageGenerator, &y] {
         assert_eq!(draw(port, &model).await?, 1);
     }

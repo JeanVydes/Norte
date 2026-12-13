@@ -1,6 +1,6 @@
 //! Common authenticated file-job transport. The injected protocol owns every native payload shape.
 use crate::{
-    HttpMethod, HttpRequest, HttpTransport, VendorProfile,
+    HttpMethod, HttpRequest, ModelBinding,
     ported::{check_status, read_bounded},
 };
 use norte_core::{
@@ -10,7 +10,6 @@ use norte_core::{
 };
 
 pub use snapshot::Snapshot;
-use std::sync::Arc;
 /// Wire-specific request, response and pagination behavior for native file batch jobs.
 pub trait FileProtocol: Send + Sync {
     /// Whether this native file wire understands a profile-defined deviation.
@@ -47,10 +46,8 @@ pub trait FileProtocol: Send + Sync {
 pub struct FileBatch {
     protocol: Box<dyn FileProtocol>,
     collection: String,
-    model: ModelRef,
-    profile: VendorProfile,
+    binding: ModelBinding,
     scope: Option<String>,
-    transport: Arc<dyn HttpTransport>,
 }
 impl FileBatch {
     /// Construct a port in an explicit host-configured namespace.
@@ -60,25 +57,21 @@ impl FileBatch {
     /// Rejects a model from another provider.
     pub fn new(
         protocol: impl FileProtocol + 'static,
-        model: ModelRef,
-        profile: VendorProfile,
+        binding: ModelBinding,
         scope: Option<String>,
-        transport: Arc<dyn HttpTransport>,
     ) -> Result<Self> {
-        if model.provider != profile.provider {
-            return Err(Error::InvalidInput("batch model provider mismatch".into()));
-        }
-        profile.validate_quirks(|q| protocol.supports_quirk(q))?;
-        let collection = profile
+        binding
+            .profile()
+            .validate_quirks(|q| protocol.supports_quirk(q))?;
+        let collection = binding
+            .profile()
             .collection_route(crate::Endpoint::BatchJobs)?
             .to_owned();
         Ok(Self {
             protocol: Box::new(protocol),
             collection,
-            model,
-            profile,
+            binding,
             scope,
-            transport,
         })
     }
     fn collection(&self) -> &str {
@@ -89,20 +82,20 @@ impl FileBatch {
     pub fn unavailable(&self) -> Error {
         Error::Unsupported {
             what: "file batch operation".into(),
-            provider: self.profile.provider.clone(),
+            provider: self.binding.profile().provider().clone(),
         }
     }
     /// Bound model identity.
     #[must_use]
     pub fn model(&self) -> &ModelRef {
-        &self.model
+        self.binding.reference()
     }
     /// Validate and return an administrative file ID for this credential namespace.
     ///
     /// # Errors
     /// Fails for foreign or malformed references.
     pub fn file(&self, f: &ProviderFileRef) -> Result<String> {
-        f.validate_owner(&self.profile.provider, self.scope.as_deref())?;
+        f.validate_owner(self.binding.profile().provider(), self.scope.as_deref())?;
         segment(&f.id)?;
         Ok(f.id.clone())
     }
@@ -111,20 +104,20 @@ impl FileBatch {
     /// # Errors
     /// Returns route or serialization errors.
     pub fn submission<T: serde::Serialize>(&self, body: &T) -> Result<HttpRequest> {
-        HttpRequest::post_json(&self.profile, self.collection(), body)
+        HttpRequest::post_json(self.binding.profile(), self.collection(), body)
     }
     async fn read(&self, r: HttpRequest) -> Result<Vec<u8>> {
-        read_bounded(check_status(self.transport.send(r).await?).await?).await
+        read_bounded(check_status(self.binding.transport().send(r).await?).await?).await
     }
     async fn resource(&self, job: &JobRef, method: HttpMethod, suffix: &str) -> Result<BatchJob> {
         job.validate_owner(
             InferenceOperation::Batch,
-            &self.profile.provider,
+            self.binding.profile().provider(),
             self.scope.as_deref(),
         )?;
         segment(job.id())?;
         let req = HttpRequest::on(
-            &self.profile,
+            self.binding.profile(),
             method,
             &format!("{}/{}{suffix}", self.collection(), job.id()),
         )?;

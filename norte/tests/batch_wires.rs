@@ -2,10 +2,9 @@
 use norte::batch::BatchControl as _;
 use norte::batch::{FileOperation, Submission};
 use norte::http::ported::file_jobs::FileBatch;
-use norte::http::{HttpClient, VendorProfile};
+use norte::http::{ServiceBinding, VendorProfile};
 use norte::testing::files_server::{Answer, Server};
 use norte::{ModelRef, ProviderFileRef, Result, batch::NativeBatch, operation::JobPhase};
-use std::sync::Arc;
 #[tokio::test]
 async fn native_file_jobs_keep_protocol_scope_and_pagination() -> Result<()> {
     for numbered in [true, false] {
@@ -29,29 +28,23 @@ async fn native_file_jobs_keep_protocol_scope_and_pagination() -> Result<()> {
             Answer::json(list),
         ]);
         let model = ModelRef::new("fixture".parse()?, "example".parse()?);
-        let profile = VendorProfile::new(model.provider.clone(), "fixture".parse()?, &server.base)?
-            .with_endpoint(
+        let profile = VendorProfile::builder()
+            .provider(model.provider.clone())
+            .wire("fixture")
+            .base_url(&server.base)
+            .endpoint(
                 norte::http::Endpoint::BatchJobs,
                 path.trim_start_matches('/'),
-            );
+            )
+            .build()?;
         let f = ProviderFileRef::new(model.provider.clone(), "input");
-        let transport = Arc::new(HttpClient::new()?);
+        let service = ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model.clone())?;
         let port = if numbered {
-            FileBatch::new(
-                norte::mistral::batch::Jobs,
-                model,
-                profile,
-                Some("blue".into()),
-                transport,
-            )?
+            FileBatch::new(norte::mistral::batch::Jobs, service, Some("blue".into()))?
         } else {
-            FileBatch::new(
-                norte::voyage::batch::Batches,
-                model,
-                profile,
-                Some("blue".into()),
-                transport,
-            )?
+            FileBatch::new(norte::voyage::batch::Batches, service, Some("blue".into()))?
         };
         let submission = |file| Submission {
             operation: if numbered {

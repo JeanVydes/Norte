@@ -17,7 +17,7 @@ use norte_core::{
     operation::{InferenceOperation, JobPhase, JobRef},
 };
 use norte_http::{
-    Endpoint, HttpMethod, HttpRequest, WireAdapter,
+    Endpoint, HttpMethod, HttpRequest,
     ported::{check_status, read_bounded, read_dto},
 };
 use serde::Deserialize;
@@ -47,7 +47,7 @@ impl AnthropicBatch {
     fn path(&self, job: &JobRef) -> Result<String> {
         job.validate_owner(
             InferenceOperation::Batch,
-            &self.model.profile().provider,
+            self.model.profile().provider(),
             self.scope.as_deref(),
         )?;
         validate_id(job.id(), 512)?;
@@ -73,7 +73,7 @@ impl AnthropicBatch {
         Ok(BatchJob {
             reference: JobRef::new(
                 InferenceOperation::Batch,
-                self.model.profile().provider.clone(),
+                self.model.profile().provider().clone(),
                 self.scope.clone(),
                 s.id,
             )?,

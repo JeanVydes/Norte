@@ -13,7 +13,7 @@
 
 use norte_core::{Error, FileSource, FileUploadRequest, Result};
 use norte_http::ported::{check_status, read_json};
-use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, VendorProfile};
+use norte_http::{Body, Endpoint, HttpMethod, HttpRequest, HttpTransport, VendorProfile};
 
 /// A started upload: where to send the bytes, and what was announced.
 #[derive(Clone)]
@@ -52,7 +52,7 @@ impl UploadProtocol {
         if request.purpose.is_some() || request.expiration.is_some() {
             return Err(Error::Unsupported {
                 what: "a custom purpose or expiration on a gemini file".to_owned(),
-                provider: profile.provider.clone(),
+                provider: profile.provider().clone(),
             });
         }
         let content_length = request.source.len().ok_or_else(|| {
@@ -63,11 +63,10 @@ impl UploadProtocol {
         let content_type = request.mime.as_str().to_owned();
         let body = serde_json::json!({ "file": { "displayName": request.filename } });
         let source = request.source;
-        let request = HttpRequest::post_json(profile, "files", &body)?;
-        // The upload collection is a sibling root of the API's (`.../upload/
-        // v1beta/files`), which no relative path can express. It is still the
-        // provider's own origin, so the profile's credential stays on it.
-        let request = request.with_url(upload_root(profile))?;
+        let route = profile.collection_route(Endpoint::Uploads)?;
+        let upload_url = profile.endpoint_from_origin(Endpoint::Uploads)?;
+        let request = HttpRequest::post_json(profile, route, &body)?;
+        let request = request.with_url(upload_url.as_str())?;
         let request = request.with_headers([
             ("X-Goog-Upload-Protocol".to_owned(), "resumable".to_owned()),
             ("X-Goog-Upload-Command".to_owned(), "start".to_owned()),
@@ -153,36 +152,26 @@ impl UploadProtocol {
     }
 }
 
-/// The upload collection: the API root with its version segment kept and
-/// `upload` inserted before it.
-fn upload_root(profile: &VendorProfile) -> String {
-    let path = profile.base_url.path().trim_end_matches('/');
-    let (parent, version) = path.rsplit_once('/').unwrap_or(("", path));
-    let mut root = profile.base_url.clone();
-    root.set_path(&format!("{parent}/upload/{version}/files"));
-    root.set_query(None);
-    root.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use norte_core::ProviderId;
-    use norte_core::WireFamily;
-
     fn profile() -> VendorProfile {
-        VendorProfile::new(
-            ProviderId::new("google").expect("provider"),
-            WireFamily::new("google.gemini").expect("wire"),
-            "https://generativelanguage.googleapis.com/v1beta",
-        )
-        .expect("profile")
+        VendorProfile::builder()
+            .provider("google")
+            .wire("google.gemini")
+            .base_url("https://generativelanguage.googleapis.com/v1beta")
+            .endpoint(Endpoint::Uploads, "upload/v1beta/files")
+            .build()
+            .expect("profile")
     }
 
     #[test]
-    fn the_upload_root_is_a_sibling_of_the_api_root() {
+    fn the_upload_route_resolves_from_the_service_origin() {
         assert_eq!(
-            upload_root(&profile()),
+            profile()
+                .endpoint_from_origin(Endpoint::Uploads)
+                .expect("upload route")
+                .as_str(),
             "https://generativelanguage.googleapis.com/upload/v1beta/files"
         );
     }

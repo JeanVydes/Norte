@@ -57,9 +57,12 @@ impl GeminiGenerate {
         let revision = generated.model_version.as_deref().ok_or_else(|| Error::Codec(
             "Gemini result lacks modelVersion for a neutral message origin; use native_results for wire data".into()
         ))?;
-        let model = ModelRef::new(self.reference.provider.clone(), ModelId::new(revision)?);
+        let model = ModelRef::new(
+            self.binding.reference().provider.clone(),
+            ModelId::new(revision)?,
+        );
         let wire = GeminiContinuity::new(self.continuity.family().clone(), model.clone());
-        let mut decoder = Decoder::new(wire.clone(), self.profile.quirks());
+        let mut decoder = Decoder::new(wire.clone(), self.binding.profile().quirks());
         let mut fold = StreamAccumulator::new(StreamLimits::default());
         for event in decoder.generated(generated)? {
             match event {

@@ -4,11 +4,11 @@
 use futures_util::StreamExt;
 use norte_anthropic::{AnthropicMessages, WIRE_MESSAGES};
 use norte_core::{
-    Capabilities, FinishReason, Message, Model, ModelRef, ModelRequest, ProviderErrorKind, Result,
-    StreamEvent,
+    FinishReason, GenerationCapabilities, Message, Model, ModelRef, ModelRequest,
+    ProviderErrorKind, Result, StreamEvent,
 };
-use norte_http::{Endpoint, SseDecoder, VendorProfile, WireAdapter};
-use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, openai_responses_profile};
+use norte_http::{AuthScheme, Endpoint, GenerationWire, ServiceBinding, SseDecoder, VendorProfile};
+use norte_openai::{OpenAiChat, OpenAiResponses, WIRE_CHAT, presets::responses};
 use norte_testing::files_server::{Answer, Server};
 use serde::Serialize;
 use std::{error::Error, time::Duration};
@@ -56,12 +56,17 @@ struct PassedCase<'a> {
     split_at: &'a str,
 }
 
-async fn check_wire<'a, M: WireAdapter<Capabilities = Capabilities> + Model>(
+async fn check_wire<'a, M, F>(
     wire: &'a str,
     route: &str,
     initial: &[&str],
     final_events: &[&str],
-) -> std::result::Result<Vec<PassedCase<'a>>, Box<dyn Error>> {
+    build: F,
+) -> std::result::Result<Vec<PassedCase<'a>>, Box<dyn Error>>
+where
+    M: GenerationWire + Model,
+    F: Fn(norte_http::ModelBinding, GenerationCapabilities) -> Result<M>,
+{
     let mut passed = Vec::new();
     for ending in [Ending::NativeStop, Ending::EofBeforeStop] {
         let events = initial.iter().chain(match ending {
@@ -103,9 +108,17 @@ async fn check_wire<'a, M: WireAdapter<Capabilities = Capabilities> + Model>(
             answer.headers = vec![("content-type".into(), "text/event-stream".into())];
             let peer = Server::start(vec![answer.split_at(byte)]);
             let model: ModelRef = "fixture/stream-contract".parse()?;
-            let profile = VendorProfile::new(model.provider.clone(), wire.parse()?, &peer.base)?
-                .with_endpoint(Endpoint::Inference, route);
-            let adapter = M::new(model, profile, norte_testing::text_capabilities())?;
+            let profile = VendorProfile::builder()
+                .provider(model.provider.clone())
+                .wire(wire)
+                .base_url(&peer.base)
+                .endpoint(Endpoint::Inference, route)
+                .build()?;
+            let service = ServiceBinding::builder(profile).build()?;
+            let adapter = build(
+                service.bind_reference(model)?,
+                norte_testing::text_capabilities(),
+            )?;
             tokio::time::timeout(Duration::from_secs(5), assert_contract(&adapter, ending))
                 .await??;
             assert_eq!(peer.one().path(), format!("/{route}"));
@@ -121,7 +134,7 @@ async fn check_wire<'a, M: WireAdapter<Capabilities = Capabilities> + Model>(
 
 #[tokio::test]
 async fn native_stream_contract() -> std::result::Result<(), Box<dyn Error>> {
-    let mut passed = check_wire::<OpenAiChat>(
+    let mut passed = check_wire::<OpenAiChat, _>(
         WIRE_CHAT,
         "chat/completions",
         &[r#"{"choices":[{"index":0,"delta":{"content":"café"},"finish_reason":null}]}"#],
@@ -129,9 +142,10 @@ async fn native_stream_contract() -> std::result::Result<(), Box<dyn Error>> {
             r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
             "[DONE]",
         ],
+        OpenAiChat::new,
     )
     .await?;
-    passed.extend(check_wire::<AnthropicMessages>(
+    passed.extend(check_wire::<AnthropicMessages, _>(
         WIRE_MESSAGES, "messages",
         &[r#"{"type":"message_start","message":{"role":"assistant"}}"#,
           r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
@@ -139,6 +153,7 @@ async fn native_stream_contract() -> std::result::Result<(), Box<dyn Error>> {
         &[r#"{"type":"content_block_stop","index":0}"#,
           r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#,
           r#"{"type":"message_stop"}"#],
+        AnthropicMessages::new,
     ).await?);
     let evidence = serde_json::json!({
         "schema": 1, "operation": "text_streaming", "runtime": "native",
@@ -164,12 +179,17 @@ async fn responses_eof_after_text_is_a_terminal_decode_failure() -> Result<()> {
     response.split_at = Some(23);
     let peer = Server::start(vec![response]);
 
-    let mut profile = openai_responses_profile("fixture")?;
-    profile.base_url = peer.base.parse().map_err(|error| {
-        norte_core::Error::InvalidInput(format!("invalid fixture URL: {error}"))
-    })?;
+    let profile = VendorProfile::builder()
+        .preset(responses()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&peer.base)
+        .build()?;
     let model: ModelRef = "openai/stream-contract".parse()?;
-    let adapter = OpenAiResponses::new(model.clone(), profile, Capabilities::default())?;
+    let service = ServiceBinding::builder(profile).build()?;
+    let adapter = OpenAiResponses::new(
+        service.bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let mut stream = adapter
         .stream(ModelRequest::new(
             model,

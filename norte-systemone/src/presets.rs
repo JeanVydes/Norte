@@ -14,15 +14,23 @@ fn hosted(provider: &str, base: &str) -> Result<WirePreset<'static>> {
     )?
     .with_auth_requirement(AuthRequirement::Bearer))
 }
-/// Compatible `SubQ` deployment; the decision codec and route are shared.
-/// # Errors
-/// Rejects an invalid built-in transport configuration.
-pub fn subq_preset() -> Result<WirePreset<'static>> {
-    hosted("subq", "https://api.subq.ai/v1")
+/// `SubQ` service surfaces.
+pub mod subq {
+    use super::{Result, WirePreset, hosted};
+
+    /// Compatible `SubQ` decision service; it uses the shared decision codec.
+    ///
+    /// # Errors
+    /// Rejects an invalid built-in transport configuration.
+    pub fn decision() -> Result<WirePreset<'static>> {
+        hosted("subq", "https://api.subq.ai/v1")
+    }
 }
-/// The decision transport surface.
+
+/// The hosted `SystemOne` decision service.
+///
 /// # Errors
 /// Rejects an invalid built-in transport configuration.
-pub fn decision_preset() -> Result<WirePreset<'static>> {
+pub fn decision() -> Result<WirePreset<'static>> {
     hosted("systemone", "https://system-one.dev/v1")
 }

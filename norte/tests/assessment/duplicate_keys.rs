@@ -29,37 +29,27 @@ const DUPLICATES: &[(&str, &str)] = &[
     (r#""0":0.25"#, r#""0":0.5,"0":0.25"#),
 ];
 
+#[allow(
+    clippy::expect_used,
+    reason = "the fixture uses two constant unique question names"
+)]
 fn request() -> DecisionRequest {
     let choices = ["yes", "no"]
         .into_iter()
         .map(|s| (ChoiceValue::Text(s.into()), None))
         .collect();
-    let levels = ["low", "high"]
-        .into_iter()
-        .map(|s| Level {
-            label: s.into(),
-            description: None,
-        })
-        .collect();
-    DecisionRequest {
-        state: Evidence::Text("package".into()),
-        media: vec![],
-        questions: [
-            ("pick", QuestionKind::Choice(choices)),
-            ("grade", QuestionKind::Score(levels)),
-        ]
-        .into_iter()
-        .map(|(name, kind)| {
-            (
-                name.into(),
-                Question {
-                    instructions: "Assess".into(),
-                    kind,
-                },
+    DecisionRequest::new(Evidence::text("package"))
+        .with_question(
+            "pick",
+            Question::new("Assess", QuestionKind::Choice(choices)),
+        )
+        .and_then(|request| {
+            request.with_question(
+                "grade",
+                Question::score("Assess", [Level::new("low"), Level::new("high")]),
             )
         })
-        .collect(),
-    }
+        .expect("unique question names")
 }
 
 #[tokio::test]

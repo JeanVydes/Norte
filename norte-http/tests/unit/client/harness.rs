@@ -21,12 +21,15 @@ pub(super) async fn loopback(policy: TransportPolicy) -> (HttpClient, VendorProf
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .expect("bind loopback");
-    let profile = VendorProfile::new(
-        ProviderId::new("local").expect("provider"),
-        WireFamily::new("test").expect("wire"),
-        &format!("http://{}", listener.local_addr().expect("address")),
-    )
-    .expect("profile");
+    let profile = VendorProfile::builder()
+        .provider(ProviderId::new("local").expect("provider"))
+        .wire(WireFamily::new("test").expect("wire"))
+        .base_url(format!(
+            "http://{}",
+            listener.local_addr().expect("address")
+        ))
+        .build()
+        .expect("profile");
     let client = HttpClient {
         inner: reqwest::Client::builder()
             .no_proxy()

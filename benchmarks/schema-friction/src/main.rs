@@ -33,7 +33,7 @@ use futures_util::StreamExt as _;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Counters, Mode, RecordingOpenAi, Run, captured as new_capture};
 use norte_core::{
-    Capabilities, FnExecutor, Message, Modality, Model, ModelRequest, Part, Role,
+    GenerationCapabilities, FnExecutor, Message, Modality, Model, ModelRequest, Part, Role,
     StreamAccumulator, StreamLimits, StreamingGranularity, ToolCallPart, ToolContext, ToolKind,
     ToolRegistry, ToolResultPart,
 };
@@ -393,7 +393,7 @@ async fn one_round(
 ) -> Result<Round, String> {
     let captured = new_capture();
     let adapter = route
-        .openai(text_capabilities())
+        .openai(text_capabilities().map_err(|error| error.to_string())?)
         .map_err(|e| e.to_string())?;
     let model =
         norte_bench_support::RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
@@ -545,8 +545,8 @@ fn has_text(message: &Message) -> bool {
     })
 }
 
-fn text_capabilities() -> Capabilities {
-    Capabilities::builder()
+fn text_capabilities() -> norte_core::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)

@@ -20,34 +20,22 @@ use std::collections::BTreeMap;
 use super::support;
 use support::bind;
 fn question(kind: QuestionKind) -> Question {
-    Question {
-        instructions: "Assess the example".into(),
-        kind,
-    }
+    Question::new("Assess the example", kind)
 }
 fn predicate() -> QuestionKind {
-    QuestionKind::Predicate {
-        positive: None,
-        negative: None,
-    }
+    QuestionKind::predicate()
 }
+#[allow(
+    clippy::expect_used,
+    reason = "the fixture uses a constant unique question name"
+)]
 fn request(kind: QuestionKind) -> DecisionRequest {
-    DecisionRequest {
-        state: Evidence::Text("A blue package".into()),
-        media: Vec::new(),
-        questions: BTreeMap::from([("tag".into(), question(kind))]),
-    }
+    DecisionRequest::new(Evidence::text("A blue package"))
+        .with_question("tag", question(kind))
+        .expect("unique question name")
 }
 fn rubric() -> QuestionKind {
-    QuestionKind::Score(
-        ["little", "much"]
-            .into_iter()
-            .map(|s| Level {
-                label: s.into(),
-                description: None,
-            })
-            .collect(),
-    )
+    QuestionKind::Score(["little", "much"].into_iter().map(Level::new).collect())
 }
 #[tokio::test]
 async fn snap_preserves_fractional_score_and_question_correlation() -> Result<()> {
@@ -57,14 +45,15 @@ async fn snap_preserves_fractional_score_and_question_correlation() -> Result<()
         bind(&s, Endpoint::Decision, "systemone", 4096)?,
         super::support::decision_limits(),
     )?;
-    let mut r = request(predicate());
-    r.questions.insert("score".into(), question(rubric()));
-    r.state = Evidence::Structured(r#"{"color":"blue"}"#.into());
-    r.media.push(MediaPart::new(
-        MediaKind::Image,
-        MediaSource::Inline(vec![1, 2, 3]),
-        MimeType::new("image/png")?,
-    ));
+    let r = request(predicate())
+        .with_question("score", question(rubric()))
+        .expect("unique question name")
+        .with_state(Evidence::structured(r#"{"color":"blue"}"#))
+        .with_media([MediaPart::new(
+            MediaKind::Image,
+            MediaSource::Inline(vec![1, 2, 3]),
+            MimeType::new("image/png")?,
+        )]);
     let result = adapter.decide(r).await?;
     let DecisionOutcome::Answers(answers) = result.outcome else {
         panic!("expected answers")
@@ -96,11 +85,12 @@ async fn openai_choice_distinguishes_boolean_from_string_and_exposes_refusal() -
     let s = Server::start(vec![Answer::json(
         r#"{"model":"m","answers":[{"type":"refusal","name":"other"},{"type":"choice","name":"tag","choice":true,"probabilities":[{"value":"true","probability":0.1},{"value":true,"probability":0.9}],"confidence":0.75}],"usage":{"input_tokens":42,"input_tokens_details":{"cache_write_tokens":1,"cached_tokens":5},"output_tokens":3,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":45}}"#,
     )]);
-    let mut r = request(QuestionKind::Choice(BTreeMap::from([
+    let r = request(QuestionKind::Choice(BTreeMap::from([
         (ChoiceValue::Text("true".into()), None),
         (ChoiceValue::Boolean(true), Some("literal".into())),
-    ])));
-    r.questions.insert("other".into(), question(predicate()));
+    ])))
+    .with_question("other", question(predicate()))
+    .expect("unique question name");
     let a = OpenAiDecision::new(bind(&s, Endpoint::Decision, "decisions", 4096)?)?;
     let res = a.decide(r).await?;
     let DecisionOutcome::Answers(answers) = res.outcome else {
@@ -156,12 +146,11 @@ async fn unsupported_decision_evidence_and_request_limits_do_not_issue_http() ->
         bind(&s, Endpoint::Decision, "systemone", 90)?,
         super::support::decision_limits(),
     )?;
-    let mut r = request(predicate());
-    r.media.push(MediaPart::new(
+    let r = request(predicate()).with_media([MediaPart::new(
         MediaKind::Image,
         MediaSource::Url("https://example.com/a".into()),
         MimeType::new("image/png")?,
-    ));
+    )]);
     assert!(matches!(a.decide(r).await, Err(Error::Unsupported { .. })));
     assert!(matches!(
         a.decide(request(predicate())).await,
@@ -284,8 +273,7 @@ async fn structured_decision_evidence_preserves_original_decimal_precision() -> 
         super::support::decision_limits(),
     )?;
     let source = r#"{"ratio":1.000000000000000000000000000001}"#;
-    let mut r = request(predicate());
-    r.state = Evidence::Structured(source.into());
+    let r = request(predicate()).with_state(Evidence::structured(source));
     adapter.decide(r).await?;
     assert!(
         std::str::from_utf8(&server.recorded()[0].body)

@@ -36,6 +36,8 @@ pub mod prepared;
 pub mod quirk;
 /// Secrets that never reach logs or debug output.
 pub mod secret;
+/// Service and model bindings that own validated profiles and selected transports.
+pub mod service;
 /// Server-sent events: the event shape and the incremental decoder.
 pub mod sse;
 mod status;
@@ -59,7 +61,7 @@ pub use event::WireEvent;
 pub use media::HttpMedia;
 pub use model_stream::decode_model_stream;
 pub use norte_types::AuthRequirement;
-pub use norte_types::{Endpoint, Endpoints, HeaderName, Headers};
+pub use norte_types::{Endpoint, Endpoints, HeaderName, Headers, encode_path_segment};
 pub use port::{
     Body, BodyStream, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport,
     MultipartField,
@@ -69,7 +71,8 @@ pub use quirk::{
     StreamTermination, StreamUsageMode, ThinkingControl, ToolArgumentsFormat,
 };
 pub use secret::Secret;
+pub use service::{ModelBinding, ServiceBinding, ServiceBindingBuilder};
 pub use sse::{SseDecoder, SseEvent, SseStream};
 pub use transport::{TransportPolicy, parse_retry_after, parse_retry_delay};
-pub use vendor::VendorProfile;
-pub use wire::WireAdapter;
+pub use vendor::{VendorProfile, VendorProfileBuilder};
+pub use wire::GenerationWire;

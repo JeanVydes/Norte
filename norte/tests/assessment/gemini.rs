@@ -12,22 +12,23 @@ use norte_gemini::decision::GeminiDecision;
 use norte_http::Endpoint;
 use norte_testing::files_server::{Answer, Server};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+#[allow(
+    clippy::expect_used,
+    reason = "the fixture uses a constant unique question name"
+)]
 fn req() -> DecisionRequest {
-    DecisionRequest {
-        state: Evidence::Text("Audio sample".into()),
-        media: Vec::new(),
-        questions: BTreeMap::from([(
-            "clear".into(),
-            Question {
-                instructions: "Is it speech?".into(),
-                kind: QuestionKind::Predicate {
+    DecisionRequest::new(Evidence::text("Audio sample"))
+        .with_question(
+            "clear",
+            Question::new(
+                "Is it speech?",
+                QuestionKind::Predicate {
                     positive: Some("spoken".into()),
                     negative: None,
                 },
-            },
-        )]),
-    }
+            ),
+        )
+        .expect("unique question name")
 }
 #[tokio::test]
 async fn native_media_confidence_and_prompt_block_are_not_invented_per_question() -> Result<()> {
@@ -48,12 +49,11 @@ async fn native_media_confidence_and_prompt_block_are_not_invented_per_question(
         "v1beta/decisions",
         8192,
     )?)?;
-    let mut r = req();
-    r.media.push(MediaPart::new(
+    let r = req().with_media([MediaPart::new(
         MediaKind::Audio,
         MediaSource::Inline(vec![1, 2, 3]),
         MimeType::new("audio/wav")?,
-    ));
+    )]);
     let res = a.decide(r).await?;
     assert!(res.model.is_none());
     let DecisionOutcome::Answers(answers) = res.outcome else {

@@ -16,43 +16,43 @@
 
 use std::error::Error;
 
-use norte::http::{AuthScheme, VendorProfile, WireAdapter};
+use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiEmbeddings, WIRE_EMBEDDINGS};
 use norte::{
-    EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EncodingFormat, Modality,
-    ModalityLimits, Part,
+    EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, EncodingFormat, Modality, Part,
 };
 
-/// The endpoint, provider, model and key, spelled out so the file runs as it
-/// is. Nothing is read from the environment. Replace the key with a real one,
-/// or the provider answers with an authentication error.
+/// The endpoint, provider and model are examples; the credential comes from the host environment.
 const PROVIDER: &str = "openrouter";
 const MODEL: &str = "openai/text-embedding-3-small";
 const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-const API_KEY: &str = "sk-or-REPLACE_ME";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     // What this model can do, declared by the host from whatever source it
     // trusts. Text in, a fixed width out, and a width the request may choose.
-    let mut capabilities = EmbeddingCapabilities::default();
-    capabilities
-        .modalities
-        .allow_input(Modality::Text, ModalityLimits::default());
-    capabilities.max_batch = Some(64);
-    capabilities.supports_dimensions = true;
-    capabilities.dimensions = Some(1536);
-    capabilities.encoding_formats.insert(EncodingFormat::Base64);
+    let capabilities = EmbeddingCapabilities::builder()
+        .input(Modality::Text)
+        .dimensions(1536)
+        .supports_dimensions(true)
+        .max_batch(64)
+        .encoding_format(EncodingFormat::Base64)
+        .build()?;
 
     // The vendor is data, not a preset: where to send requests, how to
     // authenticate them and which wire to speak are the host's to choose, so
     // the same adapter reaches OpenAI, a router or a gateway.
-    let profile = VendorProfile::new(PROVIDER.parse()?, WIRE_EMBEDDINGS.parse()?, ENDPOINT)?
-        .with_endpoints(norte::openai::presets::openai_embeddings_preset()?.endpoints())
-        .with_auth(AuthScheme::bearer(API_KEY));
-    let model = <OpenAiEmbeddings as WireAdapter>::new(
-        format!("{PROVIDER}/{MODEL}").parse()?,
-        profile,
+    let profile = VendorProfile::builder()
+        .provider(PROVIDER)
+        .wire(WIRE_EMBEDDINGS)
+        .base_url(ENDPOINT)
+        .endpoint(Endpoint::Embedding, "embeddings")
+        .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
+        .build()?;
+    let model = OpenAiEmbeddings::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(MODEL)?,
         capabilities,
     )?;
 

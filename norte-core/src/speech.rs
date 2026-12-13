@@ -13,6 +13,36 @@ pub struct TranscriptionRequest {
     pub prompt: Option<String>,
 }
 
+impl TranscriptionRequest {
+    /// Requests transcription in the source language with no timestamps.
+    #[must_use]
+    pub fn new(model: ModelRef, audio: MediaPart) -> Self {
+        Self {
+            model,
+            audio,
+            task: RecognitionTask::Transcribe {
+                language: None,
+                timing: TranscriptTiming::None,
+            },
+            prompt: None,
+        }
+    }
+
+    /// Sets the native recognition or translation task.
+    #[must_use]
+    pub fn with_task(mut self, task: RecognitionTask) -> Self {
+        self.task = task;
+        self
+    }
+
+    /// Adds vocabulary or textual context for recognition.
+    #[must_use]
+    pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.prompt = Some(prompt.into());
+        self
+    }
+}
+
 /// Requested timestamp information; omitted timing is never estimated.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum TranscriptTiming {
@@ -38,6 +68,41 @@ pub enum RecognitionTask {
     },
     /// Native audio-to-English translation, without unsupported timestamp granularities.
     TranslateToEnglish,
+}
+
+impl RecognitionTask {
+    /// Recognizes speech in its original language without requesting timestamps.
+    #[must_use]
+    pub fn transcribe() -> Self {
+        Self::Transcribe {
+            language: None,
+            timing: TranscriptTiming::None,
+        }
+    }
+
+    /// Transcribes with a source language and requested timestamp granularity.
+    #[must_use]
+    pub fn transcribe_with_language(language: impl Into<String>, timing: TranscriptTiming) -> Self {
+        Self::Transcribe {
+            language: Some(language.into()),
+            timing,
+        }
+    }
+
+    /// Transcribes without a source-language hint, requesting the supplied timing granularity.
+    #[must_use]
+    pub fn transcribe_with_timing(timing: TranscriptTiming) -> Self {
+        Self::Transcribe {
+            language: None,
+            timing,
+        }
+    }
+
+    /// Uses the native audio-to-English translation operation.
+    #[must_use]
+    pub fn translate_to_english() -> Self {
+        Self::TranslateToEnglish
+    }
 }
 
 /// Provider-reported text and offsets from the start of the recording.
@@ -87,6 +152,32 @@ pub struct SpeechRequest {
     pub format: SpeechEncoding,
     /// Optional style direction.
     pub instructions: Option<String>,
+}
+
+impl SpeechRequest {
+    /// Creates a synthesis request with the required provider voice and encoding.
+    #[must_use]
+    pub fn new(
+        model: ModelRef,
+        text: impl Into<String>,
+        voice: impl Into<String>,
+        format: SpeechEncoding,
+    ) -> Self {
+        Self {
+            model,
+            text: text.into(),
+            voice: voice.into(),
+            format,
+            instructions: None,
+        }
+    }
+
+    /// Adds provider-native style instructions.
+    #[must_use]
+    pub fn with_instructions(mut self, instructions: impl Into<String>) -> Self {
+        self.instructions = Some(instructions.into());
+        self
+    }
 }
 
 /// Native, non-streaming speech recognition.

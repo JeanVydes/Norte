@@ -11,9 +11,12 @@ use std::{
 
 use bytes::Bytes;
 use futures_util::TryStreamExt;
-use norte_core::{Capabilities, Message, Model, ModelRequest, Result, StreamEvent};
-use norte_http::{Body, Endpoint, HttpHead, HttpRequest, HttpResponse, HttpTransport, WireAdapter};
-use norte_openai::{OpenAiResponses, openai_responses};
+use norte_core::{GenerationCapabilities, Message, Model, ModelRequest, Result, StreamEvent};
+use norte_http::{
+    AuthScheme, Body, Endpoint, HttpHead, HttpRequest, HttpResponse, HttpTransport,
+    ServiceBinding, VendorProfile,
+};
+use norte_openai::{OpenAiResponses, WIRE_RESPONSES, presets};
 
 #[derive(Default)]
 struct ScriptedTransport(AtomicUsize);
@@ -72,8 +75,17 @@ fn latency(mut samples: Vec<f64>) -> [f64; 3] {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let transport = Arc::new(ScriptedTransport::default());
-    let adapter = openai_responses("fixture", "placeholder", Capabilities::default())?
-        .with_transport(transport.clone());
+    let profile = VendorProfile::builder()
+        .preset(presets::responses()?)
+        .auth(AuthScheme::bearer("placeholder"))
+        .build()?;
+    let adapter = OpenAiResponses::new(
+        ServiceBinding::builder(profile)
+            .transport(transport.clone())
+            .build()?
+            .bind_model("fixture")?,
+        GenerationCapabilities::default(),
+    )?;
     println!(
         "messages input_bytes request_bytes baseline_p50_ms baseline_p95_ms baseline_p99_ms typed_p50_ms typed_p95_ms typed_p99_ms"
     );

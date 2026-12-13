@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use norte_core::{
-    Capabilities, ContinuityAdapter, FinishReason, Model, ModelRef, ModelRequest, ModelStream,
-    Result, StreamEvent,
+    ContinuityAdapter, FinishReason, GenerationCapabilities, Model, ModelRef, ModelRequest,
+    ModelStream, Result, StreamEvent,
 };
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ use super::{OpaqueContinuity, guard, text_capabilities};
 /// request it received.
 pub struct ScriptedModel {
     reference: ModelRef,
-    capabilities: Capabilities,
+    capabilities: GenerationCapabilities,
     turns: Mutex<VecDeque<(Vec<StreamEvent>, Duration)>>,
     requests: Mutex<Vec<ModelRequest>>,
     continuity: Arc<dyn ContinuityAdapter>,
@@ -50,7 +50,7 @@ impl ScriptedModel {
 
     /// Declares different capabilities.
     #[must_use]
-    pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
+    pub fn with_capabilities(mut self, capabilities: GenerationCapabilities) -> Self {
         self.capabilities = capabilities;
         self
     }
@@ -148,7 +148,7 @@ impl Model for ScriptedModel {
         &self.reference
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         &self.capabilities
     }
 

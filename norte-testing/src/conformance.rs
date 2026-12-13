@@ -95,10 +95,10 @@ pub fn model_conformance(
     }
 
     let capabilities = model.capabilities();
-    if capabilities.modalities.input.is_empty() {
+    if capabilities.modalities().input().is_empty() {
         return Err(Violation::NoInput);
     }
-    if capabilities.modalities.output.is_empty() {
+    if capabilities.modalities().output().is_empty() {
         return Err(Violation::NoOutput);
     }
 
@@ -151,7 +151,7 @@ pub async fn embedding_conformance(
         });
     }
     let capabilities = model.capabilities();
-    if capabilities.modalities.input.is_empty() {
+    if capabilities.modalities().input().is_empty() {
         return Err(Violation::NoInput);
     }
 
@@ -187,7 +187,7 @@ pub async fn embedding_conformance(
     if widths.len() != 1 {
         return Err(Violation::RaggedWidths);
     }
-    if let (Some(fixed), Some(width)) = (capabilities.dimensions, widths.iter().next()) {
+    if let (Some(fixed), Some(width)) = (capabilities.dimensions(), widths.iter().next()) {
         if usize::try_from(fixed).ok() != Some(*width) {
             return Err(Violation::WrongWidth {
                 expected: fixed,

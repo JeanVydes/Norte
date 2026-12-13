@@ -12,10 +12,12 @@ use norte_core::{
         Level, Question, QuestionKind,
     },
 };
-use norte_http::{HttpClient, ported::binding::JsonBinding};
+use norte_http::{
+    AuthScheme, HttpClient, ServiceBinding, VendorProfile, ported::binding::JsonBinding,
+};
 use norte_systemone::{
     decision::{DecisionLimits, SystemOneDecision},
-    presets::subq_preset,
+    presets::subq,
 };
 
 fn subq_key() -> Result<String, Box<dyn Error>> {
@@ -29,15 +31,19 @@ fn subq_key() -> Result<String, Box<dyn Error>> {
 #[ignore = "authorized live SubQ request; consumes provider quota"]
 async fn subq_decision_preserves_choice_identity_and_reported_probabilities()
 -> Result<(), Box<dyn Error>> {
-    let preset = subq_preset()?;
-    let profile = preset.profile_with_key(subq_key()?)?;
+    let preset = subq::decision()?;
+    let profile = VendorProfile::builder()
+        .preset(preset)
+        .auth(AuthScheme::bearer(subq_key()?))
+        .build()?;
     let reference = ModelRef::new(ProviderId::new("subq")?, ModelId::new("subq-snap-1.3")?);
     let binding = JsonBinding::new(
-        reference,
-        profile,
-        Arc::new(HttpClient::new()?),
+        ServiceBinding::builder(profile)
+            .transport(Arc::new(HttpClient::new()?))
+            .build()?
+            .bind_reference(reference)?,
         NonZeroUsize::new(1_000_000).ok_or("invalid body bound")?,
-    )?;
+    );
     let model = SystemOneDecision::new(
         binding,
         DecisionLimits {
@@ -60,17 +66,12 @@ async fn subq_decision_preserves_choice_identity_and_reported_probabilities()
         ),
     ]);
     let response = model
-        .decide(DecisionRequest {
-            state: Evidence::Text("The recorded color is BLUE.".to_owned()),
-            media: Vec::new(),
-            questions: BTreeMap::from([(
-                "color".to_owned(),
-                Question {
-                    instructions: "Choose the matching color.".to_owned(),
-                    kind: QuestionKind::Choice(choices),
-                },
-            )]),
-        })
+        .decide(
+            DecisionRequest::new(Evidence::text("The recorded color is BLUE.")).with_question(
+                "color",
+                Question::new("Choose the matching color.", QuestionKind::Choice(choices)),
+            )?,
+        )
         .await?;
     let DecisionOutcome::Answers(answers) = response.outcome else {
         return Err("SubQ Decisions blocked the synthetic choice request".into());
@@ -108,15 +109,19 @@ async fn subq_decision_preserves_choice_identity_and_reported_probabilities()
 )]
 async fn subq_decision_handles_predicate_score_and_multiple_named_questions()
 -> Result<(), Box<dyn Error>> {
-    let preset = subq_preset()?;
-    let profile = preset.profile_with_key(subq_key()?)?;
+    let preset = subq::decision()?;
+    let profile = VendorProfile::builder()
+        .preset(preset)
+        .auth(AuthScheme::bearer(subq_key()?))
+        .build()?;
     let reference = ModelRef::new(ProviderId::new("subq")?, ModelId::new("subq-snap-1.3")?);
     let binding = JsonBinding::new(
-        reference,
-        profile,
-        Arc::new(HttpClient::new()?),
+        ServiceBinding::builder(profile)
+            .transport(Arc::new(HttpClient::new()?))
+            .build()?
+            .bind_reference(reference)?,
         NonZeroUsize::new(1_000_000).ok_or("invalid body bound")?,
-    )?;
+    );
     let model = SystemOneDecision::new(
         binding,
         DecisionLimits {
@@ -130,59 +135,42 @@ async fn subq_decision_handles_predicate_score_and_multiple_named_questions()
     )?;
 
     let response = model
-        .decide(DecisionRequest {
-            state: Evidence::Text(
-                "Synthetic inventory card: active=true; units=12; restock_threshold=5.".to_owned(),
-            ),
-            media: Vec::new(),
-            questions: BTreeMap::from([
-                (
-                    "active".to_owned(),
-                    Question {
-                        instructions: "Is the item marked active?".to_owned(),
-                        kind: QuestionKind::Predicate {
-                            positive: Some("The card says active=true.".to_owned()),
-                            negative: Some("The card says active=false.".to_owned()),
-                        },
-                    },
+        .decide(
+            DecisionRequest::new(Evidence::text(
+                "Synthetic inventory card: active=true; units=12; restock_threshold=5.",
+            ))
+            .with_question(
+                "active",
+                Question::new(
+                    "Is the item marked active?",
+                    QuestionKind::predicate_with_outcomes(
+                        "The card says active=true.",
+                        "The card says active=false.",
+                    ),
                 ),
-                (
-                    "stock_level".to_owned(),
-                    Question {
-                        instructions:
-                            "Use this rubric: low=0–4 units, adequate=5–10 units, high=11+ units."
-                                .to_owned(),
-                        kind: QuestionKind::Score(vec![
-                            Level {
-                                label: "low".to_owned(),
-                                description: None,
-                            },
-                            Level {
-                                label: "adequate".to_owned(),
-                                description: None,
-                            },
-                            Level {
-                                label: "high".to_owned(),
-                                description: None,
-                            },
-                        ]),
-                    },
+            )?
+            .with_question(
+                "stock_level",
+                Question::score(
+                    "Use this rubric: low=0–4 units, adequate=5–10 units, high=11+ units.",
+                    [
+                        Level::new("low"),
+                        Level::new("adequate"),
+                        Level::new("high"),
+                    ],
                 ),
-                (
-                    "above_threshold".to_owned(),
-                    Question {
-                        instructions: "Are units strictly greater than the restock threshold?"
-                            .to_owned(),
-                        kind: QuestionKind::Predicate {
-                            positive: Some("Units are greater than the threshold.".to_owned()),
-                            negative: Some(
-                                "Units are less than or equal to the threshold.".to_owned(),
-                            ),
-                        },
-                    },
+            )?
+            .with_question(
+                "above_threshold",
+                Question::new(
+                    "Are units strictly greater than the restock threshold?",
+                    QuestionKind::predicate_with_outcomes(
+                        "Units are greater than the threshold.",
+                        "Units are less than or equal to the threshold.",
+                    ),
                 ),
-            ]),
-        })
+            )?,
+        )
         .await?;
 
     let DecisionOutcome::Answers(answers) = response.outcome else {

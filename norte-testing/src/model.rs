@@ -7,9 +7,10 @@
 use std::sync::{Mutex, MutexGuard};
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, ContinuityFragment, ContinuityScope, ContinuitySemantics,
-    ContinuityToken, Modality, ModelRef, Part, Reasoning, ReasoningEffort, ReplayDecision, Result,
-    StreamingGranularity, ToolKind, WireFamily,
+    ContinuityAdapter, ContinuityFragment, ContinuityScope, ContinuitySemantics, ContinuityToken,
+    GenerationCapabilities, GenerationSupport, Modality, ModelRef, Part, Reasoning,
+    ReasoningEffort, ReplayDecision, Result, StreamingGranularity, SupportedParam, ToolKind,
+    WireFamily,
 };
 use serde_json::Value;
 
@@ -153,26 +154,41 @@ impl ContinuityAdapter for StrictContinuity {
 
 /// Text-only, function-tool, delta-streaming capabilities. The sensible
 /// baseline for a scripted model.
+///
+/// # Panics
+///
+/// Panics only if these fixed baseline capability declarations become invalid.
 #[must_use]
-pub fn text_capabilities() -> Capabilities {
-    Capabilities::builder()
+#[allow(
+    clippy::expect_used,
+    reason = "the fixed test capabilities are validated constants"
+)]
+pub fn text_capabilities() -> GenerationCapabilities {
+    GenerationCapabilities::builder()
+        .generation(
+            GenerationSupport::builder()
+                .supported(SupportedParam::MaxOutputTokens)
+                .build(),
+        )
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)
         .tool_kind(ToolKind::Function)
-        .reasoning(Reasoning {
-            supported: true,
-            can_disable: true,
-            efforts: [
-                ReasoningEffort::Minimal,
-                ReasoningEffort::Low,
-                ReasoningEffort::Medium,
-                ReasoningEffort::High,
-            ]
-            .into_iter()
-            .collect(),
-            supports_budget: true,
-            max_budget: Some(32_000),
-        })
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .can_disable(true)
+                .efforts([
+                    ReasoningEffort::Minimal,
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                ])
+                .supports_budget(true)
+                .max_budget(32_000)
+                .build()
+                .expect("valid baseline reasoning support"),
+        )
         .build()
+        .expect("valid baseline generation capabilities")
 }

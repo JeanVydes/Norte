@@ -4,9 +4,13 @@
 //! every feature, parameter value and part it asks for must be one the model
 //! says it supports, so an adapter never has to guess whether a field is legal.
 
-use super::{
-    BTreeMap, Error, GenerationCapabilities, Modality, ModelRef, ModelRequest, Part, Result,
-};
+use std::collections::BTreeMap;
+
+use super::{GenerationCapabilities, Modality};
+use crate::domain::part::Part;
+use crate::error::{Error, Result};
+use crate::id::ModelRef;
+use crate::model::ModelRequest;
 
 impl GenerationCapabilities {
     /// Validates the effective request before passing it to the wire adapter.

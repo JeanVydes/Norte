@@ -49,16 +49,12 @@ shows manual profile configuration; the provider presets are documented below.
 use std::{env, error::Error};
 
 use futures_util::StreamExt;
-use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
+use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let capabilities = GenerationCapabilities::builder()
-        .input(Modality::Text)
-        .output(Modality::Text)
-        .build()?;
     let profile = VendorProfile::builder()
         .provider("openai")
         .wire(WIRE_RESPONSES)
@@ -71,7 +67,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         ServiceBinding::builder(profile)
             .build()?
             .bind_model(env::var("OPENAI_MODEL")?)?,
-        capabilities,
+        GenerationCapabilities::builder()
+            .input(Modality::Text)
+            .output(Modality::Text)
+            .build()?,
     )?;
     let mut stream = model
         .stream(ModelRequest::new(

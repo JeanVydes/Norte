@@ -1,6 +1,6 @@
 //! Bedrock control-plane batch jobs. S3 input/output access is the caller's
 //! responsibility. Never forward Bedrock credentials to an S3 URL.
-//! Use `presets::bedrock_batch_profile_with` for the control-plane origin. `BatchSubmit`, `BatchJobs`, and `BatchList` are independent; Converse runtime profiles provide none of them.
+//! Compose `presets::batch(region)` through `VendorProfile::builder` for the control-plane origin. `BatchSubmit`, `BatchJobs`, and `BatchList` are independent; Converse runtime profiles provide none of them.
 mod dto;
 mod results;
 mod submit;
@@ -10,13 +10,11 @@ use norte_core::{
     operation::{InferenceOperation, JobPhase, JobRef},
 };
 use norte_http::{
-    Endpoint, HttpMethod, HttpRequest, HttpTransport, VendorProfile,
+    Endpoint, HttpMethod, HttpRequest, ServiceBinding,
     ported::{check_status, read_dto},
 };
 pub use results::{decode_record, decode_results};
 use serde::Deserialize;
-
-use std::sync::Arc;
 
 /// Schema used by every record of the input JSONL.
 #[derive(Clone, Copy, serde::Serialize)]
@@ -47,8 +45,7 @@ pub struct BedrockBatchInput {
 
 /// Control-plane profile for a region (not its bedrock-runtime inference endpoint).
 pub struct BedrockBatch {
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
+    service: ServiceBinding,
     scope: Option<String>,
 }
 
@@ -101,28 +98,22 @@ fn job_id(id: &str) -> Result<()> {
 impl BedrockBatch {
     /// Uses a host-configured control-plane profile with its normal `SigV4` authentication.
     #[must_use]
-    pub fn new(
-        profile: VendorProfile,
-        transport: Arc<dyn HttpTransport>,
-        scope: Option<String>,
-    ) -> Self {
-        Self {
-            profile,
-            transport,
-            scope,
-        }
+    pub fn new(service: ServiceBinding, scope: Option<String>) -> Self {
+        Self { service, scope }
     }
     fn resource(&self, reference: &JobRef, method: HttpMethod, stop: bool) -> Result<HttpRequest> {
         reference.validate_owner(
             InferenceOperation::Batch,
-            &self.profile.provider,
+            self.service.profile().provider(),
             self.scope.as_deref(),
         )?;
         job_id(reference.id())?;
         let req = HttpRequest::on(
-            &self.profile,
+            self.service.profile(),
             method,
-            self.profile.collection_route(Endpoint::BatchJobs)?,
+            self.service
+                .profile()
+                .collection_route(Endpoint::BatchJobs)?,
         )?;
         let mut url = req.url().clone();
         {
@@ -137,7 +128,7 @@ impl BedrockBatch {
         req.with_url(url.as_str())
     }
     async fn read<T: serde::de::DeserializeOwned>(&self, req: HttpRequest) -> Result<T> {
-        read_dto(check_status(self.transport.send(req).await?).await?).await
+        read_dto(check_status(self.service.transport().send(req).await?).await?).await
     }
     fn job(&self, s: Snapshot) -> Result<BatchJob> {
         job_id(&s.job_arn)?;
@@ -159,7 +150,7 @@ impl BedrockBatch {
         Ok(BatchJob {
             reference: JobRef::new(
                 InferenceOperation::Batch,
-                self.profile.provider.clone(),
+                self.service.profile().provider().clone(),
                 self.scope.clone(),
                 s.job_arn,
             )?,
@@ -193,7 +184,8 @@ impl norte_core::batch::BatchControl for BedrockBatch {
     }
     async fn cancel(&self, job: &JobRef) -> Result<BatchJob> {
         let response = self
-            .transport
+            .service
+            .transport()
             .send(self.resource(job, HttpMethod::Post, true)?)
             .await?;
         norte_http::ported::read_bounded(check_status(response).await?).await?;
@@ -218,9 +210,11 @@ impl norte_core::batch::BatchControl for BedrockBatch {
             return Err(Error::InvalidInput("page size must be 1..=100".into()));
         }
         let req = HttpRequest::on(
-            &self.profile,
+            self.service.profile(),
             HttpMethod::Get,
-            self.profile.collection_route(Endpoint::BatchList)?,
+            self.service
+                .profile()
+                .collection_route(Endpoint::BatchList)?,
         )?;
         let mut url = req.url().clone();
         url.query_pairs_mut()

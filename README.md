@@ -41,25 +41,36 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 Set `OPENAI_MODEL` to the model your application has selected and
-`OPENAI_API_KEY` to the credential supplied by your environment. The
-complete streaming example is available in the cookbook.
+`OPENAI_API_KEY` to the credential supplied by your environment. This example
+shows manual profile configuration; the provider presets are documented below.
 
 <!-- BEGIN GENERATED: responses-quickstart -->
 ```rust
 use std::{env, error::Error};
 
 use futures_util::StreamExt;
-use norte::{Capabilities, Message, Modality, Model, ModelRequest, StreamEvent};
+use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
+use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
+use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let capabilities = Capabilities::builder()
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
-        .build();
-    let model = norte::presets::openai_responses(
-        &env::var("OPENAI_MODEL")?,
-        env::var("OPENAI_API_KEY")?,
+        .build()?;
+    let profile = VendorProfile::builder()
+        .provider("openai")
+        .wire(WIRE_RESPONSES)
+        .base_url("https://api.openai.com/v1")
+        .endpoint(Endpoint::Responses, "responses")
+        .endpoint(Endpoint::CountTokens, "responses/input_tokens")
+        .auth(AuthScheme::bearer(env::var("OPENAI_API_KEY")?))
+        .build()?;
+    let model = OpenAiResponses::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(env::var("OPENAI_MODEL")?)?,
         capabilities,
     )?;
     let mut stream = model
@@ -127,6 +138,7 @@ JSON schema are available independently. See the
 ## Documentation
 
 - [Inference capability and runtime matrix](guide/src/reference/inference.md)
+- [Public API migration guide](guide/src/reference/public-api-migration.md)
 - [User guide](https://jeanvydes.github.io/Norte/)
 - [API reference](https://docs.rs/norte/)
 - [Contributing](CONTRIBUTING.md)

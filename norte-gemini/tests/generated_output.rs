@@ -1,17 +1,19 @@
 //! The same native `GenerateContent` payload is carried by batch records and SSE.
 use futures_util::StreamExt;
-use norte_core::{Capabilities, ModelRef, Result, StreamEvent, batch::ItemOutcome};
-use norte_gemini::{
-    GeminiGenerate, batch::decode_record, generate::output::Generated, presets::gemini_profile,
-};
-use norte_http::{SseEvent, WireAdapter};
+use norte_core::{GenerationCapabilities, Result, StreamEvent, batch::ItemOutcome};
+use norte_gemini::{GeminiGenerate, batch::decode_record, generate::output::Generated, presets};
+use norte_http::{AuthScheme, VendorProfile};
+use norte_http::{GenerationWire, ServiceBinding, SseEvent};
 
 fn adapter() -> Result<GeminiGenerate> {
-    let profile = gemini_profile("fixture")?;
+    let profile = VendorProfile::builder()
+        .preset(presets::generate_content()?)
+        .auth(AuthScheme::header("x-goog-api-key", "fixture"))
+        .build()?;
+    let service = ServiceBinding::builder(profile).build()?;
     GeminiGenerate::new(
-        ModelRef::new(profile.provider.clone(), "fixture".parse()?),
-        profile,
-        Capabilities::default(),
+        service.bind_model("fixture")?,
+        GenerationCapabilities::default(),
     )
 }
 

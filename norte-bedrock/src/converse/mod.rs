@@ -5,16 +5,16 @@ mod request;
 mod stream;
 mod types;
 
-use std::sync::Arc;
-
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result, WireFamily,
+    ContinuityAdapter, GenerationCapabilities, Model, ModelRef, ModelRequest, ModelStream, Result,
+    WireFamily,
 };
 use norte_http::{
-    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, ThinkingControl, VendorProfile,
-    WireAdapter,
+    Endpoint, GenerationWire, HttpRequest, HttpTransport, ModelBinding, Quirk, Quirks,
+    ThinkingControl, VendorProfile,
 };
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::WIRE_CONVERSE;
 use crate::continuity::BedrockContinuity;
@@ -26,7 +26,7 @@ pub use stream::{EventStreamEvent, Limits, WireStream};
 
 /// Decodes an opened `ConverseStream` response under explicit stream limits.
 ///
-/// It is [`WireAdapter::decode_stream`] with the limits a request would carry:
+/// It is [`GenerationWire::decode_stream`] with the limits a request would carry:
 /// the adapter port has no request beside the stream, so a host that wants its
 /// own `StreamLimits` to bound the decoder's state calls this.
 ///
@@ -41,7 +41,7 @@ pub fn decode(
     stream::map(
         stream,
         adapter.continuity.clone(),
-        adapter.profile.quirks(),
+        adapter.binding.profile().quirks(),
         limits,
     )
 }
@@ -54,22 +54,18 @@ pub fn decode(
 /// body is the AWS `EventStream` framing rather than `SSE`.
 #[derive(Clone)]
 pub struct BedrockConverse {
-    reference: ModelRef,
-    capabilities: Capabilities,
-    profile: VendorProfile,
-    /// The transport every call goes through: the target's default, or one a
-    /// host installed.
-    transport: Arc<dyn HttpTransport>,
+    binding: ModelBinding,
+    capabilities: GenerationCapabilities,
     continuity: BedrockContinuity,
 }
 
 #[async_trait::async_trait]
 impl Model for BedrockConverse {
     fn reference(&self) -> &ModelRef {
-        &self.reference
+        self.binding.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         &self.capabilities
     }
 
@@ -80,23 +76,46 @@ impl Model for BedrockConverse {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
         let body = self.request_body(&request)?;
         let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::Inference)?;
-        let mut http = HttpRequest::post_json(&self.profile, &path, &body)?;
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), Endpoint::Inference)?;
+        let mut http = HttpRequest::post_json(self.binding.profile(), &path, &body)?;
         "application/vnd.amazon.eventstream".clone_into(&mut http.accept);
-        let response = self.transport.send(http).await?;
+        let response = self.binding.transport().send(http).await?;
         let response = norte_http::ported::check_status(response).await?;
         let stream = EventStreamEvent::stream_of(response);
         Ok(stream::map(
             stream,
             self.continuity.clone(),
-            self.profile.quirks(),
+            self.binding.profile().quirks(),
             &request.limits,
         ))
     }
 }
 
-impl WireAdapter for BedrockConverse {
+impl BedrockConverse {
+    /// Builds the Converse codec over a validated service/model binding.
+    ///
+    /// # Errors
+    /// Rejects a foreign wire family or quirks this codec cannot apply.
+    pub fn new(binding: ModelBinding, capabilities: GenerationCapabilities) -> Result<Self> {
+        if binding.profile().wire().as_str() != WIRE_CONVERSE {
+            return Err(norte_core::Error::InvalidInput(format!(
+                "bedrock converse requires wire {WIRE_CONVERSE}, received {}",
+                binding.profile().wire()
+            )));
+        }
+        binding.profile().validate_quirks(Self::supports)?;
+        let continuity =
+            BedrockContinuity::new(WireFamily::new(WIRE_CONVERSE)?, binding.reference().clone())
+                .with_quirks(binding.profile().quirks());
+        Ok(Self {
+            binding,
+            capabilities,
+            continuity,
+        })
+    }
+
     /// The quirks this wire honours, and what each one changes:
     ///
     /// - [`Quirk::NoStopSequences`]: the model rejects `stopSequences`, so they
@@ -118,7 +137,8 @@ impl WireAdapter for BedrockConverse {
     ///
     /// A budget control is not accepted: `Converse` has no budget field, and a
     /// model's own is an extension, not a wire shape.
-    fn supports(quirk: &Quirk) -> bool {
+    #[must_use]
+    pub fn supports(quirk: &Quirk) -> bool {
         matches!(
             quirk,
             Quirk::NoStopSequences
@@ -132,36 +152,24 @@ impl WireAdapter for BedrockConverse {
         )
     }
 
-    type Capabilities = Capabilities;
+    /// The profile used by this adapter.
+    #[must_use]
+    pub fn profile(&self) -> &VendorProfile {
+        self.binding.profile()
+    }
+
+    /// The transport shared with this adapter's service binding.
+    #[must_use]
+    pub fn transport(&self) -> &Arc<dyn HttpTransport> {
+        self.binding.transport()
+    }
+}
+
+impl GenerationWire for BedrockConverse {
     type WireStream = WireStream;
 
-    fn new(
-        reference: ModelRef,
-        profile: VendorProfile,
-        capabilities: Capabilities,
-    ) -> Result<Self> {
-        profile.validate_quirks(Self::supports)?;
-        let family = WireFamily::new(WIRE_CONVERSE)?;
-        Ok(Self {
-            continuity: BedrockContinuity::new(family, reference.clone())
-                .with_quirks(profile.quirks()),
-            reference,
-            capabilities,
-            profile,
-            transport: Self::default_transport()?,
-        })
-    }
-
-    fn profile(&self) -> &VendorProfile {
-        &self.profile
-    }
-
-    fn transport(&self) -> &Arc<dyn HttpTransport> {
-        &self.transport
-    }
-
-    fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
-        self.transport = transport;
+    fn profile_quirks(&self) -> &Quirks {
+        self.binding.profile().quirks()
     }
 
     /// The exact JSON body for `request`, with `quirks` applied as if the
@@ -176,15 +184,11 @@ impl WireAdapter for BedrockConverse {
         Ok(serde_json::to_value(self.prepare(request, quirks)?)?)
     }
 
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
-    }
-
     fn decode_stream(&self, stream: Self::WireStream) -> ModelStream {
         stream::map(
             stream,
             self.continuity.clone(),
-            self.profile.quirks(),
+            self.binding.profile().quirks(),
             &norte_core::StreamLimits::default(),
         )
     }
@@ -196,9 +200,10 @@ impl BedrockConverse {
         request: &ModelRequest,
         quirks: &Quirks,
     ) -> Result<types::request::ConverseRequest> {
-        self.capabilities.check_request(&self.reference, request)?;
-        self.profile.check_wire_params(
-            &self.reference,
+        self.capabilities
+            .check_request(self.binding.reference(), request)?;
+        self.binding.profile().check_wire_params(
+            self.binding.reference(),
             &request.params,
             &[
                 norte_core::SupportedParam::Temperature,
@@ -207,7 +212,7 @@ impl BedrockConverse {
                 norte_core::SupportedParam::StopSequences,
             ],
         )?;
-        request::prepare(&self.reference, &self.continuity, quirks, request)
+        request::prepare(self.binding.reference(), &self.continuity, quirks, request)
     }
 }
 

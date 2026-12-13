@@ -2,18 +2,17 @@
 use norte_bedrock::{
     batch::{BedrockBatch, BedrockBatchInput, Invocation, decode_results},
     converse::BedrockConverse,
-    presets::{bedrock_batch_profile_with, bedrock_converse_profile_with},
+    presets,
 };
 use norte_core::batch::BatchControl as _;
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, Result,
+    GenerationCapabilities, Message, ModelRef, ModelRequest, Result,
     batch::{ItemOutcome, NativeBatch},
     operation::JobPhase,
     token_count::TokenCounter,
 };
-use norte_http::{AuthScheme, HttpClient, WireAdapter};
+use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
-use std::sync::Arc;
 #[tokio::test]
 async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Result<()> {
     let id = "arn:aws:bedrock:us-east-1:123456789012:model-invocation-job/abcdefghijkl";
@@ -26,13 +25,16 @@ async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Re
         Answer::json(r#"{"invocationJobSummaries":[],"nextToken":"more"}"#),
     ]);
     let runtime = Server::start(vec![Answer::json(r#"{"inputTokens":4}"#)]);
-    let mut profile = bedrock_batch_profile_with("us-east-1", AuthScheme::None)?
-        .with_endpoint(norte_http::Endpoint::BatchSubmit, "custom/submit")
-        .with_endpoint(norte_http::Endpoint::BatchJobs, "custom/jobs")
-        .with_endpoint(norte_http::Endpoint::BatchList, "custom/list");
-    profile.base_url = ctrl.base.parse().expect("loopback");
-    let model = ModelRef::new(profile.provider.clone(), "test".parse()?);
-    let batch = BedrockBatch::new(profile, Arc::new(HttpClient::new()?), None);
+    let profile = VendorProfile::builder()
+        .preset(presets::batch("us-east-1")?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&ctrl.base)
+        .endpoint(norte_http::Endpoint::BatchSubmit, "custom/submit")
+        .endpoint(norte_http::Endpoint::BatchJobs, "custom/jobs")
+        .endpoint(norte_http::Endpoint::BatchList, "custom/list")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "test".parse()?);
+    let batch = BedrockBatch::new(ServiceBinding::builder(profile).build()?, None);
     let job = batch
         .submit(BedrockBatchInput {
             model: model.clone(),
@@ -55,7 +57,10 @@ async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Re
         ctrl.recorded.lock().expect("recorded")[3].path(),
         "/custom/list?maxResults=5"
     );
-    let mut profile = bedrock_converse_profile_with("us-east-1", AuthScheme::None)?;
+    let profile = VendorProfile::builder()
+        .preset(presets::converse("us-east-1")?)
+        .auth(AuthScheme::bearer("fixture"))
+        .build()?;
     assert!(
         profile
             .collection_route(norte_http::Endpoint::BatchJobs)
@@ -65,8 +70,13 @@ async fn batch_uses_control_plane_and_s3_while_count_uses_converse_input() -> Re
         ctrl.recorded.lock().expect("recorded")[0].path(),
         "/custom/submit"
     );
-    profile.base_url = runtime.base.parse().expect("loopback");
-    let converse = BedrockConverse::new(model.clone(), profile, Capabilities::default())?;
+    let profile = profile.into_builder().base_url(&runtime.base).build()?;
+    let converse = BedrockConverse::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let req = ModelRequest::new(
         model,
         vec![Message::system("instructions"), Message::user("hello")],

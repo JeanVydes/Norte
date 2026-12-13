@@ -11,11 +11,12 @@ pub use stream::FuzzGenerate;
 use std::sync::Arc;
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
+    ContinuityAdapter, GenerationCapabilities, Model, ModelRef, ModelRequest, ModelStream, Result,
     SupportedParam, WireFamily,
 };
 use norte_http::{
-    Endpoint, HttpRequest, HttpTransport, Quirk, Quirks, SseStream, VendorProfile, WireAdapter,
+    Endpoint, GenerationWire, HttpRequest, HttpTransport, ModelBinding, Quirk, Quirks, SseStream,
+    VendorProfile,
 };
 use serde_json::Value;
 
@@ -28,22 +29,18 @@ use crate::continuity::GeminiContinuity;
 /// and reassembles it, so a blocking call is just a collected stream.
 #[derive(Clone)]
 pub struct GeminiGenerate {
-    reference: ModelRef,
-    capabilities: Capabilities,
-    profile: VendorProfile,
-    /// The transport every call goes through: the target's default, or one a
-    /// host installed.
-    transport: Arc<dyn HttpTransport>,
+    binding: ModelBinding,
+    capabilities: GenerationCapabilities,
     continuity: GeminiContinuity,
 }
 
 #[async_trait::async_trait]
 impl Model for GeminiGenerate {
     fn reference(&self) -> &ModelRef {
-        &self.reference
+        self.binding.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         &self.capabilities
     }
 
@@ -54,55 +51,71 @@ impl Model for GeminiGenerate {
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
         let body = self.request_body(&request)?;
         let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::Inference)?;
-        let sse =
-            norte_http::ported::open_stream(self.transport.as_ref(), &self.profile, &path, &body)
-                .await?;
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), Endpoint::Inference)?;
+        let sse = norte_http::ported::open_stream(
+            self.binding.transport().as_ref(),
+            self.binding.profile(),
+            &path,
+            &body,
+        )
+        .await?;
         Ok(self.decode_stream(sse))
     }
 }
 
-impl WireAdapter for GeminiGenerate {
+impl GeminiGenerate {
+    /// Builds the generateContent codec over a validated service/model binding.
+    ///
+    /// # Errors
+    /// Rejects a foreign wire family or quirks this codec cannot apply.
+    pub fn new(binding: ModelBinding, capabilities: GenerationCapabilities) -> Result<Self> {
+        if binding.profile().wire().as_str() != WIRE_GENERATE {
+            return Err(norte_core::Error::InvalidInput(format!(
+                "gemini generate requires wire {WIRE_GENERATE}, received {}",
+                binding.profile().wire()
+            )));
+        }
+        binding.profile().validate_quirks(Self::supports)?;
+        let continuity =
+            GeminiContinuity::new(WireFamily::new(WIRE_GENERATE)?, binding.reference().clone());
+        Ok(Self {
+            binding,
+            capabilities,
+            continuity,
+        })
+    }
+
     /// The quirks this wire honours: the ones that omit a field it would
     /// otherwise write, and the one that renames a usage counter. Its thinking
     /// object and its generation config are its own, so a quirk that would
     /// reshape them is refused at construction.
-    fn supports(quirk: &Quirk) -> bool {
+    #[must_use]
+    pub fn supports(quirk: &Quirk) -> bool {
         matches!(
             quirk,
             Quirk::NoSeed | Quirk::NoStopSequences | Quirk::UsageFieldAliases { .. }
         )
     }
-    type Capabilities = Capabilities;
+    /// The profile used by this adapter.
+    #[must_use]
+    pub fn profile(&self) -> &VendorProfile {
+        self.binding.profile()
+    }
+
+    /// The transport shared with this adapter's service binding.
+    #[must_use]
+    pub fn transport(&self) -> &Arc<dyn HttpTransport> {
+        self.binding.transport()
+    }
+}
+
+impl GenerationWire for GeminiGenerate {
     type WireStream = SseStream;
 
-    fn new(
-        reference: ModelRef,
-        profile: VendorProfile,
-        capabilities: Capabilities,
-    ) -> Result<Self> {
-        profile.validate_quirks(Self::supports)?;
-        let family = WireFamily::new(WIRE_GENERATE)?;
-        Ok(Self {
-            continuity: GeminiContinuity::new(family, reference.clone()),
-            reference,
-            capabilities,
-            profile,
-            transport: Self::default_transport()?,
-        })
-    }
-
-    fn profile(&self) -> &VendorProfile {
-        &self.profile
-    }
-
-    fn transport(&self) -> &Arc<dyn HttpTransport> {
-        &self.transport
-    }
-
-    fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
-        self.transport = transport;
+    fn profile_quirks(&self) -> &Quirks {
+        self.binding.profile().quirks()
     }
 
     /// The exact JSON body for `request`, with `quirks` applied as if the
@@ -114,9 +127,10 @@ impl WireAdapter for GeminiGenerate {
     /// capability error when the profile does not declare a parameter the
     /// request asks for.
     fn request_body_with_quirks(&self, request: &ModelRequest, quirks: &Quirks) -> Result<Value> {
-        self.capabilities.check_request(&self.reference, request)?;
-        self.profile.check_wire_params(
-            &self.reference,
+        self.capabilities
+            .check_request(self.binding.reference(), request)?;
+        self.binding.profile().check_wire_params(
+            self.binding.reference(),
             &request.params,
             &[
                 SupportedParam::Temperature,
@@ -127,13 +141,13 @@ impl WireAdapter for GeminiGenerate {
                 SupportedParam::Seed,
             ],
         )?;
-        let reasoning = if self.capabilities.reasoning.supported {
+        let reasoning = if self.capabilities.reasoning().supported() {
             request.reasoning
         } else {
             norte_core::ReasoningRequest::Automatic
         };
         request::build_with_quirks(
-            &self.reference,
+            self.binding.reference(),
             &self.continuity,
             request,
             reasoning,
@@ -141,12 +155,12 @@ impl WireAdapter for GeminiGenerate {
         )
     }
 
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
-    }
-
     fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone(), self.profile.quirks())
+        stream::map(
+            sse,
+            self.continuity.clone(),
+            self.binding.profile().quirks(),
+        )
     }
 }
 
@@ -154,7 +168,7 @@ impl GeminiGenerate {
     /// Counts the tokens a request would consume, using the vendor's
     /// `countTokens` endpoint so context limits can be checked before the call.
     ///
-    /// It is not part of [`WireAdapter`] because it is not an operation every
+    /// It is not part of [`GenerationWire`] because it is not an operation every
     /// wire has: the endpoint and its body are this vendor's.
     ///
     /// # Errors
@@ -167,14 +181,17 @@ impl GeminiGenerate {
             #[serde(rename = "totalTokens")]
             total_tokens: u64,
         }
-        norte_core::token_count::validate_model(&self.reference, request)?;
-        let body = request::count_body(&self.reference, self.request_body(request)?)?;
+        norte_core::token_count::validate_model(self.binding.reference(), request)?;
+        let body = request::count_body(self.binding.reference(), self.request_body(request)?)?;
         let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::CountTokens)?;
-        let sent = self
-            .transport
-            .send(HttpRequest::post_json(&self.profile, &path, &body)?);
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), Endpoint::CountTokens)?;
+        let sent = self.binding.transport().send(HttpRequest::post_json(
+            self.binding.profile(),
+            &path,
+            &body,
+        )?);
         let response = norte_http::ported::check_status(sent.await?).await?;
         Ok(norte_http::ported::read_dto::<Count>(response)
             .await?
@@ -194,9 +211,9 @@ impl GeminiGenerate {
     /// Returns an error when the request cannot be expressed on this wire or the
     /// endpoint fails.
     pub async fn create_cached_content(&self, request: &ModelRequest, ttl: &str) -> Result<String> {
-        let body = request::build_cache(&self.reference, &self.continuity, request, ttl)?;
-        let sent = self.transport.send(HttpRequest::post_json(
-            &self.profile,
+        let body = request::build_cache(self.binding.reference(), &self.continuity, request, ttl)?;
+        let sent = self.binding.transport().send(HttpRequest::post_json(
+            self.binding.profile(),
             "cachedContents",
             &body,
         )?);

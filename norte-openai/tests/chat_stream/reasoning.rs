@@ -65,10 +65,13 @@ async fn an_opaque_reasoning_block_is_replayed_in_the_next_request() {
             norte_core::Message::tool(vec![norte_core::ToolResultPart::text(call_id, "ok")]),
         ],
     );
-    let body = <norte_openai::OpenAiChat as norte_http::WireAdapter>::new(
-        model().expect("model"),
-        profile_with(&quirks).expect("profile"),
-        norte_core::Capabilities::default(),
+    let body = norte_openai::OpenAiChat::new(
+        norte_http::ServiceBinding::builder(profile_with(&quirks).expect("profile"))
+            .build()
+            .expect("service")
+            .bind_reference(model().expect("model"))
+            .expect("binding"),
+        norte_core::GenerationCapabilities::default(),
     )
     .expect("adapter")
     .request_body(&request)

@@ -37,6 +37,23 @@ impl VendorProfile {
         Ok(path)
     }
 
+    /// Resolves a configured collection route from the service origin.
+    ///
+    /// This is for protocols whose resource plane is a sibling of the API
+    /// version path, while retaining the profile's validated origin.
+    ///
+    /// # Errors
+    /// Rejects a missing or invalid route before constructing a request.
+    pub fn endpoint_from_origin(&self, endpoint: Endpoint) -> Result<Url> {
+        let path = self.collection_route(endpoint)?;
+        let mut url = self.base_url.clone();
+        url.set_path("/");
+        url.set_query(None);
+        url.set_fragment(None);
+        url.join(&format!("/{path}"))
+            .map_err(|error| Error::InvalidInput(format!("endpoint URL: {error}")))
+    }
+
     /// Joins `path` onto the base URL, keeping the base path intact even when it
     /// has no trailing slash.
     ///
@@ -53,26 +70,22 @@ impl VendorProfile {
                 return Ok(url);
             }
         }
-        // A path may carry a query: it is joined as segments and then set as
-        // the query, or `?` would be encoded as part of the last segment.
+        // A path may carry a protocol query. Parse the assembled URL so an
+        // already-escaped model path segment stays escaped exactly once.
         let (path, query) = match path.split_once('?') {
             Some((path, query)) => (path, Some(query)),
             None => (path, None),
         };
-        let mut base = self.base_url.clone();
-        // The base path is a prefix, not a directory: `v1` and `v1/` have to
-        // join `chat` the same way, or an endpoint loses a segment.
-        let mut segments = base.path_segments_mut().map_err(|()| {
-            Error::InvalidInput("endpoint: the base URL cannot be a base".to_owned())
-        })?;
-        segments.pop_if_empty();
-        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
-            segments.push(segment);
+        let mut url = self.base_url.as_str().trim_end_matches('/').to_owned();
+        let path = path.trim_start_matches('/');
+        if !path.is_empty() {
+            url.push('/');
+            url.push_str(path);
         }
-        drop(segments);
         if let Some(query) = query {
-            base.set_query(Some(query));
+            url.push('?');
+            url.push_str(query);
         }
-        Ok(base)
+        Url::parse(&url).map_err(|error| Error::InvalidInput(format!("endpoint URL: {error}")))
     }
 }

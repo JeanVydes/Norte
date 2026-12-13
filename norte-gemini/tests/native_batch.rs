@@ -1,7 +1,7 @@
 //! Native long-running batch and structured Gemini count on a local fixture.
 use norte_core::batch::BatchControl as _;
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, Result,
+    GenerationCapabilities, Message, ModelRef, ModelRequest, Result,
     batch::{BatchItem, ItemId, ItemOutcome, NativeBatch},
     operation::JobPhase,
     token_count::TokenCounter,
@@ -9,9 +9,9 @@ use norte_core::{
 use norte_gemini::{
     batch::{GeminiBatch, GeminiBatchInput, GeminiSubmission},
     generate::GeminiGenerate,
-    presets::gemini_batch_preset,
+    presets,
 };
-use norte_http::WireAdapter;
+use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 #[tokio::test]
 async fn long_running_batch_and_full_request_count() -> Result<()> {
@@ -24,19 +24,24 @@ async fn long_running_batch_and_full_request_count() -> Result<()> {
         Answer::json(r#"{"totalTokens":3}"#),
         Answer::json(r#"{"operations":[],"nextPageToken":"next"}"#),
     ]);
-    let mut profile = gemini_batch_preset()?
-        .profile_with_key("fixture")?
-        .with_endpoint(
+    let profile = VendorProfile::builder()
+        .preset(presets::batch()?)
+        .auth(AuthScheme::header("x-goog-api-key", "fixture"))
+        .base_url(&server.base)
+        .endpoint(
             norte_http::Endpoint::CountTokens,
             "models/{model}:countTokens",
-        );
-    profile = profile
-        .with_endpoint(norte_http::Endpoint::BatchSubmit, "alt/{model}:submit")
-        .with_endpoint(norte_http::Endpoint::BatchJobs, "alt/jobs")
-        .with_endpoint(norte_http::Endpoint::BatchList, "alt/list");
-    profile.base_url = server.base.parse().expect("loopback");
-    let model = ModelRef::new(profile.provider.clone(), "gemini-fixture".parse()?);
-    let generate = GeminiGenerate::new(model.clone(), profile, Capabilities::default())?;
+        )
+        .endpoint(norte_http::Endpoint::BatchSubmit, "alt/{model}:submit")
+        .endpoint(norte_http::Endpoint::BatchJobs, "alt/jobs")
+        .endpoint(norte_http::Endpoint::BatchList, "alt/list")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "gemini-fixture".parse()?);
+    let service = ServiceBinding::builder(profile).build()?;
+    let generate = GeminiGenerate::new(
+        service.bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let port = GeminiBatch::new(generate.clone(), None);
     let req = ModelRequest::new(
         model,

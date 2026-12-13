@@ -4,7 +4,7 @@ pub(super) use futures_util::StreamExt;
 pub(super) use norte_core::{
     ModelId, ModelRef, ProviderErrorKind, ProviderId, StreamEvent, WireFamily,
 };
-pub(super) use norte_http::{SseEvent, SseStream};
+pub(super) use norte_http::{ServiceBinding, SseEvent, SseStream, VendorProfile};
 pub(super) use norte_openai::{OpenAiContinuity, WIRE_RESPONSES};
 
 pub(super) fn continuity() -> norte_core::Result<OpenAiContinuity> {
@@ -19,17 +19,18 @@ pub(super) fn continuity() -> norte_core::Result<OpenAiContinuity> {
 /// would once its transport has opened the stream.
 pub(super) fn decode(sse: SseStream) -> norte_core::Result<norte_core::ModelStream> {
     let reference = ModelRef::new(ProviderId::new("openai")?, ModelId::new("gpt-5")?);
-    let profile = norte_http::VendorProfile::new(
-        reference.provider.clone(),
-        WireFamily::new(WIRE_RESPONSES)?,
-        "https://api.openai.com/v1",
+    let profile = VendorProfile::builder()
+        .provider(reference.provider.clone())
+        .wire(WireFamily::new(WIRE_RESPONSES)?)
+        .base_url("https://api.openai.com/v1")
+        .build()?;
+    let adapter = norte_openai::responses::OpenAiResponses::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(reference)?,
+        norte_core::GenerationCapabilities::default(),
     )?;
-    let adapter = <norte_openai::responses::OpenAiResponses as norte_http::WireAdapter>::new(
-        reference,
-        profile,
-        norte_core::Capabilities::default(),
-    )?;
-    Ok(norte_http::WireAdapter::decode_stream(&adapter, sse))
+    Ok(norte_http::GenerationWire::decode_stream(&adapter, sse))
 }
 
 pub(super) fn stream_of(data: &[&str]) -> SseStream {

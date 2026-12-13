@@ -18,9 +18,9 @@ mod supported_param;
 
 pub use authentication::AuthRequirement;
 pub use body::{ByteStream, collect_with_limit};
-pub use endpoint::{Endpoint, Endpoints, path_for};
+pub use endpoint::{Endpoint, Endpoints, encode_path_segment, path_for};
 pub use error::{Error, Result};
-pub use generation_support::{GenerationSupport, ParameterSupport};
+pub use generation_support::{GenerationSupport, GenerationSupportBuilder, ParameterSupport};
 pub use headers::{HeaderName, Headers};
 pub use quirk::{
     FieldValue, MaxTokensField, Quirk, Quirks, ReasoningFormat, ReasoningReplay, StreamFraming,

@@ -71,7 +71,7 @@ use norte_bench_support::{
     money_opt, tokens,
 };
 use norte_core::{
-    Capabilities, Digest, FnExecutor, Message, Modality, Model, ModelRequest, Role,
+    GenerationCapabilities, Digest, FnExecutor, Message, Modality, Model, ModelRequest, Role,
     StreamAccumulator, StreamLimits, StreamingGranularity, ToolCallPart, ToolContext, ToolKind,
     ToolRegistry, ToolResultPart, ToolSpec, TurnOptions, Usage,
 };
@@ -121,7 +121,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let captured = new_capture();
     let model = RecordingOpenAi::new(
-        route.openai(tool_capabilities())?,
+        route.openai(tool_capabilities()?)?,
         captured.clone(),
         route.pause(),
     );
@@ -312,7 +312,7 @@ async fn after_reload(
 
     let requests = new_capture();
     let elsewhere = RecordingOpenAi::new(
-        route.openai(tool_capabilities())?,
+        route.openai(tool_capabilities()?)?,
         requests.clone(),
         route.pause(),
     );
@@ -449,8 +449,8 @@ fn request(
     request
 }
 
-fn tool_capabilities() -> Capabilities {
-    Capabilities::builder()
+fn tool_capabilities() -> norte_core::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)

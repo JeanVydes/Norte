@@ -3,59 +3,55 @@
 //! not a string silently inserted into a wire without a model field.
 #![forbid(unsafe_code)]
 use norte_core::{
-    Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result,
+    Error, MediaKind, MediaPart, MediaSource, MimeType, Result,
     image_inference::{
         GeneratedImage, ImageEdit, ImageEditor, ImageGenerator, ImageOutput, ImagePrompt, MaskMode,
     },
 };
 use norte_http::{
-    AuthRequirement, Body, Endpoint, HttpMethod, HttpRequest, HttpTransport, MultipartField,
-    VendorProfile,
+    Body, Endpoint, HttpMethod, HttpRequest, ModelBinding, MultipartField,
     ported::{check_status, read_bounded},
-    vendor::{PresetRoute, WirePreset},
 };
-use std::sync::Arc;
 
-/// The official origin and routes, not a discovered model catalog.
-///
-/// # Errors
-/// Returns a profile construction error.
-pub fn profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    preset()?.profile_with_key(api_key)
-}
+/// Credential-free descriptors for the native service.
+pub mod presets {
+    use norte_core::Result;
+    use norte_http::{
+        AuthRequirement, Endpoint,
+        vendor::{PresetRoute, WirePreset},
+    };
 
-/// Inspect public routes and authentication for the native service.
-///
-/// # Errors
-/// Returns an error if the built-in surface is invalid.
-pub fn preset() -> Result<WirePreset<'static>> {
-    use norte_core::operation::InferenceOperation as Op;
-    const ROUTES: &[PresetRoute<'static>] = &[
-        PresetRoute::new(
-            Endpoint::ImageGeneration,
-            "stable-image/generate/core",
-            Some(Op::ImageGeneration),
-        ),
-        PresetRoute::new(
-            Endpoint::ImageEditing,
-            "stable-image/edit/inpaint",
-            Some(Op::ImageEditing),
-        ),
-    ];
-    Ok(WirePreset::new(
-        "stability".parse()?,
-        "stability.image".parse()?,
-        "https://api.stability.ai/v2beta",
-        ROUTES,
-    )?
-    .with_auth_requirement(AuthRequirement::Bearer))
+    /// Stability's image generation and editing service routes.
+    ///
+    /// # Errors
+    /// Returns an error if the built-in service descriptor is invalid.
+    pub fn images() -> Result<WirePreset<'static>> {
+        use norte_core::operation::InferenceOperation as Op;
+        const ROUTES: &[PresetRoute<'static>] = &[
+            PresetRoute::new(
+                Endpoint::ImageGeneration,
+                "stable-image/generate/core",
+                Some(Op::ImageGeneration),
+            ),
+            PresetRoute::new(
+                Endpoint::ImageEditing,
+                "stable-image/edit/inpaint",
+                Some(Op::ImageEditing),
+            ),
+        ];
+        Ok(WirePreset::new(
+            "stability".parse()?,
+            "stability.image".parse()?,
+            "https://api.stability.ai/v2beta",
+            ROUTES,
+        )?
+        .with_auth_requirement(AuthRequirement::Bearer))
+    }
 }
 
 /// A native Core generation and mask inpainting adapter, tied to a host model reference.
 pub struct StabilityImages {
-    model: ModelRef,
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
+    binding: ModelBinding,
 }
 fn field(name: &str, value: impl Into<String>) -> MultipartField {
     MultipartField::Text {
@@ -68,26 +64,13 @@ impl StabilityImages {
     ///
     /// # Errors
     /// Rejects a model from another provider.
-    pub fn new(
-        model: ModelRef,
-        profile: VendorProfile,
-        transport: Arc<dyn HttpTransport>,
-    ) -> Result<Self> {
-        profile.validate_quirks(|_| false)?;
-        if model.provider != profile.provider {
-            return Err(Error::InvalidInput(
-                "Stability model/provider mismatch".into(),
-            ));
-        }
-        Ok(Self {
-            model,
-            profile,
-            transport,
-        })
+    pub fn new(binding: ModelBinding) -> Result<Self> {
+        binding.profile().validate_quirks(|_| false)?;
+        Ok(Self { binding })
     }
     fn unsupported(&self, feature: &str) -> Error {
         Error::Capability {
-            model: self.model.clone(),
+            model: self.binding.reference().clone(),
             feature: feature.into(),
         }
     }
@@ -126,7 +109,7 @@ impl StabilityImages {
         endpoint: Endpoint,
         mut fields: Vec<MultipartField>,
     ) -> Result<ImageOutput> {
-        if self.model != input.model || input.prompt.trim().is_empty() {
+        if *self.binding.reference() != input.model || input.prompt.trim().is_empty() {
             return Err(Error::InvalidInput("invalid image prompt or model".into()));
         }
         if input.prompt.chars().count() > 10000 {
@@ -152,11 +135,14 @@ impl StabilityImages {
         if let Some(seed) = input.rendering.seed {
             fields.push(field("seed", seed.to_string()));
         }
-        let path = self.profile.endpoint_for(&input.model, endpoint)?;
-        let mut request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?
+        let path = self
+            .binding
+            .profile()
+            .endpoint_for(&input.model, endpoint)?;
+        let mut request = HttpRequest::on(self.binding.profile(), HttpMethod::Post, &path)?
             .with_body(Body::Multipart(fields));
         "image/*".clone_into(&mut request.accept);
-        let response = check_status(self.transport.send(request).await?).await?;
+        let response = check_status(self.binding.transport().send(request).await?).await?;
         if response.head.status != 200 {
             return Err(Error::Codec(
                 "expected complete media response with HTTP 200".into(),

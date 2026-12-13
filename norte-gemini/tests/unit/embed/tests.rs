@@ -3,7 +3,7 @@ use norte_core::{
 };
 
 use super::*;
-use crate::WIRE_GENERATE;
+use crate::WIRE_EMBEDDINGS;
 
 fn model() -> ModelRef {
     ModelRef::new(
@@ -13,28 +13,32 @@ fn model() -> ModelRef {
 }
 
 fn profile() -> VendorProfile {
-    VendorProfile::new(
-        norte_core::ProviderId::new("google").expect("provider"),
-        norte_core::WireFamily::new(WIRE_GENERATE).expect("wire"),
-        "https://generativelanguage.googleapis.com/v1beta",
-    )
-    .expect("profile")
+    VendorProfile::builder()
+        .provider(norte_core::ProviderId::new("google").expect("provider"))
+        .wire(norte_core::WireFamily::new(WIRE_EMBEDDINGS).expect("wire"))
+        .base_url("https://generativelanguage.googleapis.com/v1beta")
+        .build()
+        .expect("profile")
 }
 
 fn capabilities() -> EmbeddingCapabilities {
-    let mut capabilities = EmbeddingCapabilities::default();
-    capabilities.supports_dimensions = true;
-    capabilities
-        .modalities
-        .allow_input(Modality::Text, ModalityLimits::default());
-    capabilities
-        .modalities
-        .allow_input(Modality::Image, ModalityLimits::default());
-    capabilities
+    EmbeddingCapabilities::builder()
+        .input(Modality::Text)
+        .input_limits(Modality::Image, ModalityLimits::default())
+        .supports_dimensions(true)
+        .build()
+        .expect("capabilities")
 }
 
 fn adapter() -> GeminiEmbeddings {
-    <GeminiEmbeddings as WireAdapter>::new(model(), profile(), capabilities()).expect("adapter")
+    let service = norte_http::ServiceBinding::builder(profile())
+        .build()
+        .expect("service");
+    GeminiEmbeddings::new(
+        service.bind_reference(model()).expect("model binding"),
+        capabilities(),
+    )
+    .expect("adapter")
 }
 
 fn request(texts: &[&str]) -> EmbeddingRequest {
@@ -114,8 +118,9 @@ fn both_answer_shapes_decode_to_neutral_vectors() {
         "embedding": { "values": [0.5, -0.25] },
         "usageMetadata": { "promptTokenCount": 4, "totalTokenCount": 4 }
     });
+    let single_request = request(&["single"]);
     let answer = adapter()
-        .decode_response(&single, Method::Single)
+        .decode_response(&single_request, &single, Method::Single)
         .expect("decode");
     assert_eq!(answer.embeddings[0].index, 0);
     assert_eq!(answer.embeddings[0].vector, vec![0.5, -0.25]);
@@ -123,8 +128,9 @@ fn both_answer_shapes_decode_to_neutral_vectors() {
     assert_eq!(answer.usage.vendor.get("totalTokenCount"), Some(&json!(4)));
 
     let batch = json!({ "embeddings": [{ "values": [1.0] }, { "values": [2.0] }] });
+    let batch_request = request(&["a", "b"]);
     let answer = adapter()
-        .decode_response(&batch, Method::Batch)
+        .decode_response(&batch_request, &batch, Method::Batch)
         .expect("decode");
     let indices: Vec<u32> = answer.embeddings.iter().map(|entry| entry.index).collect();
     assert_eq!(indices, vec![0, 1]);
@@ -133,7 +139,49 @@ fn both_answer_shapes_decode_to_neutral_vectors() {
 #[test]
 fn an_empty_answer_is_a_codec_error() {
     let error = adapter()
-        .decode_response(&json!({}), Method::Batch)
+        .decode_response(&request(&["a", "b"]), &json!({}), Method::Batch)
         .expect_err("empty");
     assert!(matches!(error, Error::Codec(_)), "{error}");
+}
+
+#[test]
+fn malformed_vectors_and_wrong_response_cardinality_are_rejected() {
+    for malformed in [
+        json!({ "embedding": { "values": [] } }),
+        json!({ "embedding": { "values": [1.0, "bad"] } }),
+        json!({ "embedding": { "values": [1.0e100] } }),
+        json!({ "embedding": {} }),
+        json!({ "embeddings": [{ "values": [1.0] }] }),
+    ] {
+        let request = if malformed.get("embeddings").is_some() {
+            request(&["a", "b"])
+        } else {
+            request(&["a"])
+        };
+        assert!(
+            matches!(
+                adapter().decode_response(
+                    &request,
+                    &malformed,
+                    if request.inputs.len() == 1 {
+                        Method::Single
+                    } else {
+                        Method::Batch
+                    }
+                ),
+                Err(Error::Codec(_))
+            ),
+            "accepted malformed vector response: {malformed}"
+        );
+    }
+}
+
+#[test]
+fn response_vector_width_must_match_the_requested_width() {
+    let request = request(&["a"]).with_dimensions(3);
+    let body = json!({ "embedding": { "values": [1.0, 2.0] } });
+    assert!(matches!(
+        adapter().decode_response(&request, &body, Method::Single),
+        Err(Error::Codec(_))
+    ));
 }

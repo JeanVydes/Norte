@@ -160,7 +160,7 @@ pub(super) fn command(
     let frame = match cmd {
         Cmd::Text(t) => Frame::RealtimeInput(Input::Text(t)),
         Cmd::Audio { pcm, rate } => Frame::RealtimeInput(Input::Audio(Blob {
-            mime_type: format!("audio/pcm;rate={rate}"),
+            mime_type: format!("audio/pcm;rate={}", rate.get()),
             data: base64_encode(&pcm),
         })),
         Cmd::ActivityStart if detection == TurnDetection::Manual => {

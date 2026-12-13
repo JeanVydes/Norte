@@ -12,21 +12,18 @@ async fn native_translation_and_timestamps_do_not_degrade_to_plain_transcription
     ]);
     let (api, model) = setup(&server)?;
     let request = |task| -> Result<_> {
-        Ok(TranscriptionRequest {
-            model: model.clone(),
-            audio: MediaPart::new(
+        Ok(TranscriptionRequest::new(
+            model.clone(),
+            MediaPart::new(
                 MediaKind::Audio,
                 MediaSource::Inline(vec![1; 8]),
                 MimeType::new("audio/wav")?,
             ),
-            task,
-            prompt: None,
-        })
+        )
+        .with_task(task))
     };
-    let word_request = || RecognitionTask::Transcribe {
-        language: None,
-        timing: TranscriptTiming::WordsAndSegments,
-    };
+    let word_request =
+        || RecognitionTask::transcribe_with_timing(TranscriptTiming::WordsAndSegments);
     assert!(matches!(
         api.transcribe(request(word_request())?).await,
         Err(Error::Capability { .. })

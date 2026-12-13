@@ -6,11 +6,18 @@ quirks, supported authentication mechanisms, and public headers before
 loading credentials. A route describes the service operation. Model
 capabilities are declared separately for the model the host binds.
 
-`WirePreset::profile_with_key` supplies a token when the surface advertises a
-single bearer, header or query mechanism. Use `WirePreset::profile` to bind
-an explicitly selected bound authentication scheme, including SigV4. For
-custom deployments, construct a `VendorProfile` or declare a `WirePreset`
-with your own origin and routes. A preset is optional when binding a port.
+Presets contain no credentials and do not create profiles themselves. Feed a
+descriptor into the canonical profile builder, then choose authentication and
+transport explicitly:
+
+The compiled [Responses quickstart](../../README.md#make-a-request) shows a
+complete manual configuration. The OpenAI README shows the preset form, using
+the same `.build()` → service binding → model binding sequence.
+
+The builder validates the merged profile and checks the chosen authentication
+against the preset's credential-free requirements. For custom deployments,
+provide provider, wire, base URL and relative routes directly to
+`VendorProfile::builder()`. A preset is optional when binding a port.
 
 OpenAI generation profiles contain the routes their wire uses. For native
 jobs bind the Batch preset and a separate Files port. Bind Images and Audio

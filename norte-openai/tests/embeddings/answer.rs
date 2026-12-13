@@ -125,12 +125,15 @@ fn a_width_of_zero_is_refused() {
 
 #[test]
 fn a_model_that_does_not_declare_text_input_is_refused() {
-    let mut textless = capabilities();
-    textless.modalities = norte_core::ModalityCapabilities::default();
-    let adapter = <OpenAiEmbeddings as WireAdapter>::new(
-        model().expect("model"),
-        profile().expect("profile"),
-        textless,
+    let reference = model().expect("model");
+    let service = norte_http::ServiceBinding::builder(profile().expect("profile"))
+        .build()
+        .expect("service");
+    let adapter = OpenAiEmbeddings::new(
+        service.bind_reference(reference).expect("binding"),
+        EmbeddingCapabilities::builder()
+            .build()
+            .expect("capabilities"),
     )
     .expect("adapter");
     let error = adapter

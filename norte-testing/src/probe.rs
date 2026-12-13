@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
+    ContinuityAdapter, GenerationCapabilities, Model, ModelRef, ModelRequest, ModelStream, Result,
     StreamEvent,
 };
 
@@ -53,7 +53,7 @@ impl Model for ProbeModel {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 

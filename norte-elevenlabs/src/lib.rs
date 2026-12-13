@@ -12,61 +12,63 @@ use norte_core::{
     },
 };
 use norte_http::{
-    AuthRequirement, Endpoint, HttpRequest, HttpTransport, VendorProfile,
+    Endpoint, HttpRequest, ModelBinding,
     ported::{check_status, read_bounded},
-    vendor::{PresetRoute, WirePreset},
 };
 use serde::Serialize;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
-/// A standard origin and API-key header, not a model catalog.
-///
-/// # Errors
-/// Returns an error if the profile cannot be prepared.
-pub fn profile(api_key: impl Into<String>) -> Result<VendorProfile> {
-    preset()?.profile_with_key(api_key)
-}
+/// Credential-free descriptors for the native service.
+pub mod presets {
+    use norte_core::Result;
+    use norte_http::{
+        AuthRequirement, Endpoint,
+        vendor::{PresetRoute, WirePreset},
+    };
 
-/// Inspect public routes and authentication for the native service.
-///
-/// # Errors
-/// Returns an error if the built-in surface is invalid.
-pub fn preset() -> Result<WirePreset<'static>> {
-    use norte_core::operation::InferenceOperation as Op;
-    const ROUTES: &[PresetRoute<'static>] = &[
-        PresetRoute::new(
-            Endpoint::AudioGeneration,
-            "sound-generation",
-            Some(Op::AudioGeneration),
-        ),
-        PresetRoute::new(
-            Endpoint::MusicGeneration,
-            "music",
-            Some(Op::MusicGeneration),
-        ),
-    ];
-    Ok(WirePreset::new(
-        "elevenlabs".parse()?,
-        "elevenlabs.audio".parse()?,
-        "https://api.elevenlabs.io/v1",
-        ROUTES,
-    )?
-    .with_auth_requirement(AuthRequirement::Header {
-        name: norte_http::HeaderName::new("xi-api-key")?,
-    }))
+    /// `ElevenLabs`' native sound and music service routes.
+    ///
+    /// # Errors
+    /// Returns an error if the built-in service descriptor is invalid.
+    pub fn audio() -> Result<WirePreset<'static>> {
+        use norte_core::operation::InferenceOperation as Op;
+        const ROUTES: &[PresetRoute<'static>] = &[
+            PresetRoute::new(
+                Endpoint::AudioGeneration,
+                "sound-generation",
+                Some(Op::AudioGeneration),
+            ),
+            PresetRoute::new(
+                Endpoint::MusicGeneration,
+                "music",
+                Some(Op::MusicGeneration),
+            ),
+        ];
+        Ok(WirePreset::new(
+            "elevenlabs".parse()?,
+            "elevenlabs.audio".parse()?,
+            "https://api.elevenlabs.io/v1",
+            ROUTES,
+        )?
+        .with_auth_requirement(AuthRequirement::Header {
+            name: norte_http::HeaderName::new("xi-api-key")?,
+        }))
+    }
 }
 
 /// A profile-bound native audio client.
 pub struct ElevenLabsAudio {
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
+    binding: ModelBinding,
 }
 
 impl ElevenLabsAudio {
     /// Bind a host-controlled profile and transport without contacting the service.
-    #[must_use]
-    pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
-        Self { profile, transport }
+    ///
+    /// # Errors
+    /// Returns an error if the profile declares a quirk this adapter cannot honor.
+    pub fn new(binding: ModelBinding) -> Result<Self> {
+        binding.profile().validate_quirks(|_| false)?;
+        Ok(Self { binding })
     }
 
     async fn render(
@@ -76,8 +78,8 @@ impl ElevenLabsAudio {
         body: &impl Serialize,
         description: &str,
     ) -> Result<GeneratedAudio> {
-        self.profile.validate_quirks(|_| false)?;
-        if model.provider != self.profile.provider || description.trim().is_empty() {
+        self.binding.profile().validate_quirks(|_| false)?;
+        if model != self.binding.reference() || description.trim().is_empty() {
             return Err(Error::InvalidInput(
                 "unbound model or empty audio prompt".into(),
             ));
@@ -88,12 +90,12 @@ impl ElevenLabsAudio {
                 limit: 128 * 1024,
             });
         }
-        let mut path = self.profile.endpoint_for(model, endpoint)?;
+        let mut path = self.binding.profile().endpoint_for(model, endpoint)?;
         path.push_str(if path.contains('?') { "&" } else { "?" });
         path.push_str("output_format=mp3_44100_128");
-        let mut request = HttpRequest::post_json(&self.profile, &path, body)?;
+        let mut request = HttpRequest::post_json(self.binding.profile(), &path, body)?;
         "audio/mpeg".clone_into(&mut request.accept);
-        let response = check_status(self.transport.send(request).await?).await?;
+        let response = check_status(self.binding.transport().send(request).await?).await?;
         if response.head.status != 200 {
             return Err(Error::Codec(
                 "expected complete media response with HTTP 200".into(),

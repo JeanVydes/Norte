@@ -2,7 +2,9 @@
 #![cfg(feature = "schema")]
 
 use norte_core::{
-    Capabilities, Digest, ModelId, ModelRef, ProviderId, WireFamily, operation::OperationSupport,
+    Digest, EmbeddingCapabilities, EncodingFormat, FileCapabilities, GenerationCapabilities,
+    ModalityLimits, ModelId, ModelRef, OperationCapabilities, ProviderId, WireFamily,
+    operation::OperationSupport,
 };
 use schemars::{JsonSchema, generate::SchemaSettings, schema_for};
 use serde_json::{Value, json};
@@ -14,6 +16,17 @@ fn name_schema<T: JsonSchema>() -> Value {
     assert_eq!(schema.get("maxLength").and_then(Value::as_u64), Some(128));
     assert!(schema.get("pattern").and_then(Value::as_str).is_some());
     schema
+}
+
+fn has_minimum(schema: &Value, minimum: u64) -> bool {
+    match schema {
+        Value::Object(object) => {
+            object.get("minimum").and_then(Value::as_u64) == Some(minimum)
+                || object.values().any(|value| has_minimum(value, minimum))
+        }
+        Value::Array(values) => values.iter().any(|value| has_minimum(value, minimum)),
+        _ => false,
+    }
 }
 
 #[test]
@@ -48,7 +61,7 @@ fn identifier_schemas_and_serde_preserve_validation() {
 }
 
 #[test]
-fn execution_and_generation_descriptors_compose_in_a_capability_schema() {
+fn operation_and_generation_descriptors_have_distinct_schemas() {
     let option = json!({
         "execution": {"mode": "job", "actions": ["retrieve", "results"]},
         "transport": "http",
@@ -56,19 +69,50 @@ fn execution_and_generation_descriptors_compose_in_a_capability_schema() {
     });
     let support: OperationSupport = serde_json::from_value(option.clone()).expect("support");
     assert_eq!(serde_json::to_value(support).expect("encoded"), option);
-    let capabilities = schema_for!(Capabilities).to_value();
-    for name in [
-        "GenerationSupport",
-        "OperationSupport",
-        "ExecutionMode",
-        "MimeType",
-    ] {
-        assert!(capabilities["$defs"].get(name).is_some(), "missing {name}");
+    let operations = schema_for!(OperationCapabilities).to_value();
+    for name in ["OperationSupport", "ExecutionMode", "MimeType"] {
+        assert!(operations["$defs"].get(name).is_some(), "missing {name}");
     }
+    let generation = schema_for!(GenerationCapabilities).to_value();
+    for name in ["GenerationSupport", "Reasoning", "MimeType"] {
+        assert!(generation["$defs"].get(name).is_some(), "missing {name}");
+    }
+    assert!(generation["$defs"].get("OperationSupport").is_none());
+    assert!(has_minimum(&generation["properties"]["max_context"], 1));
+    assert!(has_minimum(&generation["properties"]["max_output"], 1));
     assert_eq!(
         serde_json::to_value(norte_core::ParameterSupport::Unknown).expect("support"),
         "unknown"
     );
+}
+
+#[test]
+fn embedding_and_file_schemas_include_their_validation_bounds() {
+    let embedding = schema_for!(EmbeddingCapabilities).to_value();
+    assert!(embedding["$defs"].get("EncodingFormat").is_some());
+    assert!(has_minimum(&embedding["properties"]["max_batch"], 1));
+    assert!(has_minimum(&embedding["properties"]["max_input_tokens"], 1));
+    assert!(has_minimum(&embedding["properties"]["dimensions"], 1));
+    let encoding_schema = schema_for!(EncodingFormat).to_value();
+    let encoding_values: Vec<_> = encoding_schema["oneOf"]
+        .as_array()
+        .expect("an enum schema")
+        .iter()
+        .map(|variant| variant["const"].clone())
+        .collect();
+    assert_eq!(Value::Array(encoding_values), json!(["float", "base64"]));
+
+    let files = schema_for!(FileCapabilities).to_value();
+    assert!(has_minimum(&files["properties"]["max_file_bytes"], 1));
+    assert!(has_minimum(
+        &files["properties"]["max_single_upload_bytes"],
+        1
+    ));
+    assert!(has_minimum(&files["properties"]["max_part_bytes"], 1));
+
+    let modality_limits = schema_for!(ModalityLimits).to_value();
+    assert!(has_minimum(&modality_limits["properties"]["max_bytes"], 1));
+    assert!(has_minimum(&modality_limits["properties"]["max_count"], 1));
 }
 
 #[test]

@@ -10,15 +10,15 @@
 
 use base64::Engine as _;
 use futures_util::StreamExt;
-use norte_bedrock::presets::{bedrock_converse, bedrock_converse_profile};
+use norte_bedrock::presets;
 // A case file imports its harness once and gets the names its assertions use,
 // instead of repeating the same imports in each of them.
 pub(super) use norte_core::{
-    Capabilities, ContinuityAdapter, ContinuityToken, Error, FinishReason, Message, Modality,
-    Model, ModelRequest, Part, ProviderErrorKind, ReasoningPart, ReasoningVisibility, Result, Role,
-    StreamEvent,
+    ContinuityAdapter, ContinuityToken, Error, FinishReason, GenerationCapabilities, Message,
+    Modality, Model, ModelRequest, Part, ProviderErrorKind, ReasoningPart, ReasoningVisibility,
+    Result, Role, StreamEvent,
 };
-pub(super) use norte_http::{HttpHead, HttpResponse, Quirks, WireAdapter};
+pub(super) use norte_http::{GenerationWire, HttpHead, HttpResponse, Quirks};
 
 /// The fixture frames, as base64.
 #[path = "../fixtures/frames.rs"]
@@ -55,21 +55,25 @@ pub(super) fn response(frames: &[&str]) -> Result<HttpResponse> {
 
 /// A profile for `us-east-1` signed with test credentials.
 pub(super) fn profile() -> Result<norte_http::VendorProfile> {
-    bedrock_converse_profile(
-        "us-east-1",
-        norte_http::AwsCredentials::new("AKIDEXAMPLE", "secret"),
-    )
+    use norte_http::{AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, VendorProfile};
+    VendorProfile::builder()
+        .preset(presets::converse("us-east-1")?)
+        .auth(AuthScheme::AwsSigV4(AwsSigV4::new(
+            AwsCredentials::new("AKIDEXAMPLE", "secret"),
+            AwsSigningConfig::new("us-east-1", "bedrock"),
+        )))
+        .build()
 }
 
 /// The adapter under test: one model of the Converse wire.
 pub(super) fn adapter() -> Result<norte_bedrock::BedrockConverse> {
-    let capabilities = Capabilities::builder()
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
-        .build();
-    bedrock_converse(
-        "anthropic.claude-sonnet-4-5-v1:0",
-        &profile()?,
+        .build()?;
+    let service = norte_http::ServiceBinding::builder(profile()?).build()?;
+    norte_bedrock::converse::BedrockConverse::new(
+        service.bind_model("anthropic.claude-sonnet-4-5-v1:0")?,
         capabilities,
     )
 }
@@ -84,7 +88,7 @@ pub(super) fn continuity() -> Result<norte_bedrock::BedrockContinuity> {
 
 /// The exact body the adapter would send for `request`.
 pub(super) fn body(request: &ModelRequest) -> Result<serde_json::Value> {
-    WireAdapter::request_body_with_quirks(&adapter()?, request, &Quirks::new())
+    GenerationWire::request_body_with_quirks(&adapter()?, request, &Quirks::new())
 }
 
 /// Every event of the frames, stopping at the first error.

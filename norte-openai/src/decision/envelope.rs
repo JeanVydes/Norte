@@ -110,7 +110,7 @@ impl Envelope {
     pub(super) fn finish(self, r: &DecisionRequest) -> Result<DecisionResponse> {
         let answers = correlation::typed(
             self.answers.into_iter().map(|a| (a.name, a.kind)),
-            &r.questions,
+            r.questions(),
             Answer::resolve,
         )?;
         Ok(DecisionResponse {

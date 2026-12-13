@@ -59,6 +59,12 @@ pub struct RankLimits {
 }
 
 impl RankInput {
+    /// Creates a text input without changing its contents.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text(text.into())
+    }
+
     fn validate_len(&self) -> Result<usize> {
         use crate::{MediaKind, MediaSource};
         match self {
@@ -83,6 +89,12 @@ impl RankInput {
 }
 
 impl RankLimits {
+    /// Starts a builder for the two required local ranking budgets.
+    #[must_use]
+    pub fn builder() -> RankLimitsBuilder {
+        RankLimitsBuilder::default()
+    }
+
     /// Enforce local byte and item budgets before encoding or sending. Host ids
     /// must correlate uniquely and a requested top-k cannot exceed the input.
     ///
@@ -122,6 +134,115 @@ impl RankLimits {
             });
         }
         Ok(())
+    }
+}
+
+/// Builder for nonzero local ranking budgets.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RankLimitsBuilder {
+    documents: Option<usize>,
+    input_bytes: Option<usize>,
+}
+
+impl RankLimitsBuilder {
+    /// Sets the maximum number of candidate documents.
+    #[must_use]
+    pub fn documents(mut self, maximum: usize) -> Self {
+        self.documents = Some(maximum);
+        self
+    }
+
+    /// Sets the maximum cumulative source bytes.
+    #[must_use]
+    pub fn input_bytes(mut self, maximum: usize) -> Self {
+        self.input_bytes = Some(maximum);
+        self
+    }
+
+    /// Builds limits after rejecting missing or zero budgets.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when either required budget is missing or zero.
+    pub fn build(self) -> Result<RankLimits> {
+        let documents = self.documents.and_then(NonZeroUsize::new).ok_or_else(|| {
+            Error::InvalidInput("rerank document limit must be greater than zero".into())
+        })?;
+        let input_bytes = self
+            .input_bytes
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| {
+                Error::InvalidInput("rerank input byte limit must be greater than zero".into())
+            })?;
+        Ok(RankLimits {
+            documents,
+            input_bytes,
+        })
+    }
+}
+
+impl RankDocument {
+    /// Creates an unlabelled candidate document.
+    #[must_use]
+    pub fn new(content: RankInput) -> Self {
+        Self { id: None, content }
+    }
+
+    /// Assigns a host correlation id.
+    #[must_use]
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+}
+
+impl RerankRequest {
+    /// Creates a request while retaining the full multimodal input contract.
+    #[must_use]
+    pub fn new(query: RankInput, documents: Vec<RankDocument>) -> Self {
+        Self {
+            query,
+            documents,
+            top_k: None,
+            truncation: None,
+        }
+    }
+
+    /// Creates a text query and one text candidate per document.
+    #[must_use]
+    pub fn text<Q, I, S>(query: Q, documents: I) -> Self
+    where
+        Q: Into<String>,
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::new(
+            RankInput::text(query),
+            documents
+                .into_iter()
+                .map(|text| RankDocument::new(RankInput::text(text)))
+                .collect(),
+        )
+    }
+
+    /// Requests a positive number of top-ranked candidates.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `top_k` is zero.
+    pub fn with_top_k(mut self, top_k: usize) -> Result<Self> {
+        self.top_k =
+            Some(NonZeroUsize::new(top_k).ok_or_else(|| {
+                Error::InvalidInput("rerank top_k must be greater than zero".into())
+            })?);
+        Ok(self)
+    }
+
+    /// Selects the native truncation policy.
+    #[must_use]
+    pub fn with_truncation(mut self, truncation: RankTruncation) -> Self {
+        self.truncation = Some(truncation);
+        self
     }
 }
 

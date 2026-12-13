@@ -5,7 +5,7 @@ Norte is a set of SDK ports and adapters, not the agent that uses them. The host
 ## Dependency boundaries
 
 - `norte-types` owns cross-cutting value types; `norte-core` owns model, tool, file, media and continuity contracts. Neither selects a provider or opens HTTP connections.
-- `norte-http` owns the HTTP port, request preparation, transport implementations and shared framing. Its inference helpers compose this machinery; a raw port caller does not need a model, vendor profile or inference decoder. The `WireAdapter` convenience trait groups adapter construction, wire conversion and profile-based discovery. It is not the mandatory API for implementing a transport or a Files capability.
+- `norte-http` owns HTTP request preparation, transport implementations and shared framing. `GenerationWire` describes generation request encoding and stream decoding for adapters that expose those inspection hooks; discovery is a service operation on `ServiceBinding`, and auxiliary operations keep their own contracts.
 - Provider crates know what an endpoint means, which status codes and response fields it requires, and how to map vendor data into core contracts. A successful socket exchange is not proof that a provider operation succeeded. Shared body-reading functions do not interpret status for the caller.
 - MCP is a protocol client/server over its own message transports. Tools and telemetry are optional consumers: browser control uses the shared HTTP port for HTTP and a separate CDP socket for target commands; telemetry decorates the port rather than opening a second connection. The facade selects optional capabilities. Test fixtures do not supply production behavior.
 

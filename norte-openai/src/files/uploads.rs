@@ -6,12 +6,12 @@
 //! these calls is ambiguous, because the provider may have accepted the
 //! request, so none of them is retried blindly.
 
-use std::sync::Arc;
-
 use jiff::Timestamp;
 use norte_core::{Error, FileMetadata, FileSource, MimeType, PartReader, Result};
 use norte_http::ported::{check_status, read_json};
-use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
+use norte_http::{
+    Body, Endpoint, HttpMethod, HttpRequest, MultipartField, ServiceBinding, encode_path_segment,
+};
 
 use super::OpenAiFiles;
 
@@ -34,8 +34,6 @@ pub struct UploadSession {
 /// The `OpenAI` Uploads API, over the shared transport.
 #[derive(Clone)]
 pub struct OpenAiUploads {
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
     /// The Files adapter the completed transfer is read through: an upload ends
     /// in one File, and there is one decoder for a File answer.
     files: OpenAiFiles,
@@ -44,21 +42,21 @@ pub struct OpenAiUploads {
 impl std::fmt::Debug for OpenAiUploads {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenAiUploads")
-            .field("profile", &self.profile)
+            .field("profile", self.files.service.profile())
             .finish_non_exhaustive()
     }
 }
 
 impl OpenAiUploads {
-    /// An Uploads client against `profile`, sending through `transport`.
-    #[must_use]
-    pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
-        let files = OpenAiFiles::new(profile.clone(), Arc::clone(&transport));
-        Self {
-            profile,
-            transport,
-            files,
-        }
+    /// An Uploads client against a validated service binding.
+    ///
+    /// # Errors
+    /// Returns an error when the profile has no valid Uploads route or Files route.
+    pub fn new(service: ServiceBinding) -> Result<Self> {
+        service.profile().collection_route(Endpoint::Uploads)?;
+        Ok(Self {
+            files: OpenAiFiles::new(service)?,
+        })
     }
 
     /// Names the namespace of files returned by a completed upload, using the
@@ -88,8 +86,13 @@ impl OpenAiUploads {
             "purpose": purpose,
             "bytes": bytes,
         });
-        let request = HttpRequest::post_json(&self.profile, "uploads", &body)?;
-        let response = self.transport.send(request).await?;
+        let route = self
+            .files
+            .service
+            .profile()
+            .collection_route(Endpoint::Uploads)?;
+        let request = HttpRequest::post_json(self.files.service.profile(), route, &body)?;
+        let response = self.files.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let value = read_json(response).await?;
         let id = value
@@ -120,16 +123,16 @@ impl OpenAiUploads {
                 limit: MAX_PART_BYTES,
             });
         }
-        let path = format!("uploads/{}/parts", session.id);
+        let path = self.session_path(&session.id, "parts")?;
         let fields = vec![MultipartField::File {
             name: "data".to_owned(),
             filename: session.filename.clone(),
             mime: "application/octet-stream".to_owned(),
             bytes,
         }];
-        let mut request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?;
+        let mut request = HttpRequest::on(self.files.service.profile(), HttpMethod::Post, &path)?;
         request.body = Body::Multipart(fields);
-        let response = self.transport.send(request).await?;
+        let response = self.files.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let value = read_json(response).await?;
         value
@@ -153,10 +156,10 @@ impl OpenAiUploads {
         session: &UploadSession,
         part_ids: &[String],
     ) -> Result<FileMetadata> {
-        let path = format!("uploads/{}/complete", session.id);
+        let path = self.session_path(&session.id, "complete")?;
         let body = serde_json::json!({ "part_ids": part_ids });
-        let request = HttpRequest::post_json(&self.profile, &path, &body)?;
-        let response = self.transport.send(request).await?;
+        let request = HttpRequest::post_json(self.files.service.profile(), &path, &body)?;
+        let response = self.files.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let value = read_json(response).await?;
         // The completion answers with the File under `file`. Anything else is
@@ -173,11 +176,24 @@ impl OpenAiUploads {
     ///
     /// Returns an error when the provider refuses the cancellation.
     pub async fn cancel(&self, session: &UploadSession) -> Result<()> {
-        let path = format!("uploads/{}/cancel", session.id);
-        let request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?;
-        let response = self.transport.send(request).await?;
+        let path = self.session_path(&session.id, "cancel")?;
+        let request = HttpRequest::on(self.files.service.profile(), HttpMethod::Post, &path)?;
+        let response = self.files.service.transport().send(request).await?;
         check_status(response).await?;
         Ok(())
+    }
+
+    fn session_path(&self, id: &str, suffix: &str) -> Result<String> {
+        let id = encode_path_segment(id).ok_or_else(|| {
+            Error::InvalidInput("openai uploads: empty or traversing upload id".into())
+        })?;
+        Ok(format!(
+            "{}/{id}/{suffix}",
+            self.files
+                .service
+                .profile()
+                .collection_route(Endpoint::Uploads)?
+        ))
     }
 
     /// Uploads `source` by parts and completes it, returning the file.

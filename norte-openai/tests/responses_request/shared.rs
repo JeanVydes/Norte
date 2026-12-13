@@ -3,20 +3,29 @@
 pub(super) use norte_core::{
     ModelId, ModelRef, ModelRequest, ProviderId, ReasoningEffort, ToolKind, WireFamily,
 };
-pub(super) use norte_http::{Quirks, WireAdapter};
+pub(super) use norte_http::{GenerationWire, Quirks, ServiceBinding, VendorProfile};
 pub(super) use norte_openai::responses::OpenAiResponses;
 pub(super) use norte_openai::{OpenAiContinuity, WIRE_RESPONSES};
 pub(super) use serde_json::Value;
 
 /// The body an adapter built for `model()` produces under `quirks`.
 pub(super) fn quirked(quirks: &Quirks, request: &ModelRequest) -> norte_core::Result<Value> {
-    <OpenAiResponses as WireAdapter>::new(model()?, profile(&model()?)?, text_capabilities())?
-        .request_body_with_quirks(request, quirks)
+    OpenAiResponses::new(
+        ServiceBinding::builder(profile(&model()?)?)
+            .build()?
+            .bind_reference(model()?)?,
+        text_capabilities(),
+    )?
+    .request_body_with_quirks(request, quirks)
 }
 
 /// The capabilities a Responses adapter is built with in these tests.
-pub(super) fn text_capabilities() -> norte_core::Capabilities {
-    norte_core::Capabilities::builder()
+#[allow(
+    clippy::expect_used,
+    reason = "the fixed fixture capabilities are validated constants"
+)]
+pub(super) fn text_capabilities() -> norte_core::GenerationCapabilities {
+    norte_core::GenerationCapabilities::builder()
         .input(norte_core::Modality::Text)
         .output(norte_core::Modality::Text)
         // The tests exercise every thing the mapping can write: function and
@@ -29,32 +38,33 @@ pub(super) fn text_capabilities() -> norte_core::Capabilities {
         .input(norte_core::Modality::Document)
         .feature(norte_core::Feature::Logprobs)
         .feature(norte_core::Feature::ForcedToolChoice)
-        .reasoning(norte_core::Reasoning {
-            supported: true,
-            can_disable: true,
-            efforts: [
-                ReasoningEffort::Minimal,
-                ReasoningEffort::Low,
-                ReasoningEffort::Medium,
-                ReasoningEffort::High,
-                ReasoningEffort::XHigh,
-                ReasoningEffort::Max,
-            ]
-            .into_iter()
-            .collect(),
-            supports_budget: true,
-            max_budget: None,
-        })
+        .reasoning(
+            norte_core::Reasoning::builder()
+                .supported(true)
+                .can_disable(true)
+                .efforts([
+                    ReasoningEffort::Minimal,
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                    ReasoningEffort::XHigh,
+                    ReasoningEffort::Max,
+                ])
+                .supports_budget(true)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
         .build()
+        .expect("valid generation capabilities")
 }
 
 /// The vendor profile a Responses adapter is built with in these tests.
 pub(super) fn profile(model: &ModelRef) -> norte_core::Result<norte_http::VendorProfile> {
-    norte_http::VendorProfile::new(
-        model.provider.clone(),
-        WireFamily::new(WIRE_RESPONSES)?,
-        "https://api.openai.com/v1",
-    )
+    VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire(WireFamily::new(WIRE_RESPONSES)?)
+        .base_url("https://api.openai.com/v1")
+        .build()
 }
 
 /// Builds the wire body for one Responses request with no quirks: an adapter
@@ -65,8 +75,12 @@ pub(super) fn build(
     request: &ModelRequest,
 ) -> norte_core::Result<Value> {
     let _ = continuity;
-    let adapter =
-        <OpenAiResponses as WireAdapter>::new(model.clone(), profile(model)?, text_capabilities())?;
+    let adapter = OpenAiResponses::new(
+        ServiceBinding::builder(profile(model)?)
+            .build()?
+            .bind_reference(model.clone())?,
+        text_capabilities(),
+    )?;
     adapter.request_body(request)
 }
 

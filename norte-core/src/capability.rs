@@ -10,6 +10,9 @@ use crate::model::{GenerationParams, MAX_TOP_LOGPROBS, ModelRequest};
 use crate::tool::ToolSpec;
 use norte_types::{GenerationSupport, ParameterSupport};
 
+mod reasoning;
+pub use reasoning::{Reasoning, ReasoningBuilder, ReasoningEffort, ReasoningRequest};
+
 pub use norte_types::Modality;
 impl From<MediaKind> for Modality {
     fn from(kind: MediaKind) -> Self {
@@ -25,21 +28,47 @@ impl From<MediaKind> for Modality {
 /// Per-modality limits supplied by the host. Every field is optional and an
 /// empty set means "no restriction": the framework enforces only what the host
 /// configures, so it never needs to know any model.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModalityLimits {
     /// Accepted MIME types. Empty means any MIME type is accepted.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub mime_types: BTreeSet<MimeType>,
+    mime_types: BTreeSet<MimeType>,
     /// Maximum inline payload size in bytes, when the bytes travel with the part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_bytes: Option<u64>,
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    max_bytes: Option<u64>,
     /// Maximum number of parts of this modality per request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_count: Option<u32>,
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    max_count: Option<u32>,
 }
 
 impl ModalityLimits {
+    /// Starts a builder for host-local modality constraints.
+    #[must_use]
+    pub fn builder() -> ModalityLimitsBuilder {
+        ModalityLimitsBuilder::default()
+    }
+
+    /// Accepted MIME types. An empty set accepts any MIME type.
+    #[must_use]
+    pub fn mime_types(&self) -> &BTreeSet<MimeType> {
+        &self.mime_types
+    }
+
+    /// Maximum inline payload size, when configured.
+    #[must_use]
+    pub fn max_bytes(&self) -> Option<u64> {
+        self.max_bytes
+    }
+
+    /// Maximum number of parts in one request, when configured.
+    #[must_use]
+    pub fn max_count(&self) -> Option<u32> {
+        self.max_count
+    }
+
     /// Whether the limits accept a MIME type; no configured types accepts any.
     #[must_use]
     pub fn accepts_mime(&self, mime: &MimeType) -> bool {
@@ -47,43 +76,120 @@ impl ModalityLimits {
     }
 }
 
+impl<'de> Deserialize<'de> for ModalityLimits {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Repr {
+            #[serde(default)]
+            mime_types: BTreeSet<MimeType>,
+            #[serde(default)]
+            max_bytes: Option<u64>,
+            #[serde(default)]
+            max_count: Option<u32>,
+        }
+        let value = Repr::deserialize(deserializer)?;
+        let limits = ModalityLimits {
+            mime_types: value.mime_types,
+            max_bytes: value.max_bytes,
+            max_count: value.max_count,
+        };
+        limits.validate().map_err(serde::de::Error::custom)?;
+        Ok(limits)
+    }
+}
+
+impl ModalityLimits {
+    fn validate(&self) -> Result<()> {
+        if self.max_bytes == Some(0) || self.max_count == Some(0) {
+            return Err(Error::InvalidInput(
+                "modality limits must be positive when specified".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Builder for [`ModalityLimits`].
+#[derive(Clone, Debug, Default)]
+pub struct ModalityLimitsBuilder {
+    limits: ModalityLimits,
+}
+
+impl ModalityLimitsBuilder {
+    /// Adds one accepted MIME type.
+    #[must_use]
+    pub fn mime_type(mut self, mime: MimeType) -> Self {
+        self.limits.mime_types.insert(mime);
+        self
+    }
+
+    /// Adds each accepted MIME type.
+    #[must_use]
+    pub fn mime_types(mut self, mime_types: impl IntoIterator<Item = MimeType>) -> Self {
+        self.limits.mime_types.extend(mime_types);
+        self
+    }
+
+    /// Sets the maximum inline byte length.
+    #[must_use]
+    pub fn max_bytes(mut self, bytes: u64) -> Self {
+        self.limits.max_bytes = Some(bytes);
+        self
+    }
+
+    /// Sets the maximum number of parts of this modality.
+    #[must_use]
+    pub fn max_count(mut self, count: u32) -> Self {
+        self.limits.max_count = Some(count);
+        self
+    }
+
+    /// Validates and finishes the limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a configured byte or part limit is zero.
+    pub fn build(self) -> Result<ModalityLimits> {
+        self.limits.validate()?;
+        Ok(self.limits)
+    }
+}
+
 /// What the model accepts on input and can produce on output. Input modalities
 /// carry the host's limits; output modalities are a plain set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ModalityCapabilities {
     /// The accepted input modalities, each with its limits.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub input: BTreeMap<Modality, ModalityLimits>,
+    input: BTreeMap<Modality, ModalityLimits>,
     /// The modalities the model can produce.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub output: BTreeSet<Modality>,
+    output: BTreeSet<Modality>,
 }
 
 impl ModalityCapabilities {
-    /// Input modalities without extra limits, and output modalities.
+    /// Starts a builder for a neutral input/output modality declaration.
     #[must_use]
-    pub fn new(
-        input: impl IntoIterator<Item = Modality>,
-        output: impl IntoIterator<Item = Modality>,
-    ) -> Self {
-        Self {
-            input: input
-                .into_iter()
-                .map(|m| (m, ModalityLimits::default()))
-                .collect(),
-            output: output.into_iter().collect(),
-        }
+    pub fn builder() -> ModalityCapabilitiesBuilder {
+        ModalityCapabilitiesBuilder::default()
     }
 
-    /// Accepts `modality` on input under `limits`.
-    pub fn allow_input(&mut self, modality: Modality, limits: ModalityLimits) {
-        self.input.insert(modality, limits);
+    /// Declared input modalities and their limits.
+    #[must_use]
+    pub fn input(&self) -> &BTreeMap<Modality, ModalityLimits> {
+        &self.input
     }
 
-    /// Produces `modality` on output.
-    pub fn allow_output(&mut self, modality: Modality) {
-        self.output.insert(modality);
+    /// Declared output modalities.
+    #[must_use]
+    pub fn output(&self) -> &BTreeSet<Modality> {
+        &self.output
     }
 
     /// Whether `modality` is accepted on input.
@@ -105,62 +211,105 @@ impl ModalityCapabilities {
     }
 }
 
-/// How hard the model should reason.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ReasoningEffort {
-    /// The least effort the model offers.
-    Minimal,
-    /// A low effort level.
-    Low,
-    /// A medium effort level.
-    Medium,
-    /// A high effort level.
-    High,
-    /// An extended high effort, above [`Self::High`], where the model offers it.
-    #[serde(rename = "xhigh")]
-    XHigh,
-    /// The greatest effort a model offers.
-    Max,
+/// Builder for shared modality capability declarations.
+#[derive(Clone, Debug, Default)]
+pub struct ModalityCapabilitiesBuilder {
+    capabilities: ModalityCapabilities,
 }
 
-/// A reasoning request in neutral terms. The host resolves it against the
-/// per-model capability data; an unsupported request is a typed error, never a
-/// silent downgrade.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case", tag = "mode", content = "value")]
-#[non_exhaustive]
-pub enum ReasoningRequest {
-    /// No reasoning.
-    Disabled,
-    /// Whatever the model decides.
-    #[default]
-    Automatic,
-    /// A named effort level.
-    Effort(ReasoningEffort),
-    /// A cap on reasoning tokens.
-    Budget(u32),
+impl ModalityCapabilitiesBuilder {
+    /// Declares an input modality with no additional host limits.
+    #[must_use]
+    pub fn input(mut self, modality: Modality) -> Self {
+        self.capabilities.input.entry(modality).or_default();
+        self
+    }
+
+    /// Declares an input modality with host-defined limits.
+    #[must_use]
+    pub fn input_limits(mut self, modality: Modality, limits: ModalityLimits) -> Self {
+        self.capabilities.input.insert(modality, limits);
+        self
+    }
+
+    /// Declares one output modality.
+    #[must_use]
+    pub fn output(mut self, modality: Modality) -> Self {
+        self.capabilities.output.insert(modality);
+        self
+    }
+
+    /// Merges another declaration, intersecting constraints for shared input modalities.
+    ///
+    /// When both declarations constrain MIME types, their intersection is used;
+    /// an empty intersection is a conflict. Numeric limits compose by taking the
+    /// lower maximum. An absent limit means unrestricted and therefore yields to
+    /// a configured limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidInput`] when two MIME constraints for one input
+    /// modality have no common accepted type.
+    pub fn extend(mut self, other: &ModalityCapabilities) -> Result<Self> {
+        for (modality, limits) in &other.input {
+            match self.capabilities.input.get_mut(modality) {
+                Some(existing) => merge_modality_limits(*modality, existing, limits)?,
+                None => {
+                    self.capabilities.input.insert(*modality, limits.clone());
+                }
+            }
+        }
+        self.capabilities
+            .output
+            .extend(other.output.iter().copied());
+        Ok(self)
+    }
+
+    /// Finishes this infallible declaration.
+    #[must_use]
+    pub fn build(self) -> ModalityCapabilities {
+        self.capabilities
+    }
 }
 
-/// What a model's reasoning supports.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Reasoning {
-    /// Whether the model reasons at all.
-    pub supported: bool,
-    /// Whether the host may turn reasoning off.
-    pub can_disable: bool,
-    /// The effort levels the model accepts.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub efforts: BTreeSet<ReasoningEffort>,
-    /// Whether the model accepts a reasoning token budget.
-    pub supports_budget: bool,
-    /// The largest budget the model accepts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_budget: Option<u32>,
+fn merge_modality_limits(
+    modality: Modality,
+    existing: &mut ModalityLimits,
+    incoming: &ModalityLimits,
+) -> Result<()> {
+    let mime_types = match (
+        existing.mime_types.is_empty(),
+        incoming.mime_types.is_empty(),
+    ) {
+        (true, true) => BTreeSet::new(),
+        (true, false) => incoming.mime_types.clone(),
+        (false, true) => existing.mime_types.clone(),
+        (false, false) => {
+            let intersection: BTreeSet<_> = existing
+                .mime_types
+                .intersection(&incoming.mime_types)
+                .cloned()
+                .collect();
+            if intersection.is_empty() {
+                return Err(Error::InvalidInput(format!(
+                    "conflicting MIME limits for input modality {modality:?}"
+                )));
+            }
+            intersection
+        }
+    };
+    existing.mime_types = mime_types;
+    existing.max_bytes = min_option(existing.max_bytes, incoming.max_bytes);
+    existing.max_count = min_option(existing.max_count, incoming.max_count);
+    Ok(())
+}
+
+fn min_option<T: Ord + Copy>(left: Option<T>, right: Option<T>) -> Option<T> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (None, None) => None,
+    }
 }
 
 /// How a tool reaches the model.
@@ -191,15 +340,12 @@ pub enum StreamingGranularity {
     Disabled,
 }
 
-/// Whether and how the model caches prompt prefixes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A prompt-cache mechanism supported by the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
-pub enum CacheMode {
-    /// No caching.
-    #[default]
-    None,
+pub enum CacheMechanism {
     /// The provider caches prefixes on its own.
     Automatic,
     /// The host marks the content that may be cached.

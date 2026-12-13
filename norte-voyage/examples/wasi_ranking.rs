@@ -12,11 +12,11 @@ fn main() -> norte_core::Result<()> {
         rerank::{RankDocument, RankInput, RankLimits, RerankRequest, Reranker},
     };
     use norte_http::{
-        Endpoint, VendorProfile, ported::ranking::HttpReranker,
+        Endpoint, ServiceBinding, VendorProfile, ported::ranking::HttpReranker,
         transports::wasi_http::WasiHttpTransport,
     };
     use norte_voyage::rerank::{Documents, IndexedRanking, Truncation};
-    use std::{num::NonZeroUsize, sync::Arc};
+    use std::sync::Arc;
     let origin = std::env::args()
         .nth(1)
         .ok_or_else(|| Error::InvalidInput("provide a loopback fixture origin".into()))?;
@@ -26,31 +26,31 @@ fn main() -> norte_core::Result<()> {
         return Err(Error::InvalidInput("test fixture must be local".into()));
     }
     let reference: ModelRef = "local-fixture/host-chosen".parse()?;
-    let profile = VendorProfile::new(reference.provider.clone(), "indexed".parse()?, &origin)?
-        .with_endpoint(Endpoint::Rerank, "rank-fixture");
+    let profile = VendorProfile::builder()
+        .provider(reference.provider.clone())
+        .wire("indexed")
+        .base_url(&origin)
+        .endpoint(Endpoint::Rerank, "rank-fixture")
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .transport(Arc::new(WasiHttpTransport::new()))
+        .build()?
+        .bind_reference(reference)?;
     let port = HttpReranker::new(
-        reference,
-        profile,
+        binding,
         IndexedRanking {
             documents: Documents::Text,
             truncation: Truncation::Unavailable,
         },
-        RankLimits {
-            documents: NonZeroUsize::MIN,
-            input_bytes: NonZeroUsize::new(128)
-                .ok_or_else(|| Error::InvalidInput("invalid budget".into()))?,
-        },
-        Arc::new(WasiHttpTransport::new()),
+        RankLimits::builder()
+            .documents(1)
+            .input_bytes(128)
+            .build()?,
     )?;
-    let response = futures_executor::block_on(port.rerank(RerankRequest {
-        query: RankInput::Text("green".into()),
-        documents: vec![RankDocument {
-            id: Some("source".into()),
-            content: RankInput::Text("tree".into()),
-        }],
-        top_k: None,
-        truncation: None,
-    }))?;
+    let response = futures_executor::block_on(port.rerank(RerankRequest::new(
+        RankInput::text("green"),
+        vec![RankDocument::new(RankInput::text("tree")).with_id("source")],
+    )))?;
     if !response.results.first().is_some_and(|r| {
         r.id.as_deref() == Some("source") && r.score.to_bits() == 0.75_f64.to_bits()
     }) {

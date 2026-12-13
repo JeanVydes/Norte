@@ -51,12 +51,12 @@ async fn serve(answer: Answer) -> std::io::Result<String> {
 }
 
 fn profile(base: &str) -> norte_core::Result<VendorProfile> {
-    Ok(VendorProfile::new(
-        ProviderId::new("acme")?,
-        WireFamily::new("acme.wire")?,
-        base,
-    )?
-    .with_endpoint(Endpoint::Inference, "events"))
+    VendorProfile::builder()
+        .provider(ProviderId::new("acme")?)
+        .wire(WireFamily::new("acme.wire")?)
+        .base_url(base)
+        .endpoint(Endpoint::Inference, "events")
+        .build()
 }
 
 fn request(base: &str) -> norte_core::Result<HttpRequest> {
@@ -156,16 +156,16 @@ async fn a_sigv4_profile_is_signed_over_what_is_sent() -> norte_core::Result<()>
         text
     });
     let base = format!("http://{address}");
-    let profile = VendorProfile::new(
-        ProviderId::new("aws")?,
-        WireFamily::new("bedrock.converse")?,
-        &base,
-    )?
-    .with_endpoint(Endpoint::Inference, "model/x/converse")
-    .with_auth(norte_http::AuthScheme::AwsSigV4(norte_http::AwsSigV4::new(
-        norte_http::AwsCredentials::new("AKIDEXAMPLE", "secret"),
-        norte_http::AwsSigningConfig::new("us-east-1", "bedrock"),
-    )));
+    let profile = VendorProfile::builder()
+        .provider(ProviderId::new("aws")?)
+        .wire(WireFamily::new("bedrock.converse")?)
+        .base_url(&base)
+        .endpoint(Endpoint::Inference, "model/x/converse")
+        .auth(norte_http::AuthScheme::AwsSigV4(norte_http::AwsSigV4::new(
+            norte_http::AwsCredentials::new("AKIDEXAMPLE", "secret"),
+            norte_http::AwsSigningConfig::new("us-east-1", "bedrock"),
+        )))
+        .build()?;
     let transport = NativeTransport::new()?;
     let request = HttpRequest::post_json(&profile, "model/x/converse", &serde_json::json!({}))?;
     transport.send(request).await?;
@@ -225,11 +225,11 @@ async fn a_connection_that_never_reached_the_server_is_retried() -> norte_core::
     });
 
     let base = format!("http://{address}");
-    let profile = VendorProfile::new(
-        ProviderId::new("acme")?,
-        WireFamily::new("acme.wire")?,
-        &format!("{base}/v1"),
-    )?;
+    let profile = VendorProfile::builder()
+        .provider(ProviderId::new("acme")?)
+        .wire(WireFamily::new("acme.wire")?)
+        .base_url(format!("{base}/v1"))
+        .build()?;
     let transport = NativeTransport::new()?;
     let request = HttpRequest::on(&profile, norte_http::HttpMethod::Get, "models")?;
     let response = transport

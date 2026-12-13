@@ -3,10 +3,9 @@
 use std::{collections::BTreeSet, error::Error};
 
 use norte_core::{
-    Capabilities, Feature, Message, Modality, Model, ModelRequest, Part, Reasoning,
+    Feature, GenerationCapabilities, Message, Modality, Model, ModelRequest, Part, Reasoning,
     ReasoningEffort, ReasoningRequest, Role, ToolChoice, ToolKind, ToolResultPart, WireFamily,
 };
-use norte_http::WireAdapter;
 use norte_openai::{OpenAiContinuity, OpenAiResponses, ResponsesContinuation, WIRE_RESPONSES};
 
 #[path = "support/subq_tools.rs"]
@@ -14,7 +13,7 @@ mod subq_tools;
 
 use subq_tools::{
     collect_responses, delete_conversations, empty_object_schema, error_class, function_tool,
-    subq_profile, subq_reference, tool_calls,
+    model_binding, subq_profile, subq_reference, tool_calls,
 };
 
 #[tokio::test]
@@ -25,20 +24,26 @@ use subq_tools::{
 )]
 async fn subq_chat_returns_two_parallel_calls_and_accepts_both_results()
 -> Result<(), Box<dyn Error>> {
-    let capabilities = Capabilities::builder()
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .tool_kind(ToolKind::Function)
         .feature(Feature::ParallelToolCalls)
         .feature(Feature::ForcedToolChoice)
-        .reasoning(Reasoning {
-            supported: true,
-            efforts: [ReasoningEffort::Low].into_iter().collect(),
-            ..Reasoning::default()
-        })
-        .build();
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .effort(ReasoningEffort::Low)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
+        .build()
+        .expect("valid generation capabilities");
     let profile = subq_profile(WIRE_RESPONSES)?;
-    let model = OpenAiResponses::new(subq_reference()?, profile.clone(), capabilities)?;
+    let model = OpenAiResponses::new(
+        model_binding(subq_reference()?, profile.clone())?,
+        capabilities,
+    )?;
     let tools = vec![
         function_tool(
             "lookup_left",

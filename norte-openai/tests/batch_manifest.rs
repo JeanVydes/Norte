@@ -2,12 +2,14 @@
 use std::{num::NonZeroUsize, sync::Arc};
 
 use norte_core::{
-    Capabilities, EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, Error, Message,
-    Modality, ModalityLimits, Model, ModelRef, ModelRequest, Part, Result,
+    EmbeddingCapabilities, EmbeddingModel, EmbeddingRequest, Error, GenerationCapabilities,
+    Message, Modality, ModalityLimits, Model, ModelRef, ModelRequest, Part, Result,
     batch::{BatchItem, ItemId},
     moderation::{ModerationInput, ModerationPart, Moderator},
 };
-use norte_http::{Endpoint, HttpClient, VendorProfile, WireAdapter, ported::binding::JsonBinding};
+use norte_http::{
+    Endpoint, HttpClient, ServiceBinding, VendorProfile, ported::binding::JsonBinding,
+};
 use norte_openai::{
     OpenAiChat, OpenAiEmbeddings,
     batch::{
@@ -15,7 +17,7 @@ use norte_openai::{
         moderation_manifest_with_limit,
     },
     moderation::OpenAiModerator,
-    presets::{openai_chat_profile, openai_embeddings_profile},
+    presets::{chat, embeddings},
 };
 use norte_testing::files_server::{Answer, Server};
 use serde_json::{Value, json};
@@ -29,9 +31,23 @@ fn item<R>(id: &str, request: R) -> Result<BatchItem<R>> {
 
 fn host_model(profile: &VendorProfile) -> Result<ModelRef> {
     Ok(ModelRef::new(
-        profile.provider.clone(),
+        profile.provider().clone(),
         "host-selected".parse()?,
     ))
+}
+
+fn chat_profile() -> Result<VendorProfile> {
+    VendorProfile::builder()
+        .preset(chat()?)
+        .auth(norte_http::AuthScheme::bearer("test"))
+        .build()
+}
+
+fn embeddings_profile() -> Result<VendorProfile> {
+    VendorProfile::builder()
+        .preset(embeddings()?)
+        .auth(norte_http::AuthScheme::bearer("test"))
+        .build()
 }
 
 fn row(bytes: &[u8], selector: &str) -> Result<Value> {
@@ -58,11 +74,16 @@ async fn chat_matches_the_real_post_except_for_stream_controls() -> Result<()> {
     let mut answer = Answer::status("200 OK").with_header("content-type", "text/event-stream");
     answer.body = b"data: [DONE]\n\n".to_vec();
     let server = Server::start(vec![answer]);
-    let mut profile =
-        openai_chat_profile("test")?.with_endpoint(Endpoint::Inference, "custom/chat");
-    profile.base_url = server.base.parse().expect("loopback");
-    let model = host_model(&profile)?;
-    let chat = OpenAiChat::new(model.clone(), profile, Capabilities::default())?;
+    let profile = chat_profile()?
+        .into_builder()
+        .endpoint(Endpoint::Inference, "custom/chat")
+        .base_url(&server.base)
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_model("host-selected")?;
+    let model = binding.reference().clone();
+    let chat = OpenAiChat::new(binding, GenerationCapabilities::default())?;
     let mut request = ModelRequest::new(model, vec![Message::user("a\nb")]);
     request
         .extensions
@@ -88,11 +109,14 @@ async fn chat_matches_the_real_post_except_for_stream_controls() -> Result<()> {
 }
 
 fn embedding(profile: VendorProfile) -> Result<OpenAiEmbeddings> {
-    let mut caps = EmbeddingCapabilities::default();
-    caps.supports_dimensions = true;
-    caps.modalities
-        .allow_input(Modality::Text, ModalityLimits::default());
-    OpenAiEmbeddings::new(host_model(&profile)?, profile, caps)
+    let caps = EmbeddingCapabilities::builder()
+        .input_limits(Modality::Text, ModalityLimits::default())
+        .supports_dimensions(true)
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_model("host-selected")?;
+    OpenAiEmbeddings::new(binding, caps)
 }
 
 #[tokio::test]
@@ -100,9 +124,11 @@ async fn embeddings_match_the_real_post_with_multiple_inputs_and_dimensions() ->
     let server = Server::start(vec![Answer::json(
         r#"{"data":[{"index":0,"embedding":[1.0]},{"index":1,"embedding":[0.5]}]}"#,
     )]);
-    let mut profile =
-        openai_embeddings_profile("test")?.with_endpoint(Endpoint::Embedding, "custom/embedding");
-    profile.base_url = server.base.parse().expect("loopback");
+    let profile = embeddings_profile()?
+        .into_builder()
+        .endpoint(Endpoint::Embedding, "custom/embedding")
+        .base_url(&server.base)
+        .build()?;
     let port = embedding(profile)?;
     let mut request = EmbeddingRequest::new(
         port.reference().clone(),
@@ -125,12 +151,13 @@ async fn embeddings_match_the_real_post_with_multiple_inputs_and_dimensions() ->
 }
 
 fn binding(profile: VendorProfile, limit: usize) -> Result<JsonBinding> {
-    JsonBinding::new(
-        host_model(&profile)?,
-        profile,
-        Arc::new(HttpClient::new()?),
+    Ok(JsonBinding::new(
+        ServiceBinding::builder(profile)
+            .transport(Arc::new(HttpClient::new()?))
+            .build()?
+            .bind_model("host-selected")?,
         NonZeroUsize::new(limit).ok_or_else(|| Error::InvalidInput("zero fixture bound".into()))?,
-    )
+    ))
 }
 
 #[tokio::test]
@@ -138,9 +165,11 @@ async fn moderation_matches_the_real_post_with_joint_evidence() -> Result<()> {
     let server = Server::start(vec![Answer::json(
         r#"{"id":"assessment","model":"host-selected","results":[{"flagged":false,"categories":{},"category_scores":{}}]}"#,
     )]);
-    let mut profile =
-        openai_chat_profile("test")?.with_endpoint(Endpoint::Moderation, "custom/moderation");
-    profile.base_url = server.base.parse().expect("loopback");
+    let profile = chat_profile()?
+        .into_builder()
+        .endpoint(Endpoint::Moderation, "custom/moderation")
+        .base_url(&server.base)
+        .build()?;
     let port = OpenAiModerator::new(binding(profile, 4096)?)?;
     let request = || {
         ModerationInput::Multimodal(vec![
@@ -165,9 +194,14 @@ async fn moderation_matches_the_real_post_with_joint_evidence() -> Result<()> {
 
 #[test]
 fn chat_limits_correlation_and_reserved_extensions_fail_closed() -> Result<()> {
-    let profile = openai_chat_profile("test")?;
+    let profile = chat_profile()?;
     let model = host_model(&profile)?;
-    let port = OpenAiChat::new(model.clone(), profile, Capabilities::default())?;
+    let port = OpenAiChat::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let base = ModelRequest::new(model, vec![Message::user("hello")]);
     assert!(chat_manifest(&port, vec![]).is_err());
     assert!(
@@ -202,7 +236,7 @@ fn chat_limits_correlation_and_reserved_extensions_fail_closed() -> Result<()> {
 
 #[test]
 fn embedding_cap_is_total_inputs_not_rows_and_extensions_cannot_restore_streaming() -> Result<()> {
-    let port = embedding(openai_embeddings_profile("test")?)?;
+    let port = embedding(embeddings_profile()?)?;
     let first = EmbeddingRequest::new(port.reference().clone(), vec![vec![Part::text("ok")]]);
     assert_eq!(
         row(
@@ -243,8 +277,10 @@ fn embedding_cap_is_total_inputs_not_rows_and_extensions_cannot_restore_streamin
 
 #[test]
 fn moderation_retains_adapter_policy_and_both_size_budgets() -> Result<()> {
-    let profile =
-        openai_chat_profile("test")?.with_endpoint(Endpoint::Moderation, "custom/moderation");
+    let profile = chat_profile()?
+        .into_builder()
+        .endpoint(Endpoint::Moderation, "custom/moderation")
+        .build()?;
     let port = OpenAiModerator::text_only(binding(profile, 256)?)?;
     let texts = || ModerationInput::Texts(vec!["hello".into()]);
     assert!(

@@ -1,18 +1,28 @@
 use std::{env, error::Error};
 
 use futures_util::StreamExt;
-use norte::{Capabilities, Message, Modality, Model, ModelRequest, StreamEvent};
+use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
+use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
+use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let capabilities = Capabilities::builder()
-        .input(Modality::Text)
-        .output(Modality::Text)
-        .build();
-    let model = norte::presets::openai_responses(
-        &env::var("OPENAI_MODEL")?,
-        env::var("OPENAI_API_KEY")?,
-        capabilities,
+    let profile = VendorProfile::builder()
+        .provider("openai")
+        .wire(WIRE_RESPONSES)
+        .base_url("https://api.openai.com/v1")
+        .endpoint(Endpoint::Responses, "responses")
+        .endpoint(Endpoint::CountTokens, "responses/input_tokens")
+        .auth(AuthScheme::bearer(env::var("OPENAI_API_KEY")?))
+        .build()?;
+    let model = OpenAiResponses::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(env::var("OPENAI_MODEL")?)?,
+        GenerationCapabilities::builder()
+            .input(Modality::Text)
+            .output(Modality::Text)
+            .build()?,
     )?;
     let mut stream = model
         .stream(ModelRequest::new(

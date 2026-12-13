@@ -10,7 +10,7 @@ use norte_http::{Endpoint, HttpRequest};
 impl NativeBatch for BedrockBatch {
     type Input = BedrockBatchInput;
     async fn submit(&self, input: Self::Input) -> Result<BatchJob> {
-        if input.model.provider != self.profile.provider
+        if input.model.provider != *self.service.profile().provider()
             || input.name.trim().is_empty()
             || input.role_arn.trim().is_empty()
         {
@@ -38,9 +38,10 @@ impl NativeBatch for BedrockBatch {
         };
         self.job(
             self.read(HttpRequest::post_json(
-                &self.profile,
+                self.service.profile(),
                 &self
-                    .profile
+                    .service
+                    .profile()
                     .endpoint_for(&input.model, Endpoint::BatchSubmit)?,
                 &body,
             )?)

@@ -5,8 +5,8 @@ use norte_core::{
         MusicGenerator, MusicRequest, SoundEnding, SoundGenerator, SoundRequest, VocalMode,
     },
 };
-use norte_elevenlabs::{ElevenLabsAudio, profile};
-use norte_http::HttpClient;
+use norte_elevenlabs::{ElevenLabsAudio, presets};
+use norte_http::{AuthScheme, HttpClient, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 use std::{sync::Arc, time::Duration};
 
@@ -17,21 +17,27 @@ async fn music_is_not_a_sound_effect_and_billing_is_not_a_token_count() -> Resul
         Answer::bytes(b"fake music"),
         Answer::status("403 Forbidden"),
     ]);
-    let mut p = profile("fixture")?;
-    p.base_url = server.base.parse().expect("loopback");
-    let model = ModelRef::new(p.provider.clone(), "audio-model".parse()?);
-    let port = ElevenLabsAudio::new(p, Arc::new(HttpClient::new()?));
-    let music = |duration| MusicRequest {
-        model: model.clone(),
-        prompt: "strings".into(),
-        duration: Some(duration),
-        vocals: VocalMode::Instrumental,
+    let p = VendorProfile::builder()
+        .preset(presets::audio()?)
+        .auth(AuthScheme::header("xi-api-key", "fixture"))
+        .base_url(&server.base)
+        .build()?;
+    let model = ModelRef::new(p.provider().clone(), "audio-model".parse()?);
+    let port = ElevenLabsAudio::new(
+        ServiceBinding::builder(p)
+            .transport(Arc::new(HttpClient::new()?))
+            .build()?
+            .bind_reference(model.clone())?,
+    )?;
+    let music = |duration| {
+        MusicRequest::new(model.clone(), "strings")
+            .with_duration(duration)
+            .with_vocals(VocalMode::Instrumental)
     };
-    let sound = |duration| SoundRequest {
-        model: model.clone(),
-        description: "a bell".into(),
-        duration: Some(duration),
-        ending: SoundEnding::Loop,
+    let sound = |duration| {
+        SoundRequest::new(model.clone(), "a bell")
+            .with_duration(duration)
+            .with_ending(SoundEnding::Loop)
     };
     assert!(matches!(
         port.compose(music(Duration::from_millis(1))).await,

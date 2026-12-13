@@ -13,8 +13,8 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use norte_core::{Capabilities, Message, Model, ModelRef, ModelRequest, StreamEvent};
-use norte_http::{Endpoint, VendorProfile, WireAdapter};
+use norte_core::{GenerationCapabilities, Message, Model, ModelRequest, StreamEvent};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile, GenerationWire};
 use norte_openai::OpenAiResponses;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -262,10 +262,16 @@ fn percentile(sorted: &[u64], percentile: usize) -> u64 {
 }
 
 fn make_adapter(url: &str) -> Result<OpenAiResponses, BenchError> {
-    let profile = VendorProfile::new("loopback".parse()?, "openai.responses".parse()?, url)?
-        .with_endpoint(Endpoint::Responses, "responses");
-    let reference = ModelRef::new(profile.provider.clone(), "loopback".parse()?);
-    OpenAiResponses::new(reference, profile, Capabilities::default()).map_err(Into::into)
+    let profile = VendorProfile::builder()
+        .provider("loopback")
+        .wire("openai.responses")
+        .base_url(url)
+        .endpoint(Endpoint::Responses, "responses")
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_model("loopback")?;
+    OpenAiResponses::new(binding, GenerationCapabilities::default()).map_err(Into::into)
 }
 
 fn request(adapter: &OpenAiResponses, text: &str) -> ModelRequest {

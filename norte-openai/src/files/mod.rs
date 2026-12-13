@@ -8,8 +8,6 @@
 
 mod uploads;
 
-use std::sync::Arc;
-
 mod metadata;
 use norte_core::{
     Error, FileCapabilities, FileCursor, FileDeleteResult, FileDownload, FileExpiration,
@@ -17,12 +15,11 @@ use norte_core::{
     ProviderFileRef, ProviderFiles, Result, UploadMode,
 };
 use norte_http::ported::{check_status, read_json};
-use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
+use norte_http::{
+    Body, Endpoint, HttpMethod, HttpRequest, MultipartField, ServiceBinding, encode_path_segment,
+};
 
 pub use uploads::{MAX_PART_BYTES, OpenAiUploads, UploadSession};
-
-/// Path of the Files collection, relative to the profile's base `URL`.
-const COLLECTION: &str = "files";
 
 /// The `purpose` the API requires on upload when the caller names none.
 /// `user_data` fits files kept for reference over any endpoint, unlike
@@ -44,8 +41,7 @@ pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 /// a document as `user_data` and a batch input as `batch`.
 #[derive(Clone)]
 pub struct OpenAiFiles {
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
+    service: ServiceBinding,
     capabilities: FileCapabilities,
     scope: Option<String>,
 }
@@ -53,31 +49,36 @@ pub struct OpenAiFiles {
 impl std::fmt::Debug for OpenAiFiles {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenAiFiles")
-            .field("profile", &self.profile)
+            .field("profile", self.service.profile())
             .finish_non_exhaustive()
     }
 }
 
 impl OpenAiFiles {
-    /// A Files port against `profile`, sending through `transport`.
-    #[must_use]
-    pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
-        Self {
-            profile,
-            transport,
+    /// A Files port against a validated service binding.
+    ///
+    /// # Errors
+    /// Returns an error when the profile has no valid Files collection route.
+    pub fn new(service: ServiceBinding) -> Result<Self> {
+        service.profile().collection_route(Endpoint::Files)?;
+        Ok(Self {
+            service,
             scope: None,
-            capabilities: FileCapabilities::new()
-                .with_operations([
+            capabilities: FileCapabilities::builder()
+                .operations([
                     FileOperation::Upload,
                     FileOperation::Download,
                     FileOperation::Retrieve,
                     FileOperation::List,
                     FileOperation::Delete,
                 ])
-                .with_upload_modes([UploadMode::SingleRequest])
-                .with_limits(Some(MAX_FILE_BYTES), Some(MAX_FILE_BYTES), None)
-                .with_features(true, true, false),
-        }
+                .upload_mode(UploadMode::SingleRequest)
+                .max_file_bytes(MAX_FILE_BYTES)
+                .max_single_upload_bytes(MAX_FILE_BYTES)
+                .expiration()
+                .purpose()
+                .build()?,
+        })
     }
 
     /// Names this port's persistent file namespace with an opaque, non-secret
@@ -90,12 +91,22 @@ impl OpenAiFiles {
 
     /// The profile this port sends through.
     #[must_use]
-    pub fn profile(&self) -> &VendorProfile {
-        &self.profile
+    pub fn service(&self) -> &ServiceBinding {
+        &self.service
     }
 
     fn request(&self, method: HttpMethod, path: &str) -> Result<HttpRequest> {
-        HttpRequest::on(&self.profile, method, path)
+        HttpRequest::on(self.service.profile(), method, path)
+    }
+
+    fn file_path(&self, id: &str, suffix: &str) -> Result<String> {
+        let id = encode_path_segment(id).ok_or_else(|| {
+            Error::InvalidInput("openai files: empty or traversing file id".into())
+        })?;
+        Ok(format!(
+            "{}/{id}{suffix}",
+            self.service.profile().collection_route(Endpoint::Files)?
+        ))
     }
 }
 
@@ -106,12 +117,12 @@ impl ProviderFiles for OpenAiFiles {
     }
 
     fn validate_reference(&self, reference: &ProviderFileRef) -> Result<()> {
-        reference.validate_owner(&self.profile.provider, self.scope.as_deref())
+        reference.validate_owner(self.service.profile().provider(), self.scope.as_deref())
     }
 
     async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
         self.capabilities
-            .check(FileOperation::Upload, &self.profile.provider)?;
+            .check(FileOperation::Upload, self.service.profile().provider())?;
         let mime = request.mime.clone();
         let filename = request.filename.clone();
         let purpose = request
@@ -131,7 +142,7 @@ impl ProviderFiles for OpenAiFiles {
             Some(FileExpiration::Never) if purpose == "batch" => {
                 return Err(Error::Unsupported {
                     what: "permanent batch file retention".to_owned(),
-                    provider: self.profile.provider.clone(),
+                    provider: self.service.profile().provider().clone(),
                 });
             }
             _ => {}
@@ -165,9 +176,10 @@ impl ProviderFiles for OpenAiFiles {
                 value: duration.as_secs().to_string(),
             });
         }
-        let mut request = self.request(HttpMethod::Post, COLLECTION)?;
+        let collection = self.service.profile().collection_route(Endpoint::Files)?;
+        let mut request = self.request(HttpMethod::Post, collection)?;
         request.body = Body::Multipart(fields);
-        let response = self.transport.send(request).await?;
+        let response = self.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
@@ -175,12 +187,12 @@ impl ProviderFiles for OpenAiFiles {
 
     async fn download(&self, reference: &ProviderFileRef) -> Result<FileDownload> {
         self.capabilities
-            .check(FileOperation::Download, &self.profile.provider)?;
+            .check(FileOperation::Download, self.service.profile().provider())?;
         self.validate_reference(reference)?;
-        let path = format!("{COLLECTION}/{}/content", reference.id);
-        let mut request = HttpRequest::on(&self.profile, HttpMethod::Get, &path)?;
+        let path = self.file_path(&reference.id, "/content")?;
+        let mut request = HttpRequest::on(self.service.profile(), HttpMethod::Get, &path)?;
         "application/octet-stream".clone_into(&mut request.accept);
-        let response = self.transport.send(request).await?;
+        let response = self.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let head = response.head;
         Ok(FileDownload {
@@ -197,11 +209,12 @@ impl ProviderFiles for OpenAiFiles {
 
     async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
         self.capabilities
-            .check(FileOperation::Retrieve, &self.profile.provider)?;
+            .check(FileOperation::Retrieve, self.service.profile().provider())?;
         self.validate_reference(reference)?;
-        let path = format!("{COLLECTION}/{}", reference.id);
+        let path = self.file_path(&reference.id, "")?;
         let response = self
-            .transport
+            .service
+            .transport()
             .send(self.request(HttpMethod::Get, &path)?)
             .await?;
         let response = check_status(response).await?;
@@ -217,8 +230,9 @@ impl ProviderFiles for OpenAiFiles {
 
     async fn list(&self, request: FileListRequest) -> Result<FilePage> {
         self.capabilities
-            .check(FileOperation::List, &self.profile.provider)?;
-        let mut url = self.profile.endpoint(COLLECTION)?;
+            .check(FileOperation::List, self.service.profile().provider())?;
+        let collection = self.service.profile().collection_route(Endpoint::Files)?;
+        let mut url = self.service.profile().endpoint(collection)?;
         for (name, value) in [
             ("limit", request.limit.map(|limit| limit.to_string())),
             ("purpose", request.purpose.clone()),
@@ -232,9 +246,10 @@ impl ProviderFiles for OpenAiFiles {
             }
         }
         let response = self
-            .transport
+            .service
+            .transport()
             .send(
-                self.request(HttpMethod::Get, COLLECTION)?
+                self.request(HttpMethod::Get, collection)?
                     .with_url(url.as_str())?,
             )
             .await?;
@@ -268,11 +283,12 @@ impl ProviderFiles for OpenAiFiles {
 
     async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
         self.capabilities
-            .check(FileOperation::Delete, &self.profile.provider)?;
+            .check(FileOperation::Delete, self.service.profile().provider())?;
         self.validate_reference(reference)?;
-        let path = format!("{COLLECTION}/{}", reference.id);
+        let path = self.file_path(&reference.id, "")?;
         let response = self
-            .transport
+            .service
+            .transport()
             .send(self.request(HttpMethod::Delete, &path)?)
             .await?;
         let response = check_status(response).await?;

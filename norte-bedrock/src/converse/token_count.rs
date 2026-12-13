@@ -20,16 +20,19 @@ impl TokenCounter for BedrockConverse {
 
     async fn count_input_tokens(&self, request: &ModelRequest) -> Result<u64> {
         validate_model(self.reference(), request)?;
-        let converse = self.prepare(request, self.profile.quirks())?.prompt;
+        let converse = self
+            .prepare(request, self.binding.profile().quirks())?
+            .prompt;
         let body = CountRequest {
             input: Input { converse },
         };
         let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::CountTokens)?;
-        let request = HttpRequest::post_json(&self.profile, &path, &body)?;
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), Endpoint::CountTokens)?;
+        let request = HttpRequest::post_json(self.binding.profile(), &path, &body)?;
         let response =
-            norte_http::ported::check_status(self.transport.send(request).await?).await?;
+            norte_http::ported::check_status(self.binding.transport().send(request).await?).await?;
         Ok(norte_http::ported::read_dto::<Count>(response)
             .await?
             .input_tokens)

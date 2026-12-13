@@ -1,7 +1,7 @@
 //! A local HTTP model binding with an explicit byte budget.
 use norte_core::{ModelRef, Result};
 use norte_http::ported::binding::JsonBinding;
-use norte_http::{Endpoint, HttpClient, VendorProfile};
+use norte_http::{Endpoint, HttpClient, ServiceBinding, VendorProfile};
 use norte_testing::files_server::Server;
 use std::{num::NonZeroUsize, sync::Arc};
 
@@ -16,20 +16,23 @@ pub fn bind_profile(
     quirk: Option<norte_http::Quirk>,
 ) -> Result<JsonBinding> {
     let model = ModelRef::new("fixture".parse()?, "user-model".parse()?);
-    let profile = VendorProfile::new(model.provider.clone(), "fixture".parse()?, &server.base)?
-        .with_endpoint(ep, path);
-    let profile = if let Some(q) = quirk {
-        profile.with_quirk(q)
-    } else {
-        profile
-    };
-    JsonBinding::new(
-        model,
-        profile,
-        Arc::new(HttpClient::new()?),
+    let mut builder = VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire("fixture")
+        .base_url(&server.base)
+        .endpoint(ep, path);
+    if let Some(quirk) = quirk {
+        builder = builder.quirk(quirk);
+    }
+    let profile = builder.build()?;
+    Ok(JsonBinding::new(
+        ServiceBinding::builder(profile)
+            .transport(Arc::new(HttpClient::new()?))
+            .build()?
+            .bind_reference(model)?,
         NonZeroUsize::new(limit)
             .ok_or_else(|| norte_core::Error::InvalidInput("fixture limit".into()))?,
-    )
+    ))
 }
 
 pub fn decision_limits() -> norte_systemone::decision::DecisionLimits {

@@ -3,8 +3,7 @@
 pub(super) use norte_core::{
     Message, ModelId, ModelRef, ModelRequest, ProviderId, ReasoningEffort, ToolKind, WireFamily,
 };
-pub(super) use norte_http::WireAdapter;
-pub(super) use norte_http::{Quirk, Quirks, VendorProfile};
+pub(super) use norte_http::{GenerationWire, Quirk, Quirks, ServiceBinding, VendorProfile};
 pub(super) use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
 pub(super) use serde_json::Value;
 
@@ -25,20 +24,32 @@ pub(super) fn profile() -> norte_core::Result<VendorProfile> {
 
 /// The same profile, with `quirks` declared.
 pub(super) fn profile_with(quirks: &Quirks) -> norte_core::Result<VendorProfile> {
-    let profile = VendorProfile::new(
-        model()?.provider,
-        WireFamily::new(WIRE_CHAT)?,
-        "https://api.openai.com/v1",
-    )?;
-    Ok(quirks
-        .iter()
-        .cloned()
-        .fold(profile, VendorProfile::with_quirk))
+    let mut builder = VendorProfile::builder()
+        .provider(model()?.provider)
+        .wire(WireFamily::new(WIRE_CHAT)?)
+        .base_url("https://api.openai.com/v1");
+    for quirk in quirks {
+        builder = builder.quirk(quirk.clone());
+    }
+    builder.build()
 }
 
 /// The capabilities the tests need: everything the mapping can write.
-pub(super) fn capabilities() -> norte_core::Capabilities {
-    norte_core::Capabilities::builder()
+#[allow(
+    clippy::expect_used,
+    reason = "the fixed fixture capabilities are validated constants"
+)]
+pub(super) fn capabilities() -> norte_core::GenerationCapabilities {
+    norte_core::GenerationCapabilities::builder()
+        .generation(
+            norte_core::GenerationSupport::builder()
+                .supported_parameters([
+                    norte_core::SupportedParam::MaxOutputTokens,
+                    norte_core::SupportedParam::Seed,
+                    norte_core::SupportedParam::StopSequences,
+                ])
+                .build(),
+        )
         .input(norte_core::Modality::Text)
         .input(norte_core::Modality::Image)
         .input(norte_core::Modality::Audio)
@@ -48,23 +59,24 @@ pub(super) fn capabilities() -> norte_core::Capabilities {
         .feature(norte_core::Feature::Logprobs)
         .feature(norte_core::Feature::ForcedToolChoice)
         .structured_output(norte_core::StructuredOutputMode::JsonSchema)
-        .reasoning(norte_core::Reasoning {
-            supported: true,
-            can_disable: true,
-            efforts: [
-                ReasoningEffort::Minimal,
-                ReasoningEffort::Low,
-                ReasoningEffort::Medium,
-                ReasoningEffort::High,
-                ReasoningEffort::XHigh,
-                ReasoningEffort::Max,
-            ]
-            .into_iter()
-            .collect(),
-            supports_budget: true,
-            max_budget: None,
-        })
+        .reasoning(
+            norte_core::Reasoning::builder()
+                .supported(true)
+                .can_disable(true)
+                .efforts([
+                    ReasoningEffort::Minimal,
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                    ReasoningEffort::XHigh,
+                    ReasoningEffort::Max,
+                ])
+                .supports_budget(true)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
         .build()
+        .expect("valid generation capabilities")
 }
 
 /// The body an adapter produces for `request` under `quirks`.
@@ -74,7 +86,8 @@ pub(super) fn build(
     quirks: &Quirks,
     request: &ModelRequest,
 ) -> norte_core::Result<Value> {
-    <OpenAiChat as WireAdapter>::new(model()?, profile()?, capabilities())?
+    let service = ServiceBinding::builder(profile()?).build()?;
+    OpenAiChat::new(service.bind_reference(model()?)?, capabilities())?
         .request_body_with_quirks(request, quirks)
 }
 

@@ -23,6 +23,8 @@ const EMBEDDING: Route = Route::new(
     Some(Op::Embeddings),
 );
 const MODELS: Route = Route::new(Endpoint::Models, "models", None);
+const FILES: Route = Route::new(Endpoint::Files, "files", None);
+const UPLOADS: Route = Route::new(Endpoint::Uploads, "uploads", None);
 const COUNT: Route = Route::new(
     Endpoint::CountTokens,
     "responses/input_tokens",
@@ -70,6 +72,10 @@ pub(super) const RESPONSES_SURFACE: Surface = Surface(WIRE_RESPONSES, &[RESPONSE
 pub(super) const EMBEDDINGS_SURFACE: Surface = Surface(WIRE_EMBEDDINGS, &[EMBEDDING, MODELS]);
 
 const BATCH_SURFACE: Surface = Surface("openai.batch", &[BATCH]);
+const FILES_SURFACE: Surface = Surface("openai.files", &[FILES, UPLOADS]);
+const REALTIME_SURFACE: Surface = Surface("openai.realtime", &[REALTIME]);
+const DECISION_SURFACE: Surface = Surface("openai.decisions", &[DECISION]);
+const MODERATION_SURFACE: Surface = Surface("openai.moderations", &[MODERATION]);
 const MEDIA_SURFACE: Surface = Surface(
     "openai.media",
     &[
@@ -85,7 +91,7 @@ const MEDIA_SURFACE: Surface = Surface(
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openai_chat_preset() -> Result<WirePreset<'static>> {
+pub fn chat() -> Result<WirePreset<'static>> {
     CHAT_SURFACE.native()
 }
 
@@ -93,7 +99,7 @@ pub fn openai_chat_preset() -> Result<WirePreset<'static>> {
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openai_responses_preset() -> Result<WirePreset<'static>> {
+pub fn responses() -> Result<WirePreset<'static>> {
     RESPONSES_SURFACE.native()
 }
 
@@ -101,7 +107,7 @@ pub fn openai_responses_preset() -> Result<WirePreset<'static>> {
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openai_embeddings_preset() -> Result<WirePreset<'static>> {
+pub fn embeddings() -> Result<WirePreset<'static>> {
     EMBEDDINGS_SURFACE.native()
 }
 
@@ -109,16 +115,48 @@ pub fn openai_embeddings_preset() -> Result<WirePreset<'static>> {
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openai_batch_preset() -> Result<WirePreset<'static>> {
+pub fn batch() -> Result<WirePreset<'static>> {
     BATCH_SURFACE.native()
+}
+
+/// The native Files and Uploads resource surfaces.
+///
+/// # Errors
+/// Returns an error for invalid built-in configuration.
+pub fn files() -> Result<WirePreset<'static>> {
+    FILES_SURFACE.native()
 }
 
 /// The `OpenAI` Images and Audio surface.
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openai_media_preset() -> Result<WirePreset<'static>> {
+pub fn media() -> Result<WirePreset<'static>> {
     MEDIA_SURFACE.native()
+}
+
+/// The native bidirectional realtime surface.
+///
+/// # Errors
+/// Returns an error for invalid built-in configuration.
+pub fn realtime() -> Result<WirePreset<'static>> {
+    REALTIME_SURFACE.native()
+}
+
+/// The native bounded decision surface.
+///
+/// # Errors
+/// Returns an error for invalid built-in configuration.
+pub fn decision() -> Result<WirePreset<'static>> {
+    DECISION_SURFACE.native()
+}
+
+/// The native moderation surface.
+///
+/// # Errors
+/// Returns an error for invalid built-in configuration.
+pub fn moderation() -> Result<WirePreset<'static>> {
+    MODERATION_SURFACE.native()
 }
 
 impl Surface {
@@ -138,20 +176,21 @@ impl Surface {
 
 /// Native transport surfaces represented by Norte's configurable endpoints. Inspect
 /// them without creating a model, handling credentials or selecting an adapter.
-/// Files/Uploads use a separate resource API, not entries in the endpoint map.
+/// Files/Uploads have their own service surface and endpoint profile.
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openai_presets() -> Result<Vec<WirePreset<'static>>> {
+pub fn all() -> Result<Vec<WirePreset<'static>>> {
     [
         CHAT_SURFACE,
         RESPONSES_SURFACE,
         EMBEDDINGS_SURFACE,
         BATCH_SURFACE,
+        FILES_SURFACE,
         MEDIA_SURFACE,
-        Surface("openai.realtime", &[REALTIME]),
-        Surface("openai.decisions", &[DECISION]),
-        Surface("openai.moderations", &[MODERATION]),
+        REALTIME_SURFACE,
+        DECISION_SURFACE,
+        MODERATION_SURFACE,
     ]
     .into_iter()
     .map(Surface::native)
@@ -162,7 +201,7 @@ pub fn openai_presets() -> Result<Vec<WirePreset<'static>>> {
 ///
 /// # Errors
 /// Returns an error for invalid built-in configuration.
-pub fn openrouter_preset() -> Result<WirePreset<'static>> {
+pub fn openrouter_chat() -> Result<WirePreset<'static>> {
     Ok(CHAT_SURFACE
         .on("openrouter", "https://openrouter.ai/api/v1")?
         .with_default_header("HTTP-Referer", "https://github.com/JeanVydes/Norte")

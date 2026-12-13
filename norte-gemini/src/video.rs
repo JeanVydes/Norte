@@ -4,13 +4,12 @@
 //! The caller controls its OAuth token, project, output directory, polling cadence, and artifact download.
 //! An unfinished native operation does not prove that rendering has started.
 use norte_core::{
-    Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result,
+    Error, MediaKind, MediaPart, MediaSource, MimeType, Result,
     operation::{InferenceOperation, JobPhase, JobRef},
     video::{VideoCondition, VideoJobs, VideoRequest, VideoSnapshot},
 };
-use norte_http::{Endpoint, HttpRequest, HttpTransport, VendorProfile, ported::PortedClient};
+use norte_http::{Endpoint, HttpRequest, ModelBinding, ported::PortedClient};
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 mod rendering;
 mod storage;
 pub use rendering::VeoRendering;
@@ -18,53 +17,21 @@ use storage::{gcs, valid_segment};
 
 /// A Cloud model bound to its own project, location, publisher and host-supplied OAuth profile.
 pub struct CloudVeo {
-    model: ModelRef,
-    profile: VendorProfile,
+    binding: ModelBinding,
     client: PortedClient,
     resource: String,
     rendering: VeoRendering,
 }
 impl CloudVeo {
-    /// The two endpoints are explicitly configured on the profile. Resource names
-    /// in every response must belong to this project, location, publisher and model.
-    ///
-    /// # Errors
-    /// Rejects invalid resource segments, missing endpoints and a model from a different provider.
-    pub fn new(
-        model: ModelRef,
-        profile: VendorProfile,
-        transport: Arc<dyn HttpTransport>,
-        project: &str,
-        location: &str,
-    ) -> Result<Self> {
-        if model.provider != profile.provider
-            || ![project, location, model.model.as_str()]
-                .into_iter()
-                .all(valid_segment)
-        {
-            return Err(Error::InvalidInput("invalid Cloud Veo scope".into()));
-        }
-        let resource = format!(
-            "projects/{project}/locations/{location}/publishers/google/models/{}",
-            model.model
-        );
-        profile.validate_quirks(|_| false)?;
-        for ep in [Endpoint::VideoGeneration, Endpoint::VideoOperation] {
-            profile.endpoint_for(&model, ep)?;
-        }
-        Ok(Self {
-            model,
-            profile,
-            client: PortedClient::new(transport),
-            resource,
-            rendering: VeoRendering::default(),
-        })
-    }
-    /// Declare which native render settings were enabled on the bound model.
+    /// Starts host-local Cloud Veo job configuration for a bound model.
     #[must_use]
-    pub fn with_rendering(mut self, rendering: VeoRendering) -> Self {
-        self.rendering = rendering;
-        self
+    pub fn builder(binding: ModelBinding) -> CloudVeoBuilder {
+        CloudVeoBuilder {
+            binding,
+            project: None,
+            location: None,
+            rendering: VeoRendering::default(),
+        }
     }
     fn id(&self, name: &str) -> Result<()> {
         if name
@@ -86,15 +53,18 @@ impl CloudVeo {
         op: InferenceOperation,
         expected: Option<&JobRef>,
     ) -> Result<VideoSnapshot> {
-        let path = self.profile.endpoint_for(&self.model, ep)?;
+        let path = self
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), ep)?;
         let reply: Reply = self
             .client
-            .send_dto(HttpRequest::post_json(&self.profile, &path, body)?)
+            .send_dto(HttpRequest::post_json(self.binding.profile(), &path, body)?)
             .await?;
         self.id(&reply.name)?;
         let job = JobRef::new(
             op,
-            self.model.provider.clone(),
+            self.binding.reference().provider.clone(),
             Some(self.resource.clone()),
             reply.name,
         )?;
@@ -141,6 +111,78 @@ impl CloudVeo {
             videos,
             filtered,
             error_code,
+        })
+    }
+}
+
+/// Validates the model, project and location before creating a Cloud Veo port.
+pub struct CloudVeoBuilder {
+    binding: ModelBinding,
+    project: Option<String>,
+    location: Option<String>,
+    rendering: VeoRendering,
+}
+
+impl CloudVeoBuilder {
+    /// Selects the Cloud project that owns the video model deployment.
+    #[must_use]
+    pub fn project(mut self, project: impl Into<String>) -> Self {
+        self.project = Some(project.into());
+        self
+    }
+
+    /// Selects the Cloud location that owns the video model deployment.
+    #[must_use]
+    pub fn location(mut self, location: impl Into<String>) -> Self {
+        self.location = Some(location.into());
+        self
+    }
+
+    /// Declares native render settings supported by the selected deployment.
+    #[must_use]
+    pub fn rendering(mut self, rendering: VeoRendering) -> Self {
+        self.rendering = rendering;
+        self
+    }
+
+    /// Validates the scope and the deployment's configured job routes.
+    ///
+    /// # Errors
+    /// Rejects missing or invalid project/location values, unsupported quirks,
+    /// or profiles without the two Cloud Veo routes.
+    pub fn build(self) -> Result<CloudVeo> {
+        let project = self
+            .project
+            .ok_or_else(|| Error::InvalidInput("Cloud Veo requires a project".into()))?;
+        let location = self
+            .location
+            .ok_or_else(|| Error::InvalidInput("Cloud Veo requires a location".into()))?;
+        if ![
+            project.as_str(),
+            location.as_str(),
+            self.binding.reference().model.as_str(),
+        ]
+        .into_iter()
+        .all(valid_segment)
+        {
+            return Err(Error::InvalidInput("invalid Cloud Veo scope".into()));
+        }
+        let resource = format!(
+            "projects/{project}/locations/{location}/publishers/google/models/{}",
+            self.binding.reference().model
+        );
+        self.binding.profile().validate_quirks(|_| false)?;
+        for endpoint in [Endpoint::VideoGeneration, Endpoint::VideoOperation] {
+            self.binding
+                .profile()
+                .endpoint_for(self.binding.reference(), endpoint)?;
+        }
+        let client = PortedClient::new(self.binding.transport().clone());
+        Ok(CloudVeo {
+            binding: self.binding,
+            client,
+            resource,
+            rendering: self.rendering,
         })
     }
 }
@@ -219,7 +261,7 @@ struct Fetch<'a> {
 #[async_trait::async_trait]
 impl VideoJobs for CloudVeo {
     async fn submit(&self, input: VideoRequest) -> Result<VideoSnapshot> {
-        if input.model != self.model || input.prompt.trim().is_empty() {
+        if input.model != *self.binding.reference() || input.prompt.trim().is_empty() {
             return Err(Error::InvalidInput("invalid video prompt or model".into()));
         }
         if input.prompt.len() > 128 * 1024 {
@@ -244,7 +286,7 @@ impl VideoJobs for CloudVeo {
             ),
         };
         let params = self.rendering.encode(
-            &self.model,
+            self.binding.reference(),
             &input.rendering,
             gcs(&input.destination)?,
             op == InferenceOperation::VideoEditing,
@@ -272,7 +314,7 @@ impl VideoJobs for CloudVeo {
         ) {
             return Err(Error::InvalidInput("not a video operation".into()));
         }
-        job.validate_owner(op, &self.model.provider, Some(&self.resource))?;
+        job.validate_owner(op, &self.binding.reference().provider, Some(&self.resource))?;
         self.id(job.id())?;
         self.call(
             Endpoint::VideoOperation,

@@ -11,6 +11,21 @@ pub struct RasterSize {
     pub height: NonZeroU32,
 }
 
+impl RasterSize {
+    /// Creates a raster size from positive pixel dimensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either dimension is zero.
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        let width = NonZeroU32::new(width)
+            .ok_or_else(|| crate::Error::InvalidInput("image width must be positive".into()))?;
+        let height = NonZeroU32::new(height)
+            .ok_or_else(|| crate::Error::InvalidInput("image height must be positive".into()))?;
+        Ok(Self { width, height })
+    }
+}
+
 /// Shared generation parameters; omitted parameters retain the model's defaults.
 pub struct ImagePrompt {
     /// Provider-scoped model to run.
@@ -35,6 +50,75 @@ pub struct ImageEdit {
     pub references: Vec<MediaPart>,
     /// Optional mask on the first image, including which pixels should change.
     pub mask: Option<ImageMask>,
+}
+
+impl ImagePrompt {
+    /// Creates a prompt with one result and provider-default rendering.
+    #[must_use]
+    pub fn new(model: ModelRef, prompt: impl Into<String>) -> Self {
+        Self {
+            model,
+            prompt: prompt.into(),
+            size: None,
+            rendering: ImageRendering::default(),
+            count: NonZeroU32::MIN,
+        }
+    }
+
+    /// Requests exact positive output dimensions in pixels.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either dimension is zero.
+    pub fn with_size(mut self, width: u32, height: u32) -> Result<Self> {
+        self.size = Some(RasterSize::new(width, height)?);
+        Ok(self)
+    }
+
+    /// Requests a positive number of images.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `count` is zero.
+    pub fn with_count(mut self, count: u32) -> Result<Self> {
+        self.count = NonZeroU32::new(count)
+            .ok_or_else(|| crate::Error::InvalidInput("image count must be positive".into()))?;
+        Ok(self)
+    }
+
+    /// Sets provider-native rendering controls.
+    #[must_use]
+    pub fn with_rendering(mut self, rendering: ImageRendering) -> Self {
+        self.rendering = rendering;
+        self
+    }
+}
+
+impl ImageEdit {
+    /// Creates an edit with a required base image and no extra references or mask.
+    #[must_use]
+    pub fn new(instructions: ImagePrompt, image: MediaPart) -> Self {
+        Self {
+            instructions,
+            image,
+            references: Vec::new(),
+            mask: None,
+        }
+    }
+
+    /// Adds reference images in caller-specified order.
+    #[must_use]
+    pub fn with_references(mut self, references: impl IntoIterator<Item = MediaPart>) -> Self {
+        self.references.extend(references);
+        self
+    }
+
+    /// Sets the edit mask and its native pixel convention.
+    #[must_use]
+    pub fn with_mask(mut self, mask: ImageMask) -> Self {
+        self.mask = Some(mask);
+        self
+    }
 }
 
 /// Which pixels a provider should transform; adapters never silently reinterpret masks.

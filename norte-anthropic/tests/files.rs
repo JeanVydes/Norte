@@ -1,7 +1,5 @@
 //! The `Anthropic` Files adapter against a real socket.
 
-use std::sync::Arc;
-
 use norte_anthropic::files::{
     AnthropicFiles, FILES_API_VERSION, MAX_EXPIRATION_SECONDS, MIN_EXPIRATION_SECONDS,
 };
@@ -9,22 +7,20 @@ use norte_core::{
     Error, FileExpiration, FileListRequest, FileOperation, FileSource, FileUploadRequest, MimeType,
     ProviderFileRef, ProviderFiles, Result,
 };
-use norte_http::{HttpClient, VendorProfile};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 
 fn profile(base: &str) -> Result<VendorProfile> {
-    VendorProfile::new(
-        norte_core::ProviderId::new("anthropic")?,
-        norte_core::WireFamily::new("anthropic.messages")?,
-        base,
-    )
+    VendorProfile::builder()
+        .provider(norte_core::ProviderId::new("anthropic")?)
+        .wire(norte_core::WireFamily::new("anthropic.messages")?)
+        .base_url(base)
+        .endpoint(Endpoint::Files, "files")
+        .build()
 }
 
 fn files(base: &str) -> Result<AnthropicFiles> {
-    Ok(AnthropicFiles::new(
-        profile(base)?,
-        Arc::new(HttpClient::new()?),
-    ))
+    AnthropicFiles::new(ServiceBinding::builder(profile(base)?).build()?)
 }
 
 fn mime() -> Result<MimeType> {
@@ -213,5 +209,21 @@ async fn a_delete_cannot_succeed_on_a_non_success_status() -> Result<()> {
         .await
         .expect_err("status");
     assert!(matches!(error, Error::Provider(ref error) if error.status == Some(404)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_profile_route_and_opaque_id_are_preserved() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"id":"file/a b"}"#)]);
+    let profile = VendorProfile::builder()
+        .provider("anthropic")
+        .wire("anthropic.messages")
+        .base_url(&server.base)
+        .endpoint(Endpoint::Files, "tenant/v1/files")
+        .build()?;
+    let files = AnthropicFiles::new(ServiceBinding::builder(profile).build()?)?;
+    let metadata = files.retrieve(&reference("file/a b")?).await?;
+    assert_eq!(metadata.reference.id, "file/a b");
+    assert_eq!(server.one().path(), "/tenant/v1/files/file%2Fa%20b");
     Ok(())
 }

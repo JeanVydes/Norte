@@ -112,7 +112,7 @@ impl JobRef {
 mod tests {
     use super::*;
     use crate::operation::{ExecutionMode, JobPhase, OperationSupport, OperationTransport};
-    use crate::{Capabilities, ModalityCapabilities, ModelId, ModelRef};
+    use crate::{ModalityCapabilities, ModelId, ModelRef, OperationCapabilities};
 
     #[test]
     fn references_cannot_be_reused_across_accounts_or_operations() -> Result<()> {
@@ -176,7 +176,7 @@ mod tests {
             transport: OperationTransport::Http,
             modalities: ModalityCapabilities::default(),
         };
-        let caps = Capabilities::builder()
+        let caps = OperationCapabilities::builder()
             .operation(InferenceOperation::Rerank, unary.clone())
             .operation(InferenceOperation::Rerank, unary.clone())
             .build();

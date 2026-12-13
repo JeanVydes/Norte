@@ -2,19 +2,13 @@
 //! No answer causes an action or implies a host acceptance threshold.
 //!
 //! ```
-//! use norte_core::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question, QuestionKind};
+//! use norte_core::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question};
 //! use norte_core::Result;
-//! use std::collections::BTreeMap;
 //!
 //! async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionOutcome> {
-//!     let response = model.decide(DecisionRequest {
-//!         state: Evidence::Text(text),
-//!         media: Vec::new(),
-//!         questions: BTreeMap::from([("readable".into(), Question {
-//!             instructions: "Is the writing legible?".into(),
-//!             kind: QuestionKind::Predicate { positive: None, negative: None },
-//!         })]),
-//!     }).await?;
+//!     let request = DecisionRequest::new(Evidence::text(text))
+//!         .with_question("readable", Question::predicate("Is the writing legible?"))?;
+//!     let response = model.decide(request).await?;
 //!     Ok(response.outcome)
 //! }
 //! ```
@@ -29,12 +23,44 @@ pub enum Evidence {
     Structured(String),
 }
 
+impl Evidence {
+    /// Uses unmodified text as shared evidence.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text(text.into())
+    }
+
+    /// Uses a serialized JSON object or array as shared evidence.
+    #[must_use]
+    pub fn structured(json: impl Into<String>) -> Self {
+        Self::Structured(json.into())
+    }
+}
+
 /// Description of an ordered level.
 pub struct Level {
     /// Level name, at its position in the ordered scale.
     pub label: String,
     /// Optional descriptive guidance on wires that distinguish it from the name.
     pub description: Option<String>,
+}
+
+impl Level {
+    /// Creates a named level without extra descriptive guidance.
+    #[must_use]
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            description: None,
+        }
+    }
+
+    /// Adds guidance for wires that distinguish a level from its label.
+    #[must_use]
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
 }
 
 /// A named alternative; boolean true is distinct from the string "true".
@@ -45,6 +71,14 @@ pub enum ChoiceValue {
     Text(String),
     /// Native boolean option on wires that accept it.
     Boolean(bool),
+}
+
+impl ChoiceValue {
+    /// Names a string alternative.
+    #[must_use]
+    pub fn text(value: impl Into<String>) -> Self {
+        Self::Text(value.into())
+    }
 }
 
 /// The answer space. A predicate returns a probability, never an invented binary threshold.
@@ -62,6 +96,41 @@ pub enum QuestionKind {
     Score(Vec<Level>),
 }
 
+impl QuestionKind {
+    /// Requests a probability of truth without imposing an acceptance threshold.
+    #[must_use]
+    pub fn predicate() -> Self {
+        Self::Predicate {
+            positive: None,
+            negative: None,
+        }
+    }
+
+    /// Requests a probability with caller-defined positive and negative outcomes.
+    #[must_use]
+    pub fn predicate_with_outcomes(
+        positive: impl Into<String>,
+        negative: impl Into<String>,
+    ) -> Self {
+        Self::Predicate {
+            positive: Some(positive.into()),
+            negative: Some(negative.into()),
+        }
+    }
+
+    /// Requests one of the supplied alternatives without descriptions.
+    #[must_use]
+    pub fn choice(values: impl IntoIterator<Item = ChoiceValue>) -> Self {
+        Self::Choice(values.into_iter().map(|value| (value, None)).collect())
+    }
+
+    /// Requests a weighted position on the supplied ordered levels.
+    #[must_use]
+    pub fn score(levels: impl IntoIterator<Item = Level>) -> Self {
+        Self::Score(levels.into_iter().collect())
+    }
+}
+
 /// A question with instructions and a bounded answer space.
 pub struct Question {
     /// Instructions for evaluating the supplied evidence.
@@ -70,14 +139,106 @@ pub struct Question {
     pub kind: QuestionKind,
 }
 
+impl Question {
+    /// Creates a question with an explicit answer space.
+    #[must_use]
+    pub fn new(instructions: impl Into<String>, kind: QuestionKind) -> Self {
+        Self {
+            instructions: instructions.into(),
+            kind,
+        }
+    }
+
+    /// Requests a predicate probability for the supplied instructions.
+    #[must_use]
+    pub fn predicate(instructions: impl Into<String>) -> Self {
+        Self::new(instructions, QuestionKind::predicate())
+    }
+
+    /// Requests a selection among explicit alternatives.
+    #[must_use]
+    pub fn choice(
+        instructions: impl Into<String>,
+        values: impl IntoIterator<Item = ChoiceValue>,
+    ) -> Self {
+        Self::new(instructions, QuestionKind::choice(values))
+    }
+
+    /// Requests a weighted position on an ordered rubric.
+    #[must_use]
+    pub fn score(instructions: impl Into<String>, levels: impl IntoIterator<Item = Level>) -> Self {
+        Self::new(instructions, QuestionKind::score(levels))
+    }
+}
+
 /// One decision call. Question names correlate answers regardless of wire order.
 pub struct DecisionRequest {
     /// Shared evidence.
-    pub state: Evidence,
+    state: Evidence,
     /// Additional media evidence; each wire must reject unsupported kinds and sources.
-    pub media: Vec<MediaPart>,
+    media: Vec<MediaPart>,
     /// Named questions.
-    pub questions: BTreeMap<String, Question>,
+    questions: BTreeMap<String, Question>,
+}
+
+impl DecisionRequest {
+    /// Starts a decision request with shared evidence and no questions or media.
+    #[must_use]
+    pub fn new(state: Evidence) -> Self {
+        Self {
+            state,
+            media: Vec::new(),
+            questions: BTreeMap::new(),
+        }
+    }
+
+    /// Adds shared media evidence in caller-specified order.
+    #[must_use]
+    pub fn with_media(mut self, media: impl IntoIterator<Item = MediaPart>) -> Self {
+        self.media.extend(media);
+        self
+    }
+
+    /// Replaces the shared evidence while preserving questions and media.
+    #[must_use]
+    pub fn with_state(mut self, state: Evidence) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Adds a named question, rejecting empty or duplicate names.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `name` is empty or already present in this request.
+    pub fn with_question(mut self, name: impl Into<String>, question: Question) -> Result<Self> {
+        let name = name.into();
+        if name.is_empty() || self.questions.contains_key(&name) {
+            return Err(crate::Error::InvalidInput(
+                "decision question name is empty or duplicated".into(),
+            ));
+        }
+        self.questions.insert(name, question);
+        Ok(self)
+    }
+
+    /// Shared textual or structured evidence.
+    #[must_use]
+    pub fn state(&self) -> &Evidence {
+        &self.state
+    }
+
+    /// Additional media evidence.
+    #[must_use]
+    pub fn media(&self) -> &[MediaPart] {
+        &self.media
+    }
+
+    /// Named questions in deterministic name order.
+    #[must_use]
+    pub fn questions(&self) -> &BTreeMap<String, Question> {
+        &self.questions
+    }
 }
 
 /// An observed native answer with its reported probability distribution.

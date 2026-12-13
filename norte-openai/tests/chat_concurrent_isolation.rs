@@ -13,11 +13,12 @@ use std::{
 use bytes::Bytes;
 use futures_util::TryStreamExt;
 use norte_core::{
-    Capabilities, Message, Model, ModelId, ModelRef, ModelRequest, ProviderId, Result, StreamEvent,
+    GenerationCapabilities, Message, Model, ModelId, ModelRef, ModelRequest, ProviderId, Result,
+    StreamEvent,
 };
 use norte_http::{
-    Body, BodyStream, Endpoint, HttpHead, HttpRequest, HttpResponse, HttpTransport, VendorProfile,
-    WireAdapter,
+    Body, BodyStream, Endpoint, HttpHead, HttpRequest, HttpResponse, HttpTransport, ServiceBinding,
+    VendorProfile,
 };
 use norte_openai::{OpenAiChat, WIRE_CHAT};
 use serde_json::{Value, json};
@@ -119,13 +120,22 @@ impl HttpTransport for IsolatedResponses {
 #[tokio::test]
 async fn concurrent_requests_keep_text_ids_and_usage_attached_to_their_request() -> Result<()> {
     let provider = ProviderId::new("fixture")?;
-    let wire = WIRE_CHAT.parse()?;
+    let wire = norte_core::WireFamily::new(WIRE_CHAT)?;
     let reference = ModelRef::new(provider.clone(), ModelId::new("fixture-model")?);
-    let profile = VendorProfile::new(provider, wire, "https://fixture.invalid/v1")?
-        .with_endpoint(Endpoint::Inference, "chat/completions");
+    let profile = VendorProfile::builder()
+        .provider(provider)
+        .wire(wire)
+        .base_url("https://fixture.invalid/v1")
+        .endpoint(Endpoint::Inference, "chat/completions")
+        .build()?;
     let transport = Arc::new(IsolatedResponses::default());
-    let model = OpenAiChat::new(reference.clone(), profile, Capabilities::default())?
-        .with_transport(transport.clone());
+    let service = ServiceBinding::builder(profile)
+        .transport(transport.clone())
+        .build()?;
+    let model = OpenAiChat::new(
+        service.bind_reference(reference.clone())?,
+        GenerationCapabilities::default(),
+    )?;
 
     let (slow_stream, fast_stream) = tokio::join!(
         model.stream(ModelRequest::new(

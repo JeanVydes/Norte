@@ -4,8 +4,8 @@ pub(super) use futures_util::StreamExt;
 pub(super) use norte_core::{
     ModelId, ModelRef, ProviderErrorKind, ProviderId, StreamEvent, WireFamily,
 };
-pub(super) use norte_http::WireAdapter;
-pub(super) use norte_http::{SseEvent, SseStream};
+pub(super) use norte_http::GenerationWire;
+pub(super) use norte_http::{ServiceBinding, SseEvent, SseStream, VendorProfile};
 pub(super) use norte_openai::{OpenAiChat, OpenAiContinuity, WIRE_CHAT};
 
 pub(super) fn continuity() -> norte_core::Result<OpenAiContinuity> {
@@ -30,34 +30,35 @@ pub(super) fn decode_with(
     sse: SseStream,
     quirks: &norte_http::Quirks,
 ) -> norte_core::Result<norte_core::ModelStream> {
-    let profile = norte_http::VendorProfile::new(
-        model()?.provider,
-        WireFamily::new(WIRE_CHAT)?,
-        "https://api.openai.com/v1",
+    let mut builder = VendorProfile::builder()
+        .provider(model()?.provider)
+        .wire(WireFamily::new(WIRE_CHAT)?)
+        .base_url("https://api.openai.com/v1");
+    for quirk in quirks {
+        builder = builder.quirk(quirk.clone());
+    }
+    let profile = builder.build()?;
+    let adapter = OpenAiChat::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model()?)?,
+        norte_core::GenerationCapabilities::default(),
     )?;
-    let profile = quirks
-        .iter()
-        .cloned()
-        .fold(profile, norte_http::VendorProfile::with_quirk);
-    Ok(
-        <OpenAiChat as WireAdapter>::new(model()?, profile, norte_core::Capabilities::default())?
-            .decode_stream(sse),
-    )
+    Ok(adapter.decode_stream(sse))
 }
 
 /// The profile of the chat wire, with `quirks` declared.
 pub(super) fn profile_with(
     quirks: &norte_http::Quirks,
 ) -> norte_core::Result<norte_http::VendorProfile> {
-    let profile = norte_http::VendorProfile::new(
-        ProviderId::new("openai")?,
-        WireFamily::new(WIRE_CHAT)?,
-        "https://api.openai.com/v1",
-    )?;
-    Ok(quirks
-        .iter()
-        .cloned()
-        .fold(profile, norte_http::VendorProfile::with_quirk))
+    let mut builder = VendorProfile::builder()
+        .provider(ProviderId::new("openai")?)
+        .wire(WireFamily::new(WIRE_CHAT)?)
+        .base_url("https://api.openai.com/v1");
+    for quirk in quirks {
+        builder = builder.quirk(quirk.clone());
+    }
+    builder.build()
 }
 
 /// Folds decoded events the way the engine does, so a test sees exactly what a

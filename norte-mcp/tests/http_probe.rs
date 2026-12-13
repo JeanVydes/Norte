@@ -3,8 +3,7 @@
 //! Run with the server up:
 //!   npx @modelcontextprotocol/server-everything streamableHttp
 //! then:
-//!   cargo test --manifest-path /home/Jean/norte/Cargo.toml -p norte-mcp
-//!     --test `http_probe` -- --ignored --nocapture
+//!   cargo test -p norte-mcp --test http_probe -- --ignored --nocapture
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -60,3 +60,15 @@ fixture consumer with `norte-testing = "=0.1.0"`, without local overrides.
 Record the release in `CHANGELOG.md` on the release commit before publishing.
 Create the annotated `v0.1.0` tag at that commit, and push the tag once the
 publication and registry consumer checks pass.
+
+## Recover from a failed wave
+
+Publication is not atomic. If a package upload or index check fails, record
+which crates reached crates.io and inspect each exact `0.1.0` version before
+retrying. Distinguish authentication, package verification, dependency
+resolution, index propagation and registry availability errors. Re-run the
+dry-run for the affected unpublished crate after its earlier-wave dependencies
+are visible, then retry only that crate. Do not republish an existing version,
+yank a version automatically, or bump the workspace as an automatic response.
+If published content has a defect that requires a source change, stop and agree
+on a recovery plan before further uploads.

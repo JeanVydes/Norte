@@ -30,20 +30,20 @@ its name.
   or rerank documents.
 - Generate and edit images, transcribe or synthesize speech, compose audio,
   and submit video jobs.
-- Run native Batch inference, build Realtime sessions, and use provider
-  classifications, moderation, or decisions.
+- Manage provider files and uploads, run native Batch inference, build Realtime
+  sessions, and use provider classifications, moderation, or decisions.
 
 Availability depends on the selected wire and runtime. Consult the
-[operation and runtime matrix](guide/src/reference/inference.md) for locally
+[operation and runtime matrix](https://github.com/JeanVydes/Norte/blob/main/guide/src/reference/inference.md) for locally
 verified coverage and provider limitations.
 
 ## Make a request
 
-Add the SDK and the runtime used by this example.
+Install Norte 0.1 and add the runtime used by this example.
 
 ```toml
 [dependencies]
-norte = { git = "https://github.com/JeanVydes/Norte", branch = "main", default-features = false, features = ["openai"] }
+norte = { version = "0.1.0", default-features = false, features = ["openai"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -66,10 +66,8 @@ use std::{env, error::Error};
 
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
-use norte::{GenerationCapabilities, Modality, StreamingGranularity};
-
-#[path = "support/model.rs"]
-mod support;
+use norte::stream::collect;
+use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -87,17 +85,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
         GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
-            .streaming(StreamingGranularity::Delta)
             .build()?,
     )?;
-    let _assembled = support::run(&model, "Explain a prompt cache in one sentence.").await?;
+    let _response = collect(
+        &model,
+        ModelRequest::new(
+            model.reference().clone(),
+            vec![Message::user("Explain a prompt cache in one sentence.")],
+        ),
+    )
+    .await?;
     Ok(())
 }
 ```
 <!-- END GENERATED: responses-quickstart -->
 
-See the [cookbook](examples/cookbook/README.md) for native embeddings,
-multimodal input and output, tools, and tests with a scripted model.
+See the [cookbook](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/README.md) for 44 compiled recipes covering
+native embeddings, multimodal input and output, tools, and deterministic tests
+with a scripted model.
 
 The same Responses adapter can bind to a compatible service with its own
 provider identity, origin, credential and model. This second, compiled recipe
@@ -279,6 +284,60 @@ returned HTTP 404 in the recorded account/origin probe. That observation does
 not establish that every possible Messages-compatible deployment is
 unsupported.
 
+## Architecture and ownership
+
+Norte separates provider identity, wire protocol, model identity, declared
+capabilities, transport and authentication. A `VendorProfile` describes a
+service and its routes. `ServiceBinding` selects a shared transport, and
+`ModelBinding` adds the host-selected model ID for an operation adapter. The
+adapter encodes and decodes its native protocol. Provider presets are optional,
+credential-free descriptors; manual profile construction is complete and is
+the path shown above.
+
+Applications choose models, supply capabilities and credentials, store
+conversation history and continuity, and decide whether and how to execute tool
+calls. Norte does not include a model catalog, agent loop, session store,
+application policy or automatic tool execution. Public ports and protocol
+adapters let applications add compatible services without a Norte-owned
+provider registry.
+
+## Streams and continuity
+
+`Model::stream` yields typed events. Consume those events when the application
+needs incremental output, or use `norte::stream::collect` for a completed assistant
+message. `StreamAccumulator` preserves partial content and usage when a stream
+ends with an error. Continuity tokens belong to a wire and its model context;
+provider response or conversation IDs are separate values. Persist them with
+the host's service context and follow each adapter's documented continuation
+contract. See the [continuity guide](https://github.com/JeanVydes/Norte/blob/main/guide/src/reference/continuity.md).
+
+## Layers, quirks and observability
+
+`Layer` and `LayerStack` compose around model calls for reusable host behavior.
+Typed `Quirk` values describe known protocol deviations; an adapter validates
+requests against its declared capabilities and quirks instead of inferring
+support from a model name. Enable the `otel` facade feature to use the optional
+OpenTelemetry crate. `OtelLayer` observes logical operations and `OtelTransport`
+observes HTTP separately. The host supplies providers and exporters and owns
+their flush and shutdown lifecycle.
+
+## Portability and limits
+
+Norte uses Rust 2024 and supports Rust 1.85 or newer. Native, browser Fetch and
+WASI Preview 2 have different transport behavior. Browser and WASI builds pass
+the verified target checks, while runtime tests cover selected deterministic
+request shapes; neither result certifies every operation or provider. Built-in
+browser and WASI transports do not support multipart or streamed uploads, and
+native duplex Realtime is not available through those transports. Browser
+requests also depend on deployment CORS policy. Consult the
+[operation and runtime matrix](https://github.com/JeanVydes/Norte/blob/main/guide/src/reference/inference.md) for tested
+surfaces and explicit limitations. Provider availability, account quotas,
+model behavior and deployment-specific capabilities remain external inputs.
+
+An optional ICR knowledge integration remains future work. Norte's manual
+configuration works independently; ICR is neither a required dependency nor an
+internal model catalog.
+
 ## Bind a wire and transport
 
 Choose a model and declare its capabilities. Inspect a preset to discover a
@@ -299,7 +358,7 @@ shared by model bindings on that service.
 Enable `schema` for Schemars descriptions of public contracts and automatic
 typed tool declarations. Serde support and tool execution with an explicit
 JSON schema are available independently. See the
-[generated feature reference](norte/src/lib.rs) for adapters and integrations.
+[generated feature reference](https://github.com/JeanVydes/Norte/blob/main/norte/src/lib.rs) for adapters and integrations.
 
 ## Optional service presets
 
@@ -317,37 +376,37 @@ remain visible.
 <!-- BEGIN GENERATED: crates -->
 | Crate | Purpose |
 | --- | --- |
-| [`norte`](norte/) | Facade for multimodal inference, native protocol adapters, and optional integrations. |
-| [`norte-macros`](norte-macros/) | Attribute macros that turn plain Rust functions into typed, schema-described tools. |
-| [`norte-core`](norte-core/) | Norte core: model requests, typed conversation data, streaming, tools, and adapter contracts. |
-| [`norte-types`](norte-types/) | Shared types for Norte model capabilities and wire deviations. |
-| [`norte-http`](norte-http/) | HTTP transport for AI provider clients: vendor profiles, auth schemes, retry policy and SSE decoding. |
-| [`norte-anthropic`](norte-anthropic/) | Anthropic client: the Messages API with streaming, tool use, citations and prompt caching. |
-| [`norte-openai`](norte-openai/) | OpenAI client: the Responses and Chat Completions APIs with streaming, tool calls and reasoning. |
-| [`norte-gemini`](norte-gemini/) | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content. |
-| [`norte-bedrock`](norte-bedrock/) | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity. |
-| [`norte-mistral`](norte-mistral/) | Native file jobs, classification and moderation on Mistral-compatible wires. |
-| [`norte-voyage`](norte-voyage/) | Voyage-compatible reranking and native file batches. |
-| [`norte-systemone`](norte-systemone/) | System One decision snapshots over a host-configured HTTP wire. |
-| [`norte-stability`](norte-stability/) | Native Stability image generation and inpainting over Norte HTTP. |
-| [`norte-elevenlabs`](norte-elevenlabs/) | Native sound effects and music generation over Norte HTTP. |
-| [`norte-otel`](norte-otel/) | Optional OpenTelemetry instrumentation for Norte: GenAI and HTTP spans and metrics over the existing ports. |
-| [`norte-tools`](norte-tools/) | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited. |
-| [`norte-mcp`](norte-mcp/) | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools. |
-| [`norte-testing`](norte-testing/) | Scripted models, fixture replay and conformance suites for testing AI agent code. |
+| [`norte`](https://github.com/JeanVydes/Norte/tree/main/norte) | Facade for multimodal inference, native protocol adapters, and optional integrations. |
+| [`norte-macros`](https://github.com/JeanVydes/Norte/tree/main/norte-macros) | Attribute macros that turn plain Rust functions into typed, schema-described tools. |
+| [`norte-core`](https://github.com/JeanVydes/Norte/tree/main/norte-core) | Norte core: model requests, typed conversation data, streaming, tools, and adapter contracts. |
+| [`norte-types`](https://github.com/JeanVydes/Norte/tree/main/norte-types) | Shared types for Norte model capabilities and wire deviations. |
+| [`norte-http`](https://github.com/JeanVydes/Norte/tree/main/norte-http) | HTTP transport for AI provider clients: vendor profiles, auth schemes, retry policy and SSE decoding. |
+| [`norte-anthropic`](https://github.com/JeanVydes/Norte/tree/main/norte-anthropic) | Anthropic client: the Messages API with streaming, tool use, citations and prompt caching. |
+| [`norte-openai`](https://github.com/JeanVydes/Norte/tree/main/norte-openai) | OpenAI client: the Responses and Chat Completions APIs with streaming, tool calls and reasoning. |
+| [`norte-gemini`](https://github.com/JeanVydes/Norte/tree/main/norte-gemini) | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content. |
+| [`norte-bedrock`](https://github.com/JeanVydes/Norte/tree/main/norte-bedrock) | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity. |
+| [`norte-mistral`](https://github.com/JeanVydes/Norte/tree/main/norte-mistral) | Native file jobs, classification and moderation on Mistral-compatible wires. |
+| [`norte-voyage`](https://github.com/JeanVydes/Norte/tree/main/norte-voyage) | Voyage-compatible reranking and native file batches. |
+| [`norte-systemone`](https://github.com/JeanVydes/Norte/tree/main/norte-systemone) | System One decision snapshots over a host-configured HTTP wire. |
+| [`norte-stability`](https://github.com/JeanVydes/Norte/tree/main/norte-stability) | Native Stability image generation and inpainting over Norte HTTP. |
+| [`norte-elevenlabs`](https://github.com/JeanVydes/Norte/tree/main/norte-elevenlabs) | Native sound effects and music generation over Norte HTTP. |
+| [`norte-otel`](https://github.com/JeanVydes/Norte/tree/main/norte-otel) | Optional OpenTelemetry instrumentation for Norte: GenAI and HTTP spans and metrics over the existing ports. |
+| [`norte-tools`](https://github.com/JeanVydes/Norte/tree/main/norte-tools) | The host tools an agent needs on disk: read, write, edit and run commands, bounded and audited. |
+| [`norte-mcp`](https://github.com/JeanVydes/Norte/tree/main/norte-mcp) | Model Context Protocol client and server: remote tools, resources and prompts as first-class tools. |
+| [`norte-testing`](https://github.com/JeanVydes/Norte/tree/main/norte-testing) | Scripted models, fixture replay and conformance suites for testing AI agent code. |
 <!-- END GENERATED: crates -->
 
 ## Documentation
 
-- [Inference capability and runtime matrix](guide/src/reference/inference.md)
-- [Conversation continuity and provider state](guide/src/reference/continuity.md)
-- [Public API migration guide](guide/src/reference/public-api-migration.md)
+- [Inference capability and runtime matrix](https://github.com/JeanVydes/Norte/blob/main/guide/src/reference/inference.md)
+- [Conversation continuity and provider state](https://github.com/JeanVydes/Norte/blob/main/guide/src/reference/continuity.md)
+- [Public API migration guide](https://github.com/JeanVydes/Norte/blob/main/guide/src/reference/public-api-migration.md)
 - [User guide](https://jeanvydes.github.io/Norte/)
 - [API reference](https://docs.rs/norte/)
-- [Contributing](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
-- [Cookbook](examples/cookbook/README.md)
-- [Benchmarks](benchmarks/README.md)
+- [Contributing](https://github.com/JeanVydes/Norte/blob/main/CONTRIBUTING.md)
+- [Changelog](https://github.com/JeanVydes/Norte/blob/main/CHANGELOG.md)
+- [Cookbook](https://github.com/JeanVydes/Norte/blob/main/examples/cookbook/README.md)
+- [Benchmarks](https://github.com/JeanVydes/Norte/blob/main/benchmarks/README.md)
 
 Run the local workspace, cookbook and guide checks with `python3 scripts/check.py`.
 CI also checks the declared MSRV, stable and beta toolchains, generated-document
@@ -356,4 +415,4 @@ security. Live provider checks remain separate and require credentials.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/JeanVydes/Norte/blob/main/LICENSE).

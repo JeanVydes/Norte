@@ -7,11 +7,11 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte_core::{
-    Capabilities, Feature, Message, Modality, Model, ModelRequest, Part, Reasoning,
+    Feature, GenerationCapabilities, Message, Modality, Model, ModelRequest, Part, Reasoning,
     ReasoningEffort, ReasoningRequest, StreamAccumulator, StreamEvent, StreamLimits,
     StructuredOutputMode, ToolCallPart, ToolKind, ToolName, ToolSpec, Usage,
 };
-use norte_http::{HttpClient, HttpMethod, HttpRequest, VendorProfile, WireAdapter};
+use norte_http::{HttpClient, HttpMethod, HttpRequest, VendorProfile};
 use norte_openai::{
     OpenAiChat, OpenAiResponses, ResponsesContinuation, ResponsesOptions, WIRE_CHAT,
 };
@@ -20,27 +20,27 @@ use serde_json::{Value, json};
 #[path = "subq_live.rs"]
 mod subq_live_support;
 
-pub(super) use subq_live_support::{subq_profile, subq_reference};
+pub(super) use subq_live_support::{model_binding, subq_profile, subq_reference};
 
 pub(super) fn chat_model(parallel: bool) -> Result<OpenAiChat, Box<dyn Error>> {
-    let mut builder = Capabilities::builder()
+    let mut builder = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .tool_kind(ToolKind::Function)
         .feature(Feature::ForcedToolChoice)
-        .reasoning(Reasoning {
-            supported: true,
-            efforts: [ReasoningEffort::Low].into_iter().collect(),
-            ..Reasoning::default()
-        })
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .effort(ReasoningEffort::Low)
+                .build()?,
+        )
         .structured_output(StructuredOutputMode::JsonSchema);
     if parallel {
         builder = builder.feature(Feature::ParallelToolCalls);
     }
     Ok(OpenAiChat::new(
-        subq_reference()?,
-        subq_profile(WIRE_CHAT)?,
-        builder.build(),
+        model_binding(subq_reference()?, subq_profile(WIRE_CHAT)?)?,
+        builder.build()?,
     )?)
 }
 

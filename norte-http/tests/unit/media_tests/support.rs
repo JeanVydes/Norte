@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use norte_core::{
     BlobId, BlobStore, Error, FileCapabilities, FileDeleteResult, FileDownload, FileListRequest,
     FileMetadata, FileOperation, FilePage, FileUploadRequest, MediaFile, MediaKind, MediaPart,
-    MediaSource, MimeType, ProviderFileRef, ProviderFiles, Result,
+    MediaSource, MimeType, ProviderFileRef, ProviderFiles, Result, UploadMode,
 };
 
 #[derive(Default)]
@@ -61,9 +61,12 @@ impl FakeFiles {
             bytes: bytes.to_vec(),
             uploads: Mutex::new(0),
             pause: None,
-            capabilities: FileCapabilities::new()
-                .with_operation(FileOperation::Upload)
-                .with_operation(FileOperation::Download),
+            capabilities: FileCapabilities::builder()
+                .operation(FileOperation::Upload)
+                .operation(FileOperation::Download)
+                .upload_mode(UploadMode::SingleRequest)
+                .build()
+                .expect("consistent file fake"),
         }
     }
 
@@ -133,9 +136,12 @@ impl ProviderFiles for RecordingFiles {
     fn capabilities(&self) -> &FileCapabilities {
         static CAPABILITIES: std::sync::OnceLock<FileCapabilities> = std::sync::OnceLock::new();
         CAPABILITIES.get_or_init(|| {
-            FileCapabilities::new()
-                .with_operation(FileOperation::Upload)
-                .with_operation(FileOperation::Download)
+            FileCapabilities::builder()
+                .operation(FileOperation::Upload)
+                .operation(FileOperation::Download)
+                .upload_mode(UploadMode::SingleRequest)
+                .build()
+                .expect("consistent file fake")
         })
     }
 
@@ -178,9 +184,12 @@ impl ProviderFiles for ExpiringFiles {
     fn capabilities(&self) -> &FileCapabilities {
         static CAPABILITIES: std::sync::OnceLock<FileCapabilities> = std::sync::OnceLock::new();
         CAPABILITIES.get_or_init(|| {
-            FileCapabilities::new()
-                .with_operation(FileOperation::Upload)
-                .with_operation(FileOperation::Download)
+            FileCapabilities::builder()
+                .operation(FileOperation::Upload)
+                .operation(FileOperation::Download)
+                .upload_mode(UploadMode::SingleRequest)
+                .build()
+                .expect("consistent file fake")
         })
     }
 

@@ -8,33 +8,27 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte_core::{
-    Capabilities, FileListRequest, FileSource, FileUploadRequest, Message, MimeType, Modality,
-    Model, ModelId, ModelRef, ModelRequest, ProviderFiles, ProviderId, StreamAccumulator,
+    FileListRequest, FileSource, FileUploadRequest, GenerationCapabilities, Message, MimeType,
+    Modality, Model, ModelId, ModelRef, ModelRequest, ProviderFiles, ProviderId, StreamAccumulator,
     StreamLimits,
 };
-use norte_http::{
-    AuthScheme, Endpoint, HttpClient, HttpMethod, HttpRequest, VendorProfile, WireAdapter,
-};
+use norte_http::{HttpClient, HttpMethod, HttpRequest, ServiceBinding};
 use norte_openai::files::OpenAiFiles;
 use norte_openai::{OpenAiChat, OpenAiResponses, ResponsesOptions, WIRE_CHAT, WIRE_RESPONSES};
 use serde_json::Value;
 use serde_json::json;
-use std::sync::Arc;
 
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
 
-use subq_live_support::subq_key;
+use subq_live_support::{model_binding, subq_profile};
 
 #[tokio::test]
 #[ignore = "authorized live SubQ request; creates and deletes a synthetic file"]
 async fn subq_files_upload_list_retrieve_delete_matches_native_contract()
 -> Result<(), Box<dyn Error>> {
-    let provider = ProviderId::new("subq")?;
-    let profile = VendorProfile::new(provider, WIRE_CHAT.parse()?, "https://api.subq.ai/v1")?
-        .with_auth(AuthScheme::bearer(subq_key()?));
-    let client = Arc::new(HttpClient::new()?);
-    let files = OpenAiFiles::new(profile, client);
+    let profile = subq_profile(WIRE_CHAT)?;
+    let files = OpenAiFiles::new(ServiceBinding::builder(profile).build()?)?;
     let upload = files
         .upload(
             FileUploadRequest::new(
@@ -85,17 +79,14 @@ async fn subq_files_upload_list_retrieve_delete_matches_native_contract()
 #[tokio::test]
 #[ignore = "authorized live SubQ request; consumes provider quota"]
 async fn subq_chat_stream_matches_native_text_usage_and_finish() -> Result<(), Box<dyn Error>> {
-    let provider: ProviderId = "subq".parse()?;
     let model_id: ModelId = "subq-savant-1.4".parse()?;
-    let reference = ModelRef::new(provider.clone(), model_id);
-    let profile = VendorProfile::new(provider, WIRE_CHAT.parse()?, "https://api.subq.ai/v1")?
-        .with_endpoint(Endpoint::Inference, "chat/completions")
-        .with_auth(AuthScheme::bearer(subq_key()?));
-    let capabilities = Capabilities::builder()
+    let reference = ModelRef::new(ProviderId::new("subq")?, model_id);
+    let profile = subq_profile(WIRE_CHAT)?;
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
-        .build();
-    let model = OpenAiChat::new(reference.clone(), profile, capabilities)?;
+        .build()?;
+    let model = OpenAiChat::new(model_binding(reference.clone(), profile)?, capabilities)?;
     let request = ModelRequest::new(
         reference,
         vec![Message::user("Reply with exactly the word BLUE.")],
@@ -127,17 +118,17 @@ async fn subq_chat_stream_matches_native_text_usage_and_finish() -> Result<(), B
 #[ignore = "authorized live SubQ request; consumes provider quota"]
 async fn subq_responses_stateless_stream_matches_native_text_usage_and_finish()
 -> Result<(), Box<dyn Error>> {
-    let provider: ProviderId = "subq".parse()?;
     let model_id: ModelId = "subq-savant-1.4".parse()?;
-    let reference = ModelRef::new(provider.clone(), model_id);
-    let profile = VendorProfile::new(provider, WIRE_RESPONSES.parse()?, "https://api.subq.ai/v1")?
-        .with_endpoint(Endpoint::Responses, "responses")
-        .with_auth(AuthScheme::bearer(subq_key()?));
-    let capabilities = Capabilities::builder()
+    let reference = ModelRef::new(ProviderId::new("subq")?, model_id);
+    let profile = subq_profile(WIRE_RESPONSES)?;
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
-        .build();
-    let model = OpenAiResponses::new(reference.clone(), profile.clone(), capabilities)?;
+        .build()?;
+    let model = OpenAiResponses::new(
+        model_binding(reference.clone(), profile.clone())?,
+        capabilities,
+    )?;
     let request = ModelRequest::new(
         reference,
         vec![Message::user("Reply with exactly the word BLUE.")],
@@ -193,17 +184,17 @@ async fn subq_responses_stateless_stream_matches_native_text_usage_and_finish()
 #[ignore = "authorized live SubQ request; creates and deletes a synthetic conversation"]
 async fn subq_responses_continuation_uses_and_cleans_its_owned_conversation()
 -> Result<(), Box<dyn Error>> {
-    let provider: ProviderId = "subq".parse()?;
     let model_id: ModelId = "subq-savant-1.4".parse()?;
-    let reference = ModelRef::new(provider.clone(), model_id);
-    let profile = VendorProfile::new(provider, WIRE_RESPONSES.parse()?, "https://api.subq.ai/v1")?
-        .with_endpoint(Endpoint::Responses, "responses")
-        .with_auth(AuthScheme::bearer(subq_key()?));
-    let capabilities = Capabilities::builder()
+    let reference = ModelRef::new(ProviderId::new("subq")?, model_id);
+    let profile = subq_profile(WIRE_RESPONSES)?;
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
-        .build();
-    let model = OpenAiResponses::new(reference.clone(), profile.clone(), capabilities)?;
+        .build()?;
+    let model = OpenAiResponses::new(
+        model_binding(reference.clone(), profile.clone())?,
+        capabilities,
+    )?;
     let client = HttpClient::new()?;
     let created = client
         .send_json(HttpRequest::post_json(

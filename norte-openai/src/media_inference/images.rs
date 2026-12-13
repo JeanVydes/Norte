@@ -110,7 +110,7 @@ impl ImageEditor for OpenAiMediaInference {
             .is_some_and(|m| m.mode != norte_core::image_inference::MaskMode::Transparent)
         {
             return Err(Error::Capability {
-                model: self.model.clone(),
+                model: self.binding.reference().clone(),
                 feature: "image edits require transparent-region masks".into(),
             });
         }
@@ -165,7 +165,7 @@ impl ImageEditor for OpenAiMediaInference {
                 limit,
             });
         }
-        let request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?
+        let request = HttpRequest::on(self.binding.profile(), HttpMethod::Post, &path)?
             .with_body(Body::Multipart(fields));
         decode(
             self.client.send_dto(request).await?,

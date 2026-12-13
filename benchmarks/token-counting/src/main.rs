@@ -33,7 +33,7 @@ use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, RecordingOpenAi, Run, captured as new_capture};
 use norte_core::stream::collect;
 use norte_core::{
-    Capabilities, Message, Modality, Model, ModelRequest, Role, StreamingGranularity, TurnOptions,
+    GenerationCapabilities, Message, Modality, Model, ModelRequest, Role, StreamingGranularity, TurnOptions,
 };
 use serde::Serialize;
 
@@ -180,7 +180,7 @@ async fn measure_inner(
 ) -> Result<Verdict, String> {
     let captured = new_capture();
     let adapter = route
-        .openai(text_capabilities())
+        .openai(text_capabilities().map_err(|error| error.to_string())?)
         .map_err(|e| e.to_string())?;
     let probe = RecordingOpenAi::new(adapter, Arc::clone(&captured), route.pause());
     let mut history = vec![Message::system(system())];
@@ -269,8 +269,8 @@ fn request(model: &dyn Model, messages: &[Message], options: &TurnOptions) -> Mo
     request
 }
 
-fn text_capabilities() -> Capabilities {
-    Capabilities::builder()
+fn text_capabilities() -> norte_core::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)

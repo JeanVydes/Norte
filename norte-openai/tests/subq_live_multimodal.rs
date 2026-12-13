@@ -7,13 +7,13 @@ use norte_core::{
     MediaKind, MediaPart, MediaSource, Message, MimeType, Model, ModelRequest, Part,
     StreamAccumulator, StreamEvent, StreamLimits,
 };
-use norte_http::{HttpClient, HttpMethod, HttpRequest, WireAdapter};
+use norte_http::{HttpClient, HttpMethod, HttpRequest};
 use norte_openai::{OpenAiResponses, ResponsesOptions, WIRE_RESPONSES};
 
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
 
-use subq_live_support::{subq_profile, subq_reference};
+use subq_live_support::{model_binding, subq_profile, subq_reference};
 
 const BLUE_PNG: &[u8] = include_bytes!("fixtures/subq-blue-square.png");
 
@@ -21,7 +21,10 @@ const BLUE_PNG: &[u8] = include_bytes!("fixtures/subq-blue-square.png");
 #[ignore = "authorized SubQ image inference; synthetic input and conversation cleanup"]
 async fn subq_responses_reads_an_inline_png_image() -> Result<(), Box<dyn Error>> {
     let profile = subq_profile(WIRE_RESPONSES)?;
-    let model = OpenAiResponses::new(subq_reference()?, profile.clone(), image_capabilities())?;
+    let model = OpenAiResponses::new(
+        model_binding(subq_reference()?, profile.clone())?,
+        image_capabilities(),
+    )?;
     let mut request = ModelRequest::new(
         model.reference().clone(),
         vec![Message::new(
@@ -84,18 +87,25 @@ async fn subq_responses_reads_an_inline_png_image() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-fn image_capabilities() -> norte_core::Capabilities {
-    norte_core::Capabilities::builder()
+#[allow(
+    clippy::expect_used,
+    reason = "the fixed live fixture capabilities are validated constants"
+)]
+fn image_capabilities() -> norte_core::GenerationCapabilities {
+    norte_core::GenerationCapabilities::builder()
         .input(norte_core::Modality::Text)
         .input(norte_core::Modality::Image)
         .output(norte_core::Modality::Text)
         .max_context(subq_live_support::CONTEXT_LIMIT)
-        .reasoning(norte_core::Reasoning {
-            supported: true,
-            efforts: [norte_core::ReasoningEffort::Low].into_iter().collect(),
-            ..norte_core::Reasoning::default()
-        })
+        .reasoning(
+            norte_core::Reasoning::builder()
+                .supported(true)
+                .effort(norte_core::ReasoningEffort::Low)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
         .build()
+        .expect("valid generation capabilities")
 }
 
 async fn delete_conversation(

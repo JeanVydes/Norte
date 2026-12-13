@@ -64,7 +64,7 @@ pub(crate) async fn connect(
     config: &RealtimeConfig,
     limits: SessionLimits,
 ) -> Result<Box<dyn RealtimeSession>> {
-    if model.provider != profile.provider {
+    if model.provider != *profile.provider() {
         return Err(Error::InvalidInput("realtime provider mismatch".into()));
     }
     wire.validate_profile(profile)?;

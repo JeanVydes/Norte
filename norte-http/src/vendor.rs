@@ -3,14 +3,27 @@ use std::collections::BTreeMap;
 use url::Url;
 
 use norte_core::{Error, ProviderId, Result, WireFamily};
-use norte_types::{Endpoint, Endpoints};
+use norte_types::{AuthRequirement, Endpoint, Endpoints};
 
 use crate::auth::AuthScheme;
 use crate::quirk::{Quirk, Quirks};
 
+mod builder;
 mod endpoint;
 mod preset;
+pub use builder::VendorProfileBuilder;
 pub use preset::{PresetResource, PresetRoute, WirePreset};
+
+pub(super) struct WirePresetParts {
+    provider: ProviderId,
+    wire: WireFamily,
+    base_url: Url,
+    endpoints: Endpoints,
+    quirks: Quirks,
+    authentication: Vec<AuthRequirement>,
+    headers: BTreeMap<String, String>,
+    declaration_error: Option<String>,
+}
 
 /// Everything that makes a wire-compatible vendor reachable: where to send
 /// requests, how to authenticate, which extra headers to attach and which known
@@ -25,24 +38,25 @@ pub use preset::{PresetResource, PresetRoute, WirePreset};
 #[derive(Clone)]
 pub struct VendorProfile {
     /// The provider this profile reaches.
-    pub provider: ProviderId,
+    provider: ProviderId,
     /// The wire family the provider speaks.
-    pub wire: WireFamily,
+    wire: WireFamily,
     /// Where requests are sent.
-    pub base_url: Url,
+    base_url: Url,
     /// The path of each operation, relative to `base_url`.
     ///
     /// A wire is a protocol, not a vendor: where a resource lives is the
     /// vendor's, so it travels with the profile instead of being spelled in
     /// each adapter. A path may carry `{model}`, which is replaced with the
     /// model id.
-    pub endpoints: Endpoints,
+    endpoints: Endpoints,
     /// How requests are authenticated.
-    pub auth: AuthScheme,
+    auth: AuthScheme,
     /// Extra headers attached to every request.
-    pub headers: BTreeMap<String, String>,
+    headers: BTreeMap<String, String>,
     /// The deviations this provider has from the expected wire behavior.
-    pub quirks: Quirks,
+    quirks: Quirks,
+    auth_requirements: Option<Vec<norte_types::AuthRequirement>>,
 }
 
 impl std::fmt::Debug for VendorProfile {
@@ -71,54 +85,76 @@ impl std::fmt::Debug for VendorProfile {
                     })
                     .collect::<Vec<_>>(),
             )
+            .field("auth_requirements", &self.auth_requirements)
             .finish()
     }
 }
 
 impl VendorProfile {
-    /// A profile for `provider` on `wire`, with `base_url` and no auth, extra
-    /// headers or quirks.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidInput`] when `base_url` is not a valid absolute
-    /// `URL`.
-    pub fn new(provider: ProviderId, wire: WireFamily, base_url: &str) -> Result<Self> {
-        Ok(Self::from_base(provider, wire, Self::parse_base(base_url)?))
+    /// Starts the sole validated construction path for a service profile.
+    #[must_use]
+    pub fn builder() -> VendorProfileBuilder {
+        VendorProfileBuilder::empty()
     }
 
-    fn parse_base(base: &str) -> Result<Url> {
+    pub(super) fn parse_base(base: &str) -> Result<Url> {
         Url::parse(base).map_err(|error| Error::InvalidInput(format!("vendor base url: {error}")))
     }
 
-    fn from_base(provider: ProviderId, wire: WireFamily, base_url: Url) -> Self {
-        Self {
-            provider,
-            wire,
-            base_url,
-            endpoints: Endpoints::new(),
-            auth: AuthScheme::None,
-            headers: BTreeMap::new(),
-            quirks: Quirks::new(),
-        }
+    /// Provider identity declared by this profile.
+    #[must_use]
+    pub fn provider(&self) -> &ProviderId {
+        &self.provider
     }
 
-    /// Adds one path to the profile, leaving the others as they are.
-    ///
-    /// This is how a vendor that differs from its wire in one resource is
-    /// expressed: start from the wire's profile, then add the pair that is
-    /// its own.
+    /// Protocol family selected by this profile.
     #[must_use]
-    pub fn with_endpoint(mut self, endpoint: Endpoint, path: impl Into<String>) -> Self {
-        self.endpoints.insert(endpoint, path.into());
-        self
+    pub fn wire(&self) -> &WireFamily {
+        &self.wire
     }
 
-    /// Declares every path of a wire at once.
+    /// Absolute HTTP(S) service base without credentials, query or fragment.
     #[must_use]
-    pub fn with_endpoints(mut self, endpoints: Endpoints) -> Self {
-        self.endpoints = endpoints;
-        self
+    pub fn base_url(&self) -> &Url {
+        &self.base_url
+    }
+
+    /// Configured operation routes. The returned map cannot mutate the profile.
+    #[must_use]
+    pub fn endpoints(&self) -> &Endpoints {
+        &self.endpoints
+    }
+
+    /// Authentication selected for this service.
+    #[must_use]
+    pub fn auth(&self) -> &AuthScheme {
+        &self.auth
+    }
+
+    /// Additional profile headers. Values may contain credentials and are not
+    /// included in this type's `Debug` output.
+    #[must_use]
+    pub fn headers(&self) -> &BTreeMap<String, String> {
+        &self.headers
+    }
+
+    /// Declared protocol deviations.
+    #[must_use]
+    pub fn quirks(&self) -> &Quirks {
+        &self.quirks
+    }
+
+    /// Authentication mechanisms advertised by the preset used to build this
+    /// profile, when it was preset-derived.
+    #[must_use]
+    pub fn authentication_requirements(&self) -> Option<&[norte_types::AuthRequirement]> {
+        self.auth_requirements.as_deref()
+    }
+
+    /// Consumes the validated profile and returns it to the canonical builder.
+    #[must_use]
+    pub fn into_builder(self) -> VendorProfileBuilder {
+        VendorProfileBuilder::from_profile(self)
     }
 
     /// The path of `endpoint`, without a model: for an operation that lists rather than addresses one.
@@ -149,6 +185,19 @@ impl VendorProfile {
     /// Returns [`Error::Capability`] when the profile has no path for the
     /// operation: sending it anywhere else would be a guess.
     pub fn endpoint_for(&self, model: &norte_core::ModelRef, endpoint: Endpoint) -> Result<String> {
+        let model_name = model
+            .model
+            .as_str()
+            .strip_prefix("models/")
+            .unwrap_or(model.model.as_str());
+        if model_name
+            .split('/')
+            .any(|segment| matches!(segment, "." | ".."))
+        {
+            return Err(Error::InvalidInput(
+                "model id contains a path traversal segment".into(),
+            ));
+        }
         norte_types::path_for(&self.endpoints, endpoint, model.model.as_str()).ok_or_else(|| {
             Error::Capability {
                 model: model.clone(),
@@ -160,50 +209,6 @@ impl VendorProfile {
                 ),
             }
         })
-    }
-
-    /// Sets the authentication scheme.
-    #[must_use]
-    pub fn with_auth(mut self, auth: AuthScheme) -> Self {
-        self.auth = auth;
-        self
-    }
-
-    /// A profile that names nobody and carries no credential, for a request to
-    /// a host the configuration does not own.
-    ///
-    /// A `URL` from a model answer or from a provider's transfer response is
-    /// not the configured provider's: sending it the API key would hand the
-    /// credential to whatever host the string names. The wire family is kept so
-    /// the transport still knows which protocol it speaks.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidInput`] when `base_url` is not a valid absolute
-    /// `URL` or the provider id cannot be built.
-    pub fn unauthenticated(wire: WireFamily, base_url: &Url) -> Result<Self> {
-        let mut profile = Self::new(ProviderId::new("anonymous")?, wire, base_url.as_str())?;
-        profile.auth = AuthScheme::None;
-        profile.headers.clear();
-        Ok(profile)
-    }
-
-    /// Sets one profile-wide default, replacing any previous spelling of the same
-    /// HTTP header. Operation-level header lists can still carry multiple values.
-    #[must_use]
-    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        let name = name.into();
-        self.headers
-            .retain(|key, _| !key.eq_ignore_ascii_case(&name));
-        self.headers.insert(name, value.into());
-        self
-    }
-
-    /// Declares a known deviation from this profile's wire behavior.
-    #[must_use]
-    pub fn with_quirk(mut self, quirk: Quirk) -> Self {
-        self.quirks.insert(quirk);
-        self
     }
 
     /// Checks that all declared quirks have a meaning for the adapter.
@@ -262,12 +267,6 @@ impl VendorProfile {
             });
         }
         Ok(())
-    }
-
-    /// The deviations this profile declares.
-    #[must_use]
-    pub fn quirks(&self) -> &Quirks {
-        &self.quirks
     }
 }
 

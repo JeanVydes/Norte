@@ -79,7 +79,7 @@ impl HttpRequest {
             ));
         }
         let mut default_headers = Headers::new();
-        for (name, value) in &profile.headers {
+        for (name, value) in profile.headers() {
             default_headers
                 .append(name.clone(), value.clone())
                 .map_err(norte_core::Error::from)?;
@@ -87,7 +87,7 @@ impl HttpRequest {
         let url = profile.endpoint(path)?;
         Ok(Self {
             url,
-            auth: profile.auth.clone(),
+            auth: profile.auth().clone(),
             default_headers,
             method,
             body: Body::Empty,
@@ -247,11 +247,12 @@ mod tests {
     use super::*;
 
     fn profile() -> VendorProfile {
-        VendorProfile::unauthenticated(
-            norte_core::WireFamily::new("test.wire").expect("wire"),
-            &Url::parse("https://api.example.test/v1").expect("url"),
-        )
-        .expect("profile")
+        VendorProfile::builder()
+            .provider("anonymous")
+            .wire("test.wire")
+            .base_url("https://api.example.test/v1")
+            .build()
+            .expect("profile")
     }
 
     #[test]
@@ -279,7 +280,11 @@ mod tests {
 
     #[test]
     fn a_credential_is_never_printed() {
-        let profile = profile().with_auth(AuthScheme::bearer("sk-secret"));
+        let profile = profile()
+            .into_builder()
+            .auth(AuthScheme::bearer("sk-secret"))
+            .build()
+            .expect("profile with auth");
         let request = HttpRequest::on(&profile, HttpMethod::Get, "models").expect("request");
         let printed = format!("{request:?}");
         assert!(!printed.contains("sk-secret"), "{printed}");

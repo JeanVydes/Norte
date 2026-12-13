@@ -4,9 +4,15 @@
 //! every feature, parameter value and part it asks for must be one the model
 //! says it supports, so an adapter never has to guess whether a field is legal.
 
-use super::{BTreeMap, Capabilities, Error, Modality, ModelRef, ModelRequest, Part, Result};
+use std::collections::BTreeMap;
 
-impl Capabilities {
+use super::{GenerationCapabilities, Modality};
+use crate::domain::part::Part;
+use crate::error::{Error, Result};
+use crate::id::ModelRef;
+use crate::model::ModelRequest;
+
+impl GenerationCapabilities {
     /// Validates the effective request before passing it to the wire adapter.
     ///
     /// # Errors
@@ -42,7 +48,7 @@ impl Capabilities {
                 continue;
             };
             let modality = Modality::from(media.kind);
-            let Some(limits) = self.modalities.limits(modality) else {
+            let Some(limits) = self.modalities().limits(modality) else {
                 return Err(Error::Capability {
                     model: model.clone(),
                     feature: format!("input modality {modality:?}"),
@@ -54,7 +60,7 @@ impl Capabilities {
                     feature: format!("MIME type {}", media.mime),
                 });
             }
-            if let Some(max_bytes) = limits.max_bytes {
+            if let Some(max_bytes) = limits.max_bytes() {
                 let bytes = media.inline_len() as u64;
                 if bytes > max_bytes {
                     return Err(Error::Capability {
@@ -65,7 +71,7 @@ impl Capabilities {
             }
             let count = counts.entry(modality).or_insert(0);
             *count = count.saturating_add(1);
-            if limits.max_count.is_some_and(|max| *count > max) {
+            if limits.max_count().is_some_and(|max| *count > max) {
                 return Err(Error::Capability {
                     model: model.clone(),
                     feature: format!("more than {count} {modality:?} parts"),

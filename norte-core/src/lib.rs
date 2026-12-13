@@ -61,8 +61,9 @@ pub mod wire;
 
 pub use blob::BlobStore;
 pub use capability::{
-    CacheMode, Capabilities, CapabilitiesBuilder, Feature, Modality, ModalityCapabilities,
-    ModalityLimits, Reasoning, ReasoningEffort, ReasoningRequest, StreamingGranularity,
+    CacheMechanism, Feature, GenerationCapabilities, GenerationCapabilitiesBuilder, Modality,
+    ModalityCapabilities, ModalityCapabilitiesBuilder, ModalityLimits, ModalityLimitsBuilder,
+    Reasoning, ReasoningBuilder, ReasoningEffort, ReasoningRequest, StreamingGranularity,
     StructuredOutputMode, ToolKind,
 };
 pub use domain::continuity::{
@@ -81,16 +82,17 @@ pub use domain::part::{
 };
 pub use domain::role::Role;
 pub use embedding::{
-    Embedding, EmbeddingCapabilities, EmbeddingInput, EmbeddingModel, EmbeddingRequest,
-    EmbeddingResponse, EmbeddingUsage, EncodingFormat,
+    Embedding, EmbeddingCapabilities, EmbeddingCapabilitiesBuilder, EmbeddingInput, EmbeddingModel,
+    EmbeddingRequest, EmbeddingResponse, EmbeddingUsage, EncodingFormat,
 };
 pub use error::{Error, ProviderError, ProviderErrorKind, Result};
 pub use files::PartReader;
 pub use files::port::ProviderFiles;
 pub use files::{
-    ChecksumAlgorithm, FileCapabilities, FileChecksum, FileCursor, FileDeleteResult, FileDownload,
-    FileExpiration, FileListRequest, FileMetadata, FileOperation, FileOrigin, FilePage, FileSource,
-    FileState, FileUploadRequest, ProviderFileRef, UploadMode, reported_digest,
+    ChecksumAlgorithm, FileCapabilities, FileCapabilitiesBuilder, FileChecksum, FileCursor,
+    FileDeleteResult, FileDownload, FileExpiration, FileListRequest, FileMetadata, FileOperation,
+    FileOrigin, FilePage, FileSource, FileState, FileUploadRequest, ProviderFileRef, UploadMode,
+    reported_digest,
 };
 pub use id::{
     BlobId, CallId, Digest, GenerationId, ModelId, ModelRef, NodeId, ProviderId, SessionId,
@@ -109,7 +111,13 @@ pub use model::{
     splice_vendor_extensions,
 };
 pub use norte_macros::tool;
-pub use norte_types::{AuthRequirement, GenerationSupport, ParameterSupport, SupportedParam};
+pub use norte_types::{
+    AuthRequirement, GenerationSupport, GenerationSupportBuilder, ParameterSupport, SupportedParam,
+};
+pub use operation::{
+    ExecutionMode, InferenceOperation, JobAction, JobPhase, JobRef, OperationCapabilities,
+    OperationCapabilitiesBuilder, OperationRequirements, OperationSupport, OperationTransport,
+};
 pub use preprocess::{MediaPayload, MediaPreprocessor};
 pub use stream::{Accumulated, StreamAccumulator, StreamEvent};
 pub use tool::registry::ToolRegistry;

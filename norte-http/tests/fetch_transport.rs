@@ -195,13 +195,13 @@ async fn browser_posts_json_and_streams_a_chunked_created_response() {
         .location()
         .origin()
         .expect("origin");
-    let profile = VendorProfile::new(
-        ProviderId::new("browser-fixture").expect("provider"),
-        WireFamily::new("browser.fixture").expect("wire"),
-        &origin,
-    )
-    .expect("profile")
-    .with_endpoint(Endpoint::Inference, "fixture-json");
+    let profile = VendorProfile::builder()
+        .provider(ProviderId::new("browser-fixture").expect("provider"))
+        .wire(WireFamily::new("browser.fixture").expect("wire"))
+        .base_url(&origin)
+        .endpoint(Endpoint::Inference, "fixture-json")
+        .build()
+        .expect("profile");
     let request = HttpRequest::post_json(
         &profile,
         "fixture-json",

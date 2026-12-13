@@ -9,19 +9,22 @@ use futures_util::StreamExt;
 use norte_core::{
     Message, Model, ModelRequest, StreamAccumulator, StreamEvent, StreamLimits, Usage,
 };
-use norte_http::{HttpClient, HttpMethod, HttpRequest, WireAdapter};
+use norte_http::{HttpClient, HttpMethod, HttpRequest};
 use norte_openai::{OpenAiResponses, ResponsesOptions, WIRE_RESPONSES};
 
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
 
-use subq_live_support::{reasoning_capabilities, subq_profile, subq_reference};
+use subq_live_support::{model_binding, reasoning_capabilities, subq_profile, subq_reference};
 
 #[tokio::test]
 #[ignore = "authorized paired SubQ cache observation; no concurrency"]
 async fn subq_identical_responses_prefix_reports_cache_accounting() -> Result<(), Box<dyn Error>> {
     let profile = subq_profile(WIRE_RESPONSES)?;
-    let model = OpenAiResponses::new(subq_reference()?, profile.clone(), reasoning_capabilities())?;
+    let model = OpenAiResponses::new(
+        model_binding(subq_reference()?, profile.clone())?,
+        reasoning_capabilities(),
+    )?;
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let mut prompt = format!("Synthetic cache probe nonce {nonce}.\n");
     let filler = "Synthetic record C-17 has status stable, zone west, and batch 713.\n";

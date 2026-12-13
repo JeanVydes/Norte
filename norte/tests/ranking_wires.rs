@@ -2,27 +2,22 @@
 #![cfg(not(target_arch = "wasm32"))]
 use norte::http::Quirk;
 use norte::http::ported::ranking::{HttpReranker, RankingProtocol};
-use norte::http::{Endpoint, HttpClient, VendorProfile};
+use norte::http::{Endpoint, HttpClient, ServiceBinding, VendorProfile};
 use norte::rerank::{RankDocument, RankInput, RankLimits, RankTruncation, RerankRequest, Reranker};
 use norte::testing::files_server::{Answer, Server};
 use norte::voyage::rerank::{Documents, IndexedRanking, Truncation};
 use norte::{Error, ModelRef, Result};
 use serde_json::{Value, json};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::sync::Arc;
 
 fn request() -> RerankRequest {
-    RerankRequest {
-        query: RankInput::Text("fruit".into()),
-        documents: ["pear", "apple"]
+    RerankRequest::new(
+        RankInput::text("fruit"),
+        ["pear", "apple"]
             .into_iter()
-            .map(|s| RankDocument {
-                id: Some(s.into()),
-                content: RankInput::Text(s.into()),
-            })
+            .map(|s| RankDocument::new(RankInput::text(s)).with_id(s))
             .collect(),
-        top_k: None,
-        truncation: None,
-    }
+    )
 }
 fn adapter(
     server: &Server,
@@ -33,21 +28,24 @@ fn adapter(
         "host".parse()?,
         "arn:aws:bedrock:region::foundation-model/chosen".parse()?,
     );
-    let mut profile =
-        VendorProfile::new(reference.provider.clone(), "ranking".parse()?, &server.base)?
-            .with_endpoint(Endpoint::Rerank, "rank");
-    profile.quirks.extend(quirks.iter().cloned());
+    let profile = VendorProfile::builder()
+        .provider(reference.provider.clone())
+        .wire("ranking")
+        .base_url(&server.base)
+        .endpoint(Endpoint::Rerank, "rank")
+        .quirks(quirks.iter().cloned())
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .transport(Arc::new(HttpClient::new()?))
+        .build()?
+        .bind_reference(reference)?;
     HttpReranker::new(
-        reference,
-        profile,
+        binding,
         wire,
-        RankLimits {
-            documents: NonZeroUsize::new(3)
-                .ok_or_else(|| Error::InvalidInput("zero fixture limit".into()))?,
-            input_bytes: NonZeroUsize::new(120)
-                .ok_or_else(|| Error::InvalidInput("zero fixture limit".into()))?,
-        },
-        Arc::new(HttpClient::new()?),
+        RankLimits::builder()
+            .documents(3)
+            .input_bytes(120)
+            .build()?,
     )
 }
 #[tokio::test]
@@ -55,10 +53,9 @@ async fn native_wires_preserve_order_ids_usage_and_requested_controls() -> Resul
     for (which, field) in [(0, "results"), (1, "data"), (2, "results")] {
         let body = json!({field: [{"index":1,"relevance_score":0.113}], "meta":{"billed_units":{"search_units":1.5,"input_tokens":7,"future_unit":"unchanged"},"tokens":{"input_tokens":11,"output_tokens":2.5}}, "usage":{"total_tokens":9,"future_usage":{"observed":true}}});
         let server = Server::start(vec![Answer::json(&body.to_string())]);
-        let mut req = request();
-        req.top_k = NonZeroUsize::new(1);
+        let mut req = request().with_top_k(1)?;
         if which == 1 {
-            req.truncation = Some(RankTruncation::Reject);
+            req = req.with_truncation(RankTruncation::Reject);
         }
         let port = match which {
             0 => adapter(
@@ -209,7 +206,7 @@ async fn jina_visual_source_uses_the_document_payload_not_an_http_fetch() -> Res
         r#"{"results":[{"index":0,"relevance_score":0.9}]}"#,
     )]);
     let mut req = request();
-    req.top_k = NonZeroUsize::new(1);
+    req = req.with_top_k(1)?;
     req.documents[0].content = RankInput::Image(Box::new(MediaPart::new(
         MediaKind::Image,
         MediaSource::Url("https://media.example/content".into()),

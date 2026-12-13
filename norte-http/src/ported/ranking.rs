@@ -1,10 +1,8 @@
 //! Native reranking through an explicitly bound wire and host-owned profile.
 //! A protocol never selects a model, provider or credential by name.
-use crate::{Endpoint, HttpTransport, VendorProfile, ported::binding::JsonBinding};
+use crate::{Endpoint, ModelBinding, ported::binding::JsonBinding};
 use norte_core::rerank::{RankLimits, RerankRequest, RerankResponse, Reranker};
 use norte_core::{Error, ModelRef, Result};
-
-use std::sync::Arc;
 
 /// Canonical, profile-authenticated exchange available to a ranking protocol.
 /// No absolute destination or replacement credential can be supplied by a decoder.
@@ -64,11 +62,9 @@ impl HttpReranker {
     /// # Errors
     /// Refuses crossed provider namespaces, undeclared endpoints and unhandled quirks.
     pub fn new(
-        reference: ModelRef,
-        profile: VendorProfile,
+        binding: ModelBinding,
         protocol: impl RankingProtocol + 'static,
         limits: RankLimits,
-        transport: Arc<dyn HttpTransport>,
     ) -> Result<Self> {
         // Independently bound encoded overhead: raw text may need six JSON bytes per source
         // byte, and Bedrock adds a fixed per-document wrapper. Never reserve this budget eagerly.
@@ -79,12 +75,10 @@ impl HttpReranker {
             .saturating_add(limits.documents.get().saturating_mul(256))
             .saturating_add(4096);
         let shared = JsonBinding::new(
-            reference,
-            profile,
-            transport,
+            binding,
             std::num::NonZeroUsize::new(bytes)
                 .ok_or_else(|| Error::InvalidInput("empty rank budget".into()))?,
-        )?;
+        );
         shared.check_with(Endpoint::Rerank, |q| protocol.supports_quirk(q))?;
         Ok(Self {
             exchange: RankExchange(shared),

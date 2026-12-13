@@ -1,7 +1,6 @@
 //! Model binding and bounded JSON transport for host-configured operations.
-use crate::{
-    Body, Endpoint, HttpMethod, HttpRequest, HttpTransport, VendorProfile, ported::PortedClient,
-};
+use crate::ModelBinding;
+use crate::{Body, Endpoint, HttpMethod, HttpRequest, ported::PortedClient};
 use norte_core::{Error, ModelRef, Result, domain::media::UrlSource};
 
 use std::{num::NonZeroUsize, sync::Arc};
@@ -9,8 +8,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 /// Host-owned model/endpoint credentials, HTTP port and aggregate encoded request budget.
 /// Use separate bindings when operations have different profiles or memory budgets.
 pub struct JsonBinding {
-    model: ModelRef,
-    profile: VendorProfile,
+    binding: ModelBinding,
     client: PortedClient,
     bytes: usize,
 }
@@ -18,7 +16,7 @@ impl JsonBinding {
     /// The validated model identity.
     #[must_use]
     pub fn reference(&self) -> &ModelRef {
-        &self.model
+        self.binding.reference()
     }
     /// Aggregate encoded request budget in bytes.
     #[must_use]
@@ -28,25 +26,14 @@ impl JsonBinding {
 
     /// Bind a model to an authenticated profile, injected transport and encoded-body size limit.
     ///
-    /// # Errors
-    /// Rejects cross-provider models. The concrete operation validates its applicable quirks when bound.
-    pub fn new(
-        model: ModelRef,
-        profile: VendorProfile,
-        http: Arc<dyn HttpTransport>,
-        bytes: NonZeroUsize,
-    ) -> Result<Self> {
-        if profile.provider != model.provider {
-            return Err(Error::InvalidInput(
-                "bound model belongs to another provider".into(),
-            ));
-        }
-        Ok(Self {
-            model,
-            profile,
-            client: PortedClient::new(http),
+    #[must_use]
+    pub fn new(binding: ModelBinding, bytes: NonZeroUsize) -> Self {
+        let client = PortedClient::new(Arc::clone(binding.service().transport()));
+        Self {
+            binding,
+            client,
             bytes: bytes.get(),
-        })
+        }
     }
     /// Check that the configured profile resolves the requested operation for this model.
     ///
@@ -64,20 +51,24 @@ impl JsonBinding {
         endpoint: Endpoint,
         supports: impl Fn(&crate::Quirk) -> bool,
     ) -> Result<()> {
-        self.profile.validate_quirks(supports)?;
-        self.profile.endpoint_for(&self.model, endpoint).map(drop)
+        self.binding.service().profile().validate_quirks(supports)?;
+        self.binding
+            .service()
+            .profile()
+            .endpoint_for(self.binding.reference(), endpoint)
+            .map(drop)
     }
     /// Host-declared wire deviations, without exposing credentials.
     #[must_use]
     pub fn quirks(&self) -> &crate::Quirks {
-        &self.profile.quirks
+        self.binding.service().profile().quirks()
     }
     /// Report an unsupported operation for this bound provider identity.
     #[must_use]
     pub fn unsupported(&self, what: &str) -> Error {
         Error::Unsupported {
             what: what.into(),
-            provider: self.model.provider.clone(),
+            provider: self.binding.reference().provider.clone(),
         }
     }
     /// Reject a byte count above the applicable budget before buffering.
@@ -133,10 +124,11 @@ impl JsonBinding {
         body: &I,
         limit: usize,
     ) -> Result<O> {
-        let path = self.profile.endpoint_for(&self.model, endpoint)?;
+        let profile = self.binding.service().profile();
+        let path = profile.endpoint_for(self.binding.reference(), endpoint)?;
         let limit = limit.min(self.bytes);
         let bytes = norte_core::wire::encode_json_bounded(body, limit, "encoded request bytes")?;
-        let req = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?.with_body(Body::Bytes {
+        let req = HttpRequest::on(profile, HttpMethod::Post, &path)?.with_body(Body::Bytes {
             content_type: "application/json".into(),
             bytes: bytes.into(),
         });

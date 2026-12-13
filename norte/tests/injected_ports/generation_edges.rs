@@ -1,14 +1,11 @@
 //! The neutral reader must not turn wire-only data into a fabricated message.
 use super::batch_results::{inline, messages_from, reference};
+use super::preset_profile;
 use norte::{
-    Capabilities, FinishReason, MessageStatus, ModelRef, Result,
+    FinishReason, GenerationCapabilities, MessageStatus, ModelRef, Result,
     batch::{ItemOutcome, ResultLimits},
-    gemini::{
-        GeminiGenerate,
-        batch::GeminiBatch,
-        presets::{gemini_batch_preset, gemini_profile},
-    },
-    http::WireAdapter,
+    gemini::{GeminiGenerate, batch::GeminiBatch, presets as gemini_presets},
+    http::GenerationWire,
     testing::files_server::Server,
 };
 fn row(response: &str) -> String {
@@ -34,11 +31,19 @@ async fn neutral_generation_is_truthful_and_native_candidates_remain_available()
     )));
     let server = Server::start(replies);
     let model: ModelRef = "host/submission-alias".parse()?;
-    let mut profile = gemini_batch_preset()?.profile_with_key("fixture")?;
-    profile.provider = model.provider.clone();
-    profile.base_url = server.base.parse().expect("loopback");
+    let profile = preset_profile(
+        gemini_presets::batch()?,
+        &model,
+        &server.base,
+        norte::http::AuthScheme::header("x-goog-api-key", "fixture"),
+    )?;
     let port = GeminiBatch::new(
-        GeminiGenerate::new(model.clone(), profile, Capabilities::default())?,
+        GeminiGenerate::new(
+            norte::http::ServiceBinding::builder(profile)
+                .build()?
+                .bind_reference(model.clone())?,
+            GenerationCapabilities::default(),
+        )?,
         Some("space".into()),
     );
     let job = reference(&model, "batches/1")?;
@@ -99,9 +104,17 @@ async fn authorized_gemini_file_projection_uses_exactly_the_job_normalizer() -> 
     use futures_util::{StreamExt as _, stream};
     use norte::batch::{BatchDelivery, BatchResults, JsonlResults};
     let model: ModelRef = "host/never-used-as-provenance".parse()?;
-    let mut profile = gemini_profile("fixture")?;
-    profile.provider = model.provider.clone();
-    let wire = GeminiGenerate::new(model, profile, Capabilities::default())?;
+    let profile = norte::http::VendorProfile::builder()
+        .preset(gemini_presets::generate_content()?)
+        .auth(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))
+        .provider(model.provider.clone())
+        .build()?;
+    let wire = GeminiGenerate::new(
+        norte::http::ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model)?,
+        GenerationCapabilities::default(),
+    )?;
     // Bytes from a host-owned download. No remote fetch is implied by this reader.
     let raw=br#"{"key":"a","response":{"modelVersion":"resolved","candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"STOP"}]}}
 {"key":"b","response":{"modelVersion":"resolved","candidates":[{"index":0},{"index":1}],"usageMetadata":{"candidatesTokenCount":91}}}
@@ -138,11 +151,19 @@ async fn reported_batch_signatures_survive_only_in_the_exact_followup_wire() -> 
     let reported: ModelRef = "host/actual-revision".parse()?;
     let native = r#"{"modelVersion":"actual-revision","candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"fixture summary","thoughtSignature":"fixture-summary"},{"functionCall":{"id":"fixture-id","name":"weather","args":{"city":"test"}},"thoughtSignature":"fixture-call"}]},"finishReason":"STOP"}]}"#;
     let server = Server::start(vec![inline(&row(native))]);
-    let mut profile = gemini_batch_preset()?.profile_with_key("fixture")?;
-    profile.provider = alias.provider.clone();
-    profile.base_url = server.base.parse().expect("loopback");
+    let profile = preset_profile(
+        gemini_presets::batch()?,
+        &alias,
+        &server.base,
+        norte::http::AuthScheme::header("x-goog-api-key", "fixture"),
+    )?;
     let job = GeminiBatch::new(
-        GeminiGenerate::new(alias.clone(), profile, Capabilities::default())?,
+        GeminiGenerate::new(
+            norte::http::ServiceBinding::builder(profile)
+                .build()?
+                .bind_reference(alias.clone())?,
+            GenerationCapabilities::default(),
+        )?,
         Some("space".into()),
     );
     let mut rows = messages_from(
@@ -159,9 +180,17 @@ async fn reported_batch_signatures_survive_only_in_the_exact_followup_wire() -> 
     assert_eq!(message.parts.len(), 2);
     assert!(message.parts.iter().all(|p| p.continuity().is_some()));
     let next = |target: &ModelRef, answer: Message| -> Result<_> {
-        let mut profile = gemini_profile("fixture")?;
-        profile.provider = target.provider.clone();
-        let adapter = GeminiGenerate::new(target.clone(), profile, Capabilities::default())?;
+        let profile = norte::http::VendorProfile::builder()
+            .preset(gemini_presets::generate_content()?)
+            .auth(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))
+            .provider(target.provider.clone())
+            .build()?;
+        let adapter = GeminiGenerate::new(
+            norte::http::ServiceBinding::builder(profile)
+                .build()?
+                .bind_reference(target.clone())?,
+            GenerationCapabilities::default(),
+        )?;
         adapter.request_body(&ModelRequest::new(
             target.clone(),
             vec![Message::user("before"), answer],

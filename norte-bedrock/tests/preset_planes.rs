@@ -1,11 +1,11 @@
 //! Runtime and control descriptors bind independently; neither borrows the other's auth or routes.
-use norte_bedrock::presets::bedrock_presets;
+use norte_bedrock::presets;
 use norte_core::{ModelRef, Result, operation::InferenceOperation as Op};
-use norte_http::{AuthScheme, Endpoint};
+use norte_http::{AuthScheme, Endpoint, VendorProfile};
 
 #[test]
 fn regions_have_separate_service_planes_and_credentials_are_bound_per_use() -> Result<()> {
-    let [runtime, control] = bedrock_presets("eu-west-1")?;
+    let [runtime, control, _rerank] = presets::all("eu-west-1")?;
     assert_eq!(runtime.provider(), control.provider());
     assert_ne!(runtime.wire(), control.wire());
     assert_eq!(
@@ -23,16 +23,24 @@ fn regions_have_separate_service_planes_and_credentials_are_bound_per_use() -> R
             .all(|r| r.operation == Some(Op::Batch))
     );
     let model: ModelRef = "bedrock/user-model".parse()?;
-    let user = runtime.profile(AuthScheme::None);
-    let job = control.profile(AuthScheme::header("x-test", "control-only"));
-    assert!(matches!(user.auth, AuthScheme::None));
-    assert_eq!(job.auth.headers()?.len(), 1);
+    let user = VendorProfile::builder()
+        .preset(runtime)
+        .allow_unlisted_auth()
+        .auth(AuthScheme::None)
+        .build()?;
+    let job = VendorProfile::builder()
+        .preset(control)
+        .allow_unlisted_auth()
+        .auth(AuthScheme::header("x-test", "control-only"))
+        .build()?;
+    assert!(matches!(user.auth(), AuthScheme::None));
+    assert_eq!(job.auth().headers()?.len(), 1);
     assert!(user.endpoint_for(&model, Endpoint::BatchJobs).is_err());
     assert!(job.endpoint_for(&model, Endpoint::Inference).is_err());
     assert_eq!(
         job.collection_route(Endpoint::BatchJobs)?,
         "model-invocation-job"
     );
-    assert!(bedrock_presets("x.example/foreign").is_err());
+    assert!(presets::all("x.example/foreign").is_err());
     Ok(())
 }

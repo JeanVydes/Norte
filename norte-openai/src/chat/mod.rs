@@ -9,11 +9,12 @@ pub use stream::FuzzChat;
 use std::sync::Arc;
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result, WireFamily,
+    ContinuityAdapter, GenerationCapabilities, Model, ModelRef, ModelRequest, ModelStream, Result,
+    WireFamily,
 };
 use norte_http::{
-    Endpoint, HttpTransport, MaxTokensField, Quirk, Quirks, SseStream, ThinkingControl,
-    VendorProfile, WireAdapter,
+    Endpoint, GenerationWire, HttpTransport, MaxTokensField, ModelBinding, Quirk, Quirks,
+    SseStream, ThinkingControl, VendorProfile,
 };
 use serde_json::Value;
 
@@ -31,22 +32,18 @@ pub(crate) const AUDIO_ID_KEY: &str = "openai.audio_id";
 /// tool-call ids survive in continuity.
 #[derive(Clone)]
 pub struct OpenAiChat {
-    reference: ModelRef,
-    capabilities: Capabilities,
-    profile: VendorProfile,
-    /// The transport every call goes through: the target's default, or one a
-    /// host installed.
-    transport: Arc<dyn HttpTransport>,
+    binding: ModelBinding,
+    capabilities: GenerationCapabilities,
     continuity: OpenAiContinuity,
 }
 
 #[async_trait::async_trait]
 impl Model for OpenAiChat {
     fn reference(&self) -> &ModelRef {
-        &self.reference
+        self.binding.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         &self.capabilities
     }
 
@@ -55,19 +52,52 @@ impl Model for OpenAiChat {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
-        let body = self.prepare(&request, self.profile.quirks(), request::Mode::Stream)?;
+        let body = self.prepare(
+            &request,
+            self.binding.profile().quirks(),
+            request::Mode::Stream,
+        )?;
         let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::Inference)?;
-        let sse =
-            norte_http::ported::open_stream(self.transport.as_ref(), &self.profile, &path, &body)
-                .await?;
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), Endpoint::Inference)?;
+        let sse = norte_http::ported::open_stream(
+            self.binding.transport().as_ref(),
+            self.binding.profile(),
+            &path,
+            &body,
+        )
+        .await?;
         Ok(self.decode_stream(sse))
     }
 }
 
-impl WireAdapter for OpenAiChat {
-    fn supports(quirk: &Quirk) -> bool {
+impl OpenAiChat {
+    /// Builds the native chat codec over a validated service/model binding.
+    ///
+    /// # Errors
+    /// Rejects a foreign wire family or quirks this codec cannot apply.
+    pub fn new(binding: ModelBinding, capabilities: GenerationCapabilities) -> Result<Self> {
+        if binding.profile().wire().as_str() != WIRE_CHAT {
+            return Err(norte_core::Error::InvalidInput(format!(
+                "openai chat requires wire {WIRE_CHAT}, received {}",
+                binding.profile().wire()
+            )));
+        }
+        binding.profile().validate_quirks(Self::supports)?;
+        let continuity =
+            OpenAiContinuity::new(WireFamily::new(WIRE_CHAT)?, binding.reference().clone())
+                .with_quirks(binding.profile().quirks());
+        Ok(Self {
+            binding,
+            capabilities,
+            continuity,
+        })
+    }
+
+    /// Whether the chat codec implements `quirk`.
+    #[must_use]
+    pub fn supports(quirk: &Quirk) -> bool {
         matches!(
             quirk,
             Quirk::NoStreamUsage
@@ -92,36 +122,24 @@ impl WireAdapter for OpenAiChat {
                 | Quirk::MediaByReference
         )
     }
-    type Capabilities = Capabilities;
+    /// The profile used by this adapter.
+    #[must_use]
+    pub fn profile(&self) -> &VendorProfile {
+        self.binding.profile()
+    }
+
+    /// The transport shared with this adapter's service binding.
+    #[must_use]
+    pub fn transport(&self) -> &Arc<dyn HttpTransport> {
+        self.binding.transport()
+    }
+}
+
+impl GenerationWire for OpenAiChat {
     type WireStream = SseStream;
 
-    fn new(
-        reference: ModelRef,
-        profile: VendorProfile,
-        capabilities: Capabilities,
-    ) -> Result<Self> {
-        profile.validate_quirks(Self::supports)?;
-        let family = WireFamily::new(WIRE_CHAT)?;
-        Ok(Self {
-            continuity: OpenAiContinuity::new(family, reference.clone())
-                .with_quirks(profile.quirks()),
-            reference,
-            capabilities,
-            profile,
-            transport: Self::default_transport()?,
-        })
-    }
-
-    fn profile(&self) -> &VendorProfile {
-        &self.profile
-    }
-
-    fn transport(&self) -> &Arc<dyn HttpTransport> {
-        &self.transport
-    }
-
-    fn set_transport(&mut self, transport: Arc<dyn HttpTransport>) {
-        self.transport = transport;
+    fn profile_quirks(&self) -> &Quirks {
+        self.binding.profile().quirks()
     }
 
     /// The exact JSON body for `request`, with `quirks` applied as if the
@@ -140,18 +158,22 @@ impl WireAdapter for OpenAiChat {
         )?)?)
     }
 
-    fn continuity(&self) -> &dyn ContinuityAdapter {
-        &self.continuity
-    }
-
     fn decode_stream(&self, sse: SseStream) -> ModelStream {
-        stream::map(sse, self.continuity.clone(), self.profile.quirks())
+        stream::map(
+            sse,
+            self.continuity.clone(),
+            self.binding.profile().quirks(),
+        )
     }
 }
 
 impl OpenAiChat {
     pub(crate) fn batch_request(&self, request: &ModelRequest) -> Result<impl serde::Serialize> {
-        self.prepare(request, self.profile.quirks(), request::Mode::Batch)
+        self.prepare(
+            request,
+            self.binding.profile().quirks(),
+            request::Mode::Batch,
+        )
     }
 
     fn prepare(
@@ -160,7 +182,8 @@ impl OpenAiChat {
         quirks: &Quirks,
         mode: request::Mode,
     ) -> Result<crate::request_extensions::Body<types::ChatBody>> {
-        self.capabilities.check_request(&self.reference, request)?;
+        self.capabilities
+            .check_request(self.binding.reference(), request)?;
         // A budget is a capability of the wire only when it has a field for it:
         // the thinking control is that field, so a wire without it refuses.
         let has_budget_field = quirks
@@ -169,8 +192,11 @@ impl OpenAiChat {
         if matches!(request.reasoning, norte_core::ReasoningRequest::Budget(_)) && !has_budget_field
         {
             return Err(norte_core::Error::Capability {
-                model: self.reference.clone(),
-                feature: format!("reasoning token budget on wire {}", self.profile.wire),
+                model: self.binding.reference().clone(),
+                feature: format!(
+                    "reasoning token budget on wire {}",
+                    self.binding.profile().wire()
+                ),
             });
         }
         // An effort is not a budget: a wire whose only thinking field is a
@@ -182,17 +208,17 @@ impl OpenAiChat {
                 .any(|quirk| matches!(quirk, Quirk::ThinkingControl(ThinkingControl::Budget)))
         {
             return Err(norte_core::Error::Capability {
-                model: self.reference.clone(),
+                model: self.binding.reference().clone(),
                 feature: format!(
                     "an effort level on a wire whose thinking field is a token budget ({})",
-                    self.profile.wire
+                    self.binding.profile().wire()
                 ),
             });
         }
         // A model without reasoning already satisfies the disabled mode.
         let mut without_reasoning;
         let request = if request.reasoning == norte_core::ReasoningRequest::Disabled
-            && !self.capabilities.reasoning.supported
+            && !self.capabilities.reasoning().supported()
         {
             without_reasoning = request.clone();
             without_reasoning.reasoning = norte_core::ReasoningRequest::Automatic;
@@ -200,6 +226,12 @@ impl OpenAiChat {
         } else {
             request
         };
-        request::prepare(&self.reference, &self.continuity, quirks, request, mode)
+        request::prepare(
+            self.binding.reference(),
+            &self.continuity,
+            quirks,
+            request,
+            mode,
+        )
     }
 }

@@ -29,7 +29,7 @@ use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, RecordingOpenAi, Run, captured as new_capture};
 use norte_core::stream::collect;
 use norte_core::{
-    Capabilities, Message, Modality, Model, ModelRequest, StreamEvent, StreamingGranularity, Usage,
+    GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent, StreamingGranularity, Usage,
 };
 use serde::Serialize;
 
@@ -104,7 +104,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // One adapter for the whole run: the pause is taken by the recording model
     // before each request, and the provider cache is shared by both modes.
-    let adapter = route.openai(text_capabilities())?;
+    let adapter = route.openai(text_capabilities()?)?;
     let model = RecordingOpenAi::new(adapter, new_capture(), route.pause());
 
     let mut records = Vec::new();
@@ -122,8 +122,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn text_capabilities() -> Capabilities {
-    Capabilities::builder()
+fn text_capabilities() -> norte_core::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)

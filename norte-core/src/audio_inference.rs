@@ -23,6 +23,33 @@ pub struct SoundRequest {
     pub ending: SoundEnding,
 }
 
+impl SoundRequest {
+    /// Creates a one-shot sound request with provider-selected duration.
+    #[must_use]
+    pub fn new(model: ModelRef, description: impl Into<String>) -> Self {
+        Self {
+            model,
+            description: description.into(),
+            duration: None,
+            ending: SoundEnding::OneShot,
+        }
+    }
+
+    /// Requests a duration without converting it to provider-specific units.
+    #[must_use]
+    pub fn with_duration(mut self, duration: Duration) -> Self {
+        self.duration = Some(duration);
+        self
+    }
+
+    /// Selects one-shot or loop conditioning.
+    #[must_use]
+    pub fn with_ending(mut self, ending: SoundEnding) -> Self {
+        self.ending = ending;
+        self
+    }
+}
+
 /// Vocal conditioning, not an assertion about the result.
 #[derive(Clone, Copy)]
 pub enum VocalMode {
@@ -42,6 +69,33 @@ pub struct MusicRequest {
     pub duration: Option<Duration>,
     /// Vocal conditioning.
     pub vocals: VocalMode,
+}
+
+impl MusicRequest {
+    /// Creates a music request with provider-selected duration and vocals.
+    #[must_use]
+    pub fn new(model: ModelRef, prompt: impl Into<String>) -> Self {
+        Self {
+            model,
+            prompt: prompt.into(),
+            duration: None,
+            vocals: VocalMode::Automatic,
+        }
+    }
+
+    /// Requests a duration without converting it to provider-specific units.
+    #[must_use]
+    pub fn with_duration(mut self, duration: Duration) -> Self {
+        self.duration = Some(duration);
+        self
+    }
+
+    /// Sets vocal conditioning without asserting anything about the result.
+    #[must_use]
+    pub fn with_vocals(mut self, vocals: VocalMode) -> Self {
+        self.vocals = vocals;
+        self
+    }
 }
 
 /// Generated audio and any provider-reported accounting.

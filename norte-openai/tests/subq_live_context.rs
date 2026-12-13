@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use futures_util::StreamExt;
 use norte_core::{Message, Model, ModelRequest, StreamAccumulator, StreamEvent, StreamLimits};
-use norte_http::WireAdapter;
+use norte_http::GenerationWire;
 use norte_openai::{OpenAiResponses, ResponsesOptions, WIRE_RESPONSES};
 
 #[path = "support/subq_context.rs"]
@@ -22,7 +22,7 @@ use subq_context_support::{
     read_cleanup_id, remember_cleanup_id, synthetic_prompt, transport_retries,
 };
 use subq_live_support::{
-    CONTEXT_LIMIT, SAVANT, reasoning_capabilities, subq_profile, subq_reference,
+    CONTEXT_LIMIT, SAVANT, model_binding, reasoning_capabilities, subq_profile, subq_reference,
 };
 
 const STAGES: &[u64] = &[128_000, 256_000, 512_000, 1_000_000, 2_000_000, 3_500_000];
@@ -62,7 +62,10 @@ async fn subq_savant_large_context_stages_are_measured_and_cleaned() -> Result<(
             }
         };
     }
-    let model = OpenAiResponses::new(subq_reference()?, profile.clone(), reasoning_capabilities())?;
+    let model = OpenAiResponses::new(
+        model_binding(subq_reference()?, profile.clone())?,
+        reasoning_capabilities(),
+    )?;
     let mut quota = QuotaWindow::default();
     let stages = configured_stages(STAGES, CONTEXT_LIMIT)?;
     let mut bytes_per_token_milli = initial_bytes_per_token_milli()?;

@@ -5,33 +5,21 @@ use norte_core::{
     Result,
     decision::{
         DecisionAnswer, DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question,
-        QuestionKind,
     },
     moderation::{ModerationInput, Moderator},
 };
 use norte_gemini::decision::GeminiDecision;
-use norte_http::Endpoint;
+use norte_http::{Endpoint, ServiceBinding};
 use norte_openai::{decision::OpenAiDecision, moderation::OpenAiModerator};
 use norte_systemone::decision::SystemOneDecision;
 use norte_testing::files_server::{Answer, Server};
-use std::collections::BTreeMap;
 
 async fn inspect(model: &dyn DecisionModel) -> Result<()> {
     let outcome = model
-        .decide(DecisionRequest {
-            state: Evidence::Text("A rectangle".into()),
-            media: Vec::new(),
-            questions: BTreeMap::from([(
-                "square".into(),
-                Question {
-                    instructions: "Does it have equal sides?".into(),
-                    kind: QuestionKind::Predicate {
-                        positive: None,
-                        negative: None,
-                    },
-                },
-            )]),
-        })
+        .decide(
+            DecisionRequest::new(Evidence::text("A rectangle"))
+                .with_question("square", Question::predicate("Does it have equal sides?"))?,
+        )
         .await?
         .outcome;
     assert!(matches!(outcome, DecisionOutcome::Answers(ref answers)
@@ -135,18 +123,19 @@ async fn one_system_one_codec_accepts_two_deployments_with_distinct_limits() -> 
             r#"{"model":"resolved","answers":{"square":{"type":"noul","noul":0.5}},"usage":{"input_tokens":120,"output_tokens":0}}"#,
         )]);
         let model = ModelRef::new(provider.parse()?, "host-selected".parse()?);
-        let profile = VendorProfile::new(
-            model.provider.clone(),
-            "arbitrary-wire-label".parse()?,
-            &server.base,
-        )?
-        .with_endpoint(Endpoint::Decision, "v1/systemone");
+        let profile = VendorProfile::builder()
+            .provider(model.provider.clone())
+            .wire("arbitrary-wire-label")
+            .base_url(&server.base)
+            .endpoint(Endpoint::Decision, "v1/systemone")
+            .build()?;
         let binding = JsonBinding::new(
-            model,
-            profile,
-            Arc::new(HttpClient::new()?),
+            ServiceBinding::builder(profile)
+                .transport(Arc::new(HttpClient::new()?))
+                .build()?
+                .bind_reference(model)?,
             NonZeroUsize::new(65536).expect("nonzero"),
-        )?;
+        );
         inspect(&SystemOneDecision::new(binding, limits)?).await?;
         let calls = server.recorded();
         assert_eq!(calls[0].path(), "/v1/systemone");

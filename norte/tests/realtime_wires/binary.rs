@@ -1,7 +1,7 @@
 //! A non-JSON injected wire chooses what each socket opcode means.
 use super::{
     Cmd, Error, Event, LiveOutput, Message, ModelRef, RealtimeConfig, Result, SessionLimits,
-    SocketConnector, fixture, peer,
+    SocketConnector, fixture, model_binding, peer,
 };
 use futures_util::{SinkExt, StreamExt};
 use norte::http::duplex::{
@@ -63,8 +63,7 @@ async fn independent_wire_preserves_text_and_binary_in_both_directions() -> Resu
     });
     let mut session = SocketConnector::new(
         MixedWire,
-        profile,
-        model,
+        model_binding(profile, model)?,
         SessionLimits::new(256, 8, std::time::Duration::from_secs(2))?,
     )
     .open(&RealtimeConfig::new(LiveOutput::Audio))
@@ -76,7 +75,7 @@ async fn independent_wire_preserves_text_and_binary_in_both_directions() -> Resu
     assert!(matches!(
         session.sender().try_send(Cmd::Audio {
             pcm: vec![0; 258],
-            rate: 1
+            rate: std::num::NonZeroU32::MIN
         }),
         Err(Error::LimitExceeded { limit: 256, .. })
     ));
@@ -84,7 +83,7 @@ async fn independent_wire_preserves_text_and_binary_in_both_directions() -> Resu
     for bytes in [b"ok".to_vec(), vec![0xff, 0xfe]] {
         session.sender().try_send(Cmd::Audio {
             pcm: bytes,
-            rate: 1,
+            rate: std::num::NonZeroU32::MIN,
         })?;
     }
     assert!(

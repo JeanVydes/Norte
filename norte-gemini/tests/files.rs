@@ -1,30 +1,27 @@
 //! The `Gemini` Files adapter against a real socket: the resumable upload, the
 //! identity fields kept apart, and the paging.
 
-use std::sync::Arc;
-
 use norte_core::{
     FileListRequest, FileOperation, FileSource, FileState, FileUploadRequest, MimeType,
     ProviderFileRef, ProviderFiles, Result,
 };
-use norte_http::{HttpClient, VendorProfile};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 
 use norte_gemini::files::GeminiFiles;
 
 fn profile(base: &str) -> Result<VendorProfile> {
-    VendorProfile::new(
-        norte_core::ProviderId::new("google")?,
-        norte_core::WireFamily::new("google.gemini")?,
-        &format!("{base}/v1beta"),
-    )
+    VendorProfile::builder()
+        .provider("google")
+        .wire("google.gemini")
+        .base_url(format!("{base}/v1beta"))
+        .endpoint(Endpoint::Files, "files")
+        .endpoint(Endpoint::Uploads, "upload/v1beta/files")
+        .build()
 }
 
 fn files(base: &str) -> Result<GeminiFiles> {
-    Ok(GeminiFiles::new(
-        profile(base)?,
-        Arc::new(HttpClient::new()?),
-    ))
+    GeminiFiles::new(ServiceBinding::builder(profile(base)?).build()?)
 }
 
 fn mime() -> Result<MimeType> {
@@ -222,7 +219,10 @@ async fn an_undeclared_operation_is_refused_before_any_request() -> Result<()> {
     assert!(!files.capabilities().supports(FileOperation::Register));
     let error = files
         .capabilities()
-        .check(FileOperation::Register, &files.profile().provider)
+        .check(
+            FileOperation::Register,
+            files.service().profile().provider(),
+        )
         .expect_err("not declared");
     assert!(matches!(error, norte_core::Error::Unsupported { .. }));
     assert!(server.recorded().is_empty());
@@ -251,5 +251,22 @@ async fn a_configured_file_scope_is_retained_and_checked_before_io() -> Result<(
         Err(norte_core::Error::ProviderFileUnavailable { .. })
     ));
     assert_eq!(server.recorded().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_profile_route_keeps_the_gemini_resource_name_in_one_segment() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"name":"files/a/b"}"#)]);
+    let profile = VendorProfile::builder()
+        .provider("google")
+        .wire("google.gemini")
+        .base_url(format!("{}/v1beta", server.base))
+        .endpoint(Endpoint::Files, "tenant/files")
+        .endpoint(Endpoint::Uploads, "upload/v1beta/files")
+        .build()?;
+    let files = GeminiFiles::new(ServiceBinding::builder(profile).build()?)?;
+    let metadata = files.retrieve(&reference("files/a/b")?).await?;
+    assert_eq!(metadata.reference.id, "files/a/b");
+    assert_eq!(server.one().path(), "/v1beta/tenant/files/a%2Fb");
     Ok(())
 }

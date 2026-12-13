@@ -4,7 +4,7 @@
 //! from a working model to it changes only the failure.
 
 use norte_core::{
-    Capabilities, ContinuityAdapter, Model, ModelRef, ModelRequest, ModelStream, Result,
+    ContinuityAdapter, GenerationCapabilities, Model, ModelRef, ModelRequest, ModelStream, Result,
 };
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use super::{OpaqueContinuity, text_capabilities};
 /// A model that always fails its stream call, for error-path tests.
 pub struct FailingModel {
     reference: ModelRef,
-    capabilities: Capabilities,
+    capabilities: GenerationCapabilities,
     continuity: OpaqueContinuity,
     message: String,
 }
@@ -37,7 +37,7 @@ impl Model for FailingModel {
         &self.reference
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         &self.capabilities
     }
 

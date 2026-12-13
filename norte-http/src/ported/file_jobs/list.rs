@@ -7,7 +7,7 @@ impl FileBatch {
                 "batch page size must be 1..=100".into(),
             ));
         }
-        let req = HttpRequest::on(&self.profile, HttpMethod::Get, self.collection())?;
+        let req = HttpRequest::on(self.binding.profile(), HttpMethod::Get, self.collection())?;
         let mut url = req.url().clone();
         for (key, value) in self.protocol.page_query(after, limit)? {
             url.query_pairs_mut().append_pair(key, &value);

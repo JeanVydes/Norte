@@ -7,8 +7,6 @@
 //! another version is a profile whose answers this adapter does not promise to
 //! read.
 
-use std::sync::Arc;
-
 mod metadata;
 use norte_core::{
     Error, FileCapabilities, FileCursor, FileDeleteResult, FileDownload, FileExpiration,
@@ -16,10 +14,9 @@ use norte_core::{
     ProviderFileRef, ProviderFiles, Result, UploadMode,
 };
 use norte_http::ported::{check_status, read_json};
-use norte_http::{Body, HttpMethod, HttpRequest, HttpTransport, MultipartField, VendorProfile};
-
-/// Path of the Files collection, relative to the profile's base `URL`.
-const COLLECTION: &str = "files";
+use norte_http::{
+    Body, Endpoint, HttpMethod, HttpRequest, MultipartField, ServiceBinding, encode_path_segment,
+};
 
 /// Maximum bytes of a single upload (500 MB).
 const MAX_FILE_BYTES: u64 = 500_000_000;
@@ -52,8 +49,7 @@ pub const MAX_EXPIRATION_SECONDS: u64 = 7_776_000;
 /// such a reference revivable.
 #[derive(Clone)]
 pub struct AnthropicFiles {
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
+    service: ServiceBinding,
     capabilities: FileCapabilities,
     scope: Option<String>,
 }
@@ -61,31 +57,35 @@ pub struct AnthropicFiles {
 impl std::fmt::Debug for AnthropicFiles {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AnthropicFiles")
-            .field("profile", &self.profile)
+            .field("profile", self.service.profile())
             .finish_non_exhaustive()
     }
 }
 
 impl AnthropicFiles {
-    /// A Files port against `profile`, sending through `transport`.
-    #[must_use]
-    pub fn new(profile: VendorProfile, transport: Arc<dyn HttpTransport>) -> Self {
-        Self {
-            profile,
-            transport,
+    /// A Files port against a validated service binding.
+    ///
+    /// # Errors
+    /// Returns an error when the profile has no valid Files collection route.
+    pub fn new(service: ServiceBinding) -> Result<Self> {
+        service.profile().collection_route(Endpoint::Files)?;
+        Ok(Self {
+            service,
             scope: None,
-            capabilities: FileCapabilities::new()
-                .with_operations([
+            capabilities: FileCapabilities::builder()
+                .operations([
                     FileOperation::Upload,
                     FileOperation::Download,
                     FileOperation::Retrieve,
                     FileOperation::List,
                     FileOperation::Delete,
                 ])
-                .with_upload_modes([UploadMode::SingleRequest])
-                .with_limits(Some(MAX_FILE_BYTES), Some(MAX_FILE_BYTES), None)
-                .with_features(true, false, false),
-        }
+                .upload_mode(UploadMode::SingleRequest)
+                .max_file_bytes(MAX_FILE_BYTES)
+                .max_single_upload_bytes(MAX_FILE_BYTES)
+                .expiration()
+                .build()?,
+        })
     }
 
     /// Names this port's persistent file namespace with an opaque, non-secret
@@ -98,8 +98,18 @@ impl AnthropicFiles {
 
     /// The profile this port sends through.
     #[must_use]
-    pub fn profile(&self) -> &VendorProfile {
-        &self.profile
+    pub fn service(&self) -> &ServiceBinding {
+        &self.service
+    }
+
+    fn file_path(&self, id: &str, suffix: &str) -> Result<String> {
+        let id = encode_path_segment(id).ok_or_else(|| {
+            Error::InvalidInput("anthropic files: empty or traversing file id".into())
+        })?;
+        Ok(format!(
+            "{}/{id}{suffix}",
+            self.service.profile().collection_route(Endpoint::Files)?
+        ))
     }
 }
 
@@ -110,16 +120,16 @@ impl ProviderFiles for AnthropicFiles {
     }
 
     fn validate_reference(&self, reference: &ProviderFileRef) -> Result<()> {
-        reference.validate_owner(&self.profile.provider, self.scope.as_deref())
+        reference.validate_owner(self.service.profile().provider(), self.scope.as_deref())
     }
 
     async fn upload(&self, request: FileUploadRequest) -> Result<FileMetadata> {
         self.capabilities
-            .check(FileOperation::Upload, &self.profile.provider)?;
+            .check(FileOperation::Upload, self.service.profile().provider())?;
         if request.purpose.is_some() {
             return Err(Error::Unsupported {
                 what: "an upload purpose on an anthropic file".to_owned(),
-                provider: self.profile.provider.clone(),
+                provider: self.service.profile().provider().clone(),
             });
         }
         let filename = request.filename.clone();
@@ -148,9 +158,10 @@ impl ProviderFiles for AnthropicFiles {
                 value: seconds.to_string(),
             });
         }
-        let mut request = HttpRequest::on(&self.profile, HttpMethod::Post, COLLECTION)?;
+        let collection = self.service.profile().collection_route(Endpoint::Files)?;
+        let mut request = HttpRequest::on(self.service.profile(), HttpMethod::Post, collection)?;
         request.body = Body::Multipart(fields);
-        let response = self.transport.send(request).await?;
+        let response = self.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
         self.metadata_of(&body)
@@ -158,11 +169,11 @@ impl ProviderFiles for AnthropicFiles {
 
     async fn download(&self, reference: &ProviderFileRef) -> Result<FileDownload> {
         self.capabilities
-            .check(FileOperation::Download, &self.profile.provider)?;
+            .check(FileOperation::Download, self.service.profile().provider())?;
         self.validate_reference(reference)?;
-        let path = format!("{COLLECTION}/{}/content", reference.id);
-        let request = HttpRequest::on(&self.profile, HttpMethod::Get, &path)?;
-        let response = self.transport.send(request).await?;
+        let path = self.file_path(&reference.id, "/content")?;
+        let request = HttpRequest::on(self.service.profile(), HttpMethod::Get, &path)?;
+        let response = self.service.transport().send(request).await?;
         let response = check_status(response).await?;
         let head = response.head;
         Ok(FileDownload {
@@ -179,12 +190,17 @@ impl ProviderFiles for AnthropicFiles {
 
     async fn retrieve(&self, reference: &ProviderFileRef) -> Result<FileMetadata> {
         self.capabilities
-            .check(FileOperation::Retrieve, &self.profile.provider)?;
+            .check(FileOperation::Retrieve, self.service.profile().provider())?;
         self.validate_reference(reference)?;
-        let path = format!("{COLLECTION}/{}", reference.id);
+        let path = self.file_path(&reference.id, "")?;
         let response = self
-            .transport
-            .send(HttpRequest::on(&self.profile, HttpMethod::Get, &path)?)
+            .service
+            .transport()
+            .send(HttpRequest::on(
+                self.service.profile(),
+                HttpMethod::Get,
+                &path,
+            )?)
             .await?;
         let response = check_status(response).await?;
         let body = read_json(response).await?;
@@ -199,17 +215,18 @@ impl ProviderFiles for AnthropicFiles {
 
     async fn list(&self, request: FileListRequest) -> Result<FilePage> {
         self.capabilities
-            .check(FileOperation::List, &self.profile.provider)?;
+            .check(FileOperation::List, self.service.profile().provider())?;
         // The filter is not applied to one page locally: a page holds twenty
         // entries of the whole collection, so filtering it would silently hide
         // files that a later page holds.
         if request.purpose.is_some() {
             return Err(Error::Unsupported {
                 what: "a purpose filter on an anthropic file listing".to_owned(),
-                provider: self.profile.provider.clone(),
+                provider: self.service.profile().provider().clone(),
             });
         }
-        let mut url = self.profile.endpoint(COLLECTION)?;
+        let collection = self.service.profile().collection_route(Endpoint::Files)?;
+        let mut url = self.service.profile().endpoint(collection)?;
         for (name, value) in [
             ("limit", request.limit.map(|limit| limit.to_string())),
             (
@@ -222,9 +239,10 @@ impl ProviderFiles for AnthropicFiles {
             }
         }
         let response = self
-            .transport
+            .service
+            .transport()
             .send(
-                HttpRequest::on(&self.profile, HttpMethod::Get, COLLECTION)?
+                HttpRequest::on(self.service.profile(), HttpMethod::Get, collection)?
                     .with_url(url.as_str())?,
             )
             .await?;
@@ -246,12 +264,17 @@ impl ProviderFiles for AnthropicFiles {
 
     async fn delete(&self, reference: &ProviderFileRef) -> Result<FileDeleteResult> {
         self.capabilities
-            .check(FileOperation::Delete, &self.profile.provider)?;
+            .check(FileOperation::Delete, self.service.profile().provider())?;
         self.validate_reference(reference)?;
-        let path = format!("{COLLECTION}/{}", reference.id);
+        let path = self.file_path(&reference.id, "")?;
         let response = self
-            .transport
-            .send(HttpRequest::on(&self.profile, HttpMethod::Delete, &path)?)
+            .service
+            .transport()
+            .send(HttpRequest::on(
+                self.service.profile(),
+                HttpMethod::Delete,
+                &path,
+            )?)
             .await?;
         check_status(response).await?;
         // The API answers a deletion with no body: the head's success is the

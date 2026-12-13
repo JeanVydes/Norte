@@ -13,7 +13,7 @@ use std::{error::Error, sync::Arc, time::Instant};
 use futures_util::StreamExt;
 use norte_core::Error as NorteError;
 use norte_http::{
-    AuthScheme, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, WireAdapter,
+    AuthScheme, HttpHead, HttpMethod, HttpRequest, HttpResponse, HttpTransport, GenerationWire,
     port::TransportFuture,
     prepared::{Prepared, PreparedBody},
 };
@@ -28,7 +28,8 @@ pub(super) async fn run() -> Result<(), BenchError> {
 
     let server = server::Server::start().await?;
     let transport = Arc::new(ReqwestTransport::new(&server.root_certificate_der)?);
-    let adapter = super::adapter(&server.base_url)?.with_transport(transport);
+    let transport: Arc<dyn HttpTransport> = transport;
+    let adapter = super::adapter(&server.base_url, Some(transport))?;
     let request = super::request(&adapter, "TLS HTTP/2 reuse fixture");
     let before = Instant::now();
     for _ in 0..40 {
@@ -40,7 +41,8 @@ pub(super) async fn run() -> Result<(), BenchError> {
 
     let server = server::Server::start().await?;
     let transport = Arc::new(ReqwestTransport::new(&server.root_certificate_der)?);
-    let adapter = super::adapter(&server.base_url)?.with_transport(transport);
+    let transport: Arc<dyn HttpTransport> = transport;
+    let adapter = super::adapter(&server.base_url, Some(transport))?;
     let request = super::request(&adapter, "TLS HTTP/2 concurrency fixture");
     // Establish the shared HTTP/2 connection before fanning out requests. This
     // isolates multiplexing behavior from the client's cold-start connection race.

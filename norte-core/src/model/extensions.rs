@@ -1,8 +1,9 @@
 //! Splicing a host's vendor extensions into a wire body.
 
 use super::{
-    BTreeMap, Capabilities, ContinuityFragment, ContinuityToken, Error, Message, ModelRef,
-    ModelRequest, ModelStream, ReplayDecision, Result, Value, VendorExtensionKey, WireFamily,
+    BTreeMap, ContinuityFragment, ContinuityToken, Error, GenerationCapabilities, Message,
+    ModelRef, ModelRequest, ModelStream, ReplayDecision, Result, Value, VendorExtensionKey,
+    WireFamily,
 };
 
 /// Splices host-declared vendor request extras into a wire body (Section 12).
@@ -117,7 +118,7 @@ pub trait Model: Send + Sync {
     fn reference(&self) -> &ModelRef;
 
     /// What this model declares it can do.
-    fn capabilities(&self) -> &Capabilities;
+    fn capabilities(&self) -> &GenerationCapabilities;
 
     /// The adapter that interprets this model's continuity tokens.
     fn continuity(&self) -> &dyn ContinuityAdapter;

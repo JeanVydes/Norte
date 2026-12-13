@@ -1,7 +1,7 @@
 use std::{env, error::Error};
 
-use norte_core::{Capabilities, Modality, ModelId, ModelRef, ProviderId};
-use norte_http::{AuthScheme, Endpoint, VendorProfile};
+use norte_core::{GenerationCapabilities, Modality, ModelId, ModelRef, ProviderId, WireFamily};
+use norte_http::{AuthScheme, Endpoint, ModelBinding, ServiceBinding, VendorProfile};
 
 #[allow(
     dead_code,
@@ -28,8 +28,11 @@ pub(crate) fn subq_profile(wire: &str) -> Result<VendorProfile, Box<dyn Error>> 
         norte_openai::WIRE_RESPONSES => Endpoint::Responses,
         _ => return Err("unsupported SubQ test wire".into()),
     };
-    let mut profile = VendorProfile::new(provider, wire.parse()?, "https://api.subq.ai/v1")?
-        .with_endpoint(
+    Ok(VendorProfile::builder()
+        .provider(provider)
+        .wire(WireFamily::new(wire)?)
+        .base_url("https://api.subq.ai/v1")
+        .endpoint(
             endpoint,
             match endpoint {
                 Endpoint::Inference => "chat/completions",
@@ -37,9 +40,18 @@ pub(crate) fn subq_profile(wire: &str) -> Result<VendorProfile, Box<dyn Error>> 
                 _ => return Err("unsupported SubQ endpoint".into()),
             },
         )
-        .with_auth(AuthScheme::bearer(subq_key()?));
-    profile.base_url = "https://api.subq.ai/v1".parse()?;
-    Ok(profile)
+        .endpoint(Endpoint::Files, "files")
+        .auth(AuthScheme::bearer(subq_key()?))
+        .build()?)
+}
+
+pub(crate) fn model_binding(
+    reference: ModelRef,
+    profile: VendorProfile,
+) -> norte_core::Result<ModelBinding> {
+    ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(reference)
 }
 
 #[allow(
@@ -57,15 +69,22 @@ pub(crate) fn subq_reference() -> Result<ModelRef, Box<dyn Error>> {
     dead_code,
     reason = "some isolated live test targets build custom modality capabilities"
 )]
-pub(super) fn reasoning_capabilities() -> Capabilities {
-    Capabilities::builder()
+#[allow(
+    clippy::expect_used,
+    reason = "the fixed live fixture capabilities are validated constants"
+)]
+pub(super) fn reasoning_capabilities() -> GenerationCapabilities {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .max_context(CONTEXT_LIMIT)
-        .reasoning(norte_core::Reasoning {
-            supported: true,
-            efforts: [norte_core::ReasoningEffort::Low].into_iter().collect(),
-            ..norte_core::Reasoning::default()
-        })
+        .reasoning(
+            norte_core::Reasoning::builder()
+                .supported(true)
+                .effort(norte_core::ReasoningEffort::Low)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
         .build()
+        .expect("valid generation capabilities")
 }

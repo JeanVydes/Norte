@@ -8,9 +8,8 @@
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, ModelRef, Result};
 use norte_http::port::MultipartField;
 use norte_http::ported::PortedClient;
-use norte_http::{Endpoint, HttpRequest, HttpTransport, VendorProfile};
+use norte_http::{Endpoint, HttpRequest, ModelBinding};
 mod usage;
-use std::sync::Arc;
 use usage::MediaUsage;
 
 mod images;
@@ -22,8 +21,7 @@ mod transcribe;
 /// A media adapter bound to one model and provider profile.
 /// The profile must declare the endpoint of every operation it exposes.
 pub struct OpenAiMediaInference {
-    model: ModelRef,
-    profile: VendorProfile,
+    binding: ModelBinding,
     client: PortedClient,
     scope: Option<String>,
     features: std::collections::BTreeSet<MediaFeature>,
@@ -34,22 +32,12 @@ impl OpenAiMediaInference {
     ///
     /// # Errors
     /// A model belonging to another provider is refused.
-    pub fn new(
-        model: ModelRef,
-        profile: VendorProfile,
-        transport: Arc<dyn HttpTransport>,
-        scope: Option<String>,
-    ) -> Result<Self> {
-        profile.validate_quirks(|_| false)?;
-        if profile.provider != model.provider {
-            return Err(Error::InvalidInput(
-                "media inference provider mismatch".into(),
-            ));
-        }
+    pub fn new(binding: ModelBinding, scope: Option<String>) -> Result<Self> {
+        binding.profile().validate_quirks(|_| false)?;
+        let client = PortedClient::new(binding.transport().clone());
         Ok(Self {
-            model,
-            profile,
-            client: PortedClient::new(transport),
+            binding,
+            client,
             scope,
             features: std::collections::BTreeSet::new(),
         })
@@ -67,17 +55,17 @@ impl OpenAiMediaInference {
             Ok(())
         } else {
             Err(Error::Capability {
-                model: self.model.clone(),
+                model: self.binding.reference().clone(),
                 feature: format!("{feature:?}"),
             })
         }
     }
 
     fn path(&self, model: &ModelRef, endpoint: Endpoint) -> Result<String> {
-        if &self.model != model {
+        if self.binding.reference() != model {
             return Err(Error::InvalidInput("media inference model mismatch".into()));
         }
-        self.profile.endpoint_for(model, endpoint)
+        self.binding.profile().endpoint_for(model, endpoint)
     }
 
     fn post(
@@ -86,7 +74,11 @@ impl OpenAiMediaInference {
         endpoint: Endpoint,
         payload: &impl serde::Serialize,
     ) -> Result<HttpRequest> {
-        HttpRequest::post_json(&self.profile, &self.path(model, endpoint)?, payload)
+        HttpRequest::post_json(
+            self.binding.profile(),
+            &self.path(model, endpoint)?,
+            payload,
+        )
     }
 }
 

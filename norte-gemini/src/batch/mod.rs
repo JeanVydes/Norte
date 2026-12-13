@@ -17,7 +17,7 @@ use norte_core::{
     operation::{InferenceOperation, JobPhase, JobRef},
 };
 use norte_http::{
-    Endpoint, HttpMethod, HttpRequest, WireAdapter,
+    Endpoint, HttpMethod, HttpRequest,
     ported::{check_status, read_dto},
 };
 pub use results::decode_record;
@@ -83,7 +83,7 @@ impl GeminiBatch {
     fn path(&self, job: &JobRef) -> Result<String> {
         job.validate_owner(
             InferenceOperation::Batch,
-            &self.model.profile().provider,
+            self.model.profile().provider(),
             self.scope.as_deref(),
         )?;
         resource(job.id(), "batches")?;
@@ -135,7 +135,7 @@ impl GeminiBatch {
             .and_then(|r| r.responses_file.as_deref())
             .map(|id| -> Result<_> {
                 resource(id, "files")?;
-                let mut file = ProviderFileRef::new(self.model.profile().provider.clone(), id);
+                let mut file = ProviderFileRef::new(self.model.profile().provider().clone(), id);
                 file.scope.clone_from(&self.scope);
                 Ok(file)
             })
@@ -149,7 +149,7 @@ impl GeminiBatch {
         Ok(BatchJob {
             reference: JobRef::new(
                 InferenceOperation::Batch,
-                self.model.profile().provider.clone(),
+                self.model.profile().provider().clone(),
                 self.scope.clone(),
                 name,
             )?,

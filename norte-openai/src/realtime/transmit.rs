@@ -110,7 +110,7 @@ pub(super) fn command(model: &ModelRef, cmd: Cmd, max: usize) -> Result<String> 
                 content: [Content::InputText { text }],
             },
         },
-        Cmd::Audio { pcm, rate: 24000 } => Envelope::Append {
+        Cmd::Audio { pcm, rate } if rate.get() == 24000 => Envelope::Append {
             audio: base64_encode(&pcm),
         },
         Cmd::Audio { .. } => return Err(unsupported(model, "PCM16 rate other than 24 kHz")),

@@ -1,24 +1,33 @@
 //! Compare the Bedrock count envelope with the exact prompt sent by Converse.
-use norte_bedrock::{converse::BedrockConverse, presets::bedrock_converse_profile_with};
+use norte_bedrock::{converse::BedrockConverse, presets};
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, Result, ToolKind, ToolSpec,
-    token_count::TokenCounter,
+    GenerationCapabilities, GenerationSupport, Message, ModelRef, ModelRequest, Result,
+    SupportedParam, ToolKind, ToolSpec, token_count::TokenCounter,
 };
-use norte_http::{AuthScheme, Endpoint, WireAdapter};
+use norte_http::{AuthScheme, Endpoint, GenerationWire, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 use serde_json::{Value, json};
 
 #[tokio::test]
 async fn count_reuses_system_tools_messages_and_only_prompt_extensions() -> Result<()> {
     let server = Server::start(vec![Answer::json(r#"{"inputTokens":14}"#)]);
-    let mut profile = bedrock_converse_profile_with("us-east-1", AuthScheme::None)?
-        .with_endpoint(Endpoint::CountTokens, "runtime/{model}/measure");
-    profile.base_url = server.base.parse().expect("fixture URL");
-    let model = ModelRef::new(profile.provider.clone(), "caller-model".parse()?);
-    let caps = Capabilities::builder()
+    let profile = VendorProfile::builder()
+        .preset(presets::converse("us-east-1")?)
+        .auth(AuthScheme::bearer("fixture-token"))
+        .base_url(&server.base)
+        .endpoint(Endpoint::CountTokens, "runtime/{model}/measure")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "caller-model".parse()?);
+    let caps = GenerationCapabilities::builder()
+        .generation(
+            GenerationSupport::builder()
+                .supported(SupportedParam::MaxOutputTokens)
+                .build(),
+        )
         .tool_kind(ToolKind::Function)
-        .build();
-    let port = BedrockConverse::new(model.clone(), profile, caps)?;
+        .build()?;
+    let service = ServiceBinding::builder(profile).build()?;
+    let port = BedrockConverse::new(service.bind_reference(model.clone())?, caps)?;
     let mut req = ModelRequest::new(model, vec![Message::system("one"), Message::user("two")]);
     req.params.max_output_tokens = Some(12);
     req.tools.push(ToolSpec {

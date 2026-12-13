@@ -2,21 +2,21 @@
 //!
 //! Run with `cargo test -p norte-openai --test subq_live_file_inference -- --ignored --nocapture`.
 
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{error::Error, time::Duration};
 
 use futures_util::StreamExt;
 use norte_core::{
     FileSource, FileUploadRequest, MediaFile, MediaKind, MediaPart, MediaSource, Message, MimeType,
     Model, ModelRequest, Part, ProviderFiles, Role, StreamAccumulator, StreamEvent, StreamLimits,
 };
-use norte_http::{HttpClient, WireAdapter};
+use norte_http::{HttpClient, ServiceBinding};
 use norte_openai::files::OpenAiFiles;
 use norte_openai::{OpenAiResponses, ResponsesOptions, WIRE_CHAT, WIRE_RESPONSES};
 
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
 
-use subq_live_support::{reasoning_capabilities, subq_profile, subq_reference};
+use subq_live_support::{model_binding, subq_profile, subq_reference};
 
 const DOCUMENT: &[u8] = b"Norte SDK synthetic document.\nDOCUMENT_FACT=teal-731\n";
 
@@ -25,8 +25,7 @@ const DOCUMENT: &[u8] = b"Norte SDK synthetic document.\nDOCUMENT_FACT=teal-731\
 async fn subq_uploaded_text_file_is_used_as_responses_inference_input() -> Result<(), Box<dyn Error>>
 {
     let files_profile = subq_profile(WIRE_CHAT)?;
-    let client = Arc::new(HttpClient::new()?);
-    let files = OpenAiFiles::new(files_profile, client);
+    let files = OpenAiFiles::new(ServiceBinding::builder(files_profile).build()?)?;
     let uploaded = files
         .upload(
             FileUploadRequest::new(
@@ -48,6 +47,10 @@ async fn subq_uploaded_text_file_is_used_as_responses_inference_input() -> Resul
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the live fixture covers upload, inference, and cleanup as one lifecycle"
+)]
 async fn infer_from_file(
     files: &OpenAiFiles,
     reference: &norte_core::ProviderFileRef,
@@ -69,14 +72,27 @@ async fn infer_from_file(
         return Err("SubQ synthetic document did not become ready within 20 seconds".into());
     }
 
-    let mut capabilities = reasoning_capabilities();
-    capabilities.modalities.allow_input(
-        norte_core::Modality::Document,
-        norte_core::ModalityLimits::default(),
-    );
+    #[allow(
+        clippy::expect_used,
+        reason = "the fixed live fixture capabilities are validated constants"
+    )]
+    let capabilities = norte_core::GenerationCapabilities::builder()
+        .input(norte_core::Modality::Text)
+        .input(norte_core::Modality::Document)
+        .output(norte_core::Modality::Text)
+        .max_context(subq_live_support::CONTEXT_LIMIT)
+        .reasoning(
+            norte_core::Reasoning::builder()
+                .supported(true)
+                .effort(norte_core::ReasoningEffort::Low)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
+        .build()
+        .expect("valid generation capabilities");
     let profile = subq_profile(WIRE_RESPONSES)?;
     let cleanup_profile = profile.clone();
-    let model = OpenAiResponses::new(subq_reference()?, profile, capabilities)?;
+    let model = OpenAiResponses::new(model_binding(subq_reference()?, profile)?, capabilities)?;
     let media = MediaPart::new(
         MediaKind::Document,
         MediaSource::ProviderFile(MediaFile {

@@ -5,32 +5,40 @@ use norte_core::{
     video::{VideoAspect, VideoCondition, VideoJobs, VideoRendering, VideoRequest},
 };
 use norte_gemini::video::{CloudVeo, VeoRendering};
-use norte_http::{Endpoint, HttpClient, VendorProfile};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
-use std::sync::Arc;
 const RESOURCE: &str = "projects/team/locations/region/publishers/google/models/video-model";
 fn name() -> String {
     format!("{RESOURCE}/operations/abc")
 }
 fn port(server: &Server) -> Result<(CloudVeo, ModelRef)> {
-    let profile = VendorProfile::new("cloud".parse()?, "cloud.veo".parse()?, &server.base)?
-        .with_endpoint(
+    port_with_rendering(server, VeoRendering::default())
+}
+fn port_with_rendering(server: &Server, rendering: VeoRendering) -> Result<(CloudVeo, ModelRef)> {
+    let profile = VendorProfile::builder()
+        .provider("cloud")
+        .wire("cloud.veo")
+        .base_url(&server.base)
+        .endpoint(
             Endpoint::VideoGeneration,
             format!("{RESOURCE}:predictLongRunning"),
         )
-        .with_endpoint(
+        .endpoint(
             Endpoint::VideoOperation,
             format!("{RESOURCE}:fetchPredictOperation"),
-        );
-    let model = ModelRef::new(profile.provider.clone(), "video-model".parse()?);
+        )
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "video-model".parse()?);
     Ok((
-        CloudVeo::new(
-            model.clone(),
-            profile,
-            Arc::new(HttpClient::new()?),
-            "team",
-            "region",
-        )?,
+        CloudVeo::builder(
+            ServiceBinding::builder(profile)
+                .build()?
+                .bind_reference(model.clone())?,
+        )
+        .project("team")
+        .location("region")
+        .rendering(rendering)
+        .build()?,
         model,
     ))
 }
@@ -47,13 +55,8 @@ async fn video_submission_polling_and_extension_preserve_native_states() -> Resu
             .into(),
     );
     let (api, model) = port(&server)?;
-    let request = |condition| VideoRequest {
-        model: model.clone(),
-        prompt: "a leaf".into(),
-        condition,
-        rendering: VideoRendering::default(),
-        destination: "gs://bucket/output/".into(),
-    };
+    let request =
+        |condition| VideoRequest::new(model.clone(), "a leaf", condition, "gs://bucket/output/");
     let foreign = JobRef::new(
         InferenceOperation::VideoGeneration,
         model.provider.clone(),
@@ -110,17 +113,19 @@ async fn optional_video_controls_are_scoped_to_the_configured_deployment() -> Re
         &serde_json::json!({"name":name()}).to_string(),
     )]);
     let (api, model) = port(&server)?;
-    let request = || VideoRequest {
-        model: model.clone(),
-        prompt: "leaf".into(),
-        destination: "gs://bucket/out/".into(),
-        condition: VideoCondition::Text,
-        rendering: VideoRendering {
+    let request = || {
+        VideoRequest::new(
+            model.clone(),
+            "leaf",
+            VideoCondition::Text,
+            "gs://bucket/out/",
+        )
+        .with_rendering(VideoRendering {
             count: NonZeroU8::new(2),
             aspect: Some(VideoAspect::Portrait),
             seed: Some(0),
             ..VideoRendering::default()
-        },
+        })
     };
     assert!(matches!(
         api.submit(request()).await,
@@ -133,7 +138,8 @@ async fn optional_video_controls_are_scoped_to_the_configured_deployment() -> Re
         seed: true,
         ..VeoRendering::default()
     };
-    api.with_rendering(enabled).submit(request()).await?;
+    let (api, _) = port_with_rendering(&server, enabled)?;
+    api.submit(request()).await?;
     let body: serde_json::Value = serde_json::from_slice(&server.one().body)?;
     assert_eq!(body["parameters"]["seed"], 0);
     assert_eq!(body["parameters"]["aspectRatio"], "9:16");

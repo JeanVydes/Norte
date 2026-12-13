@@ -111,7 +111,7 @@ impl VendorProfile {
     /// The `SigV4` scheme of this profile, if it authenticates with one.
     #[must_use]
     pub fn sigv4(&self) -> Option<&AwsSigV4> {
-        self.auth.sigv4()
+        self.auth().sigv4()
     }
 }
 

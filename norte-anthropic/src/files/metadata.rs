@@ -16,7 +16,7 @@ impl AnthropicFiles {
                 Error::Codec("anthropic files: the response carries no id".to_owned())
             })?;
         let mut metadata = FileMetadata::new(ProviderFileRef {
-            provider: self.profile.provider.clone(),
+            provider: self.service.profile().provider().clone(),
             id: id.to_owned(),
             inference_uri: None,
             scope: self.scope.clone(),

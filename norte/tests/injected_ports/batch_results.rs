@@ -1,20 +1,19 @@
 //! One application-side consumer for native streams, inline jobs, and authorized file bodies.
+use super::preset_profile;
 use futures_util::TryStreamExt;
 use norte::{
-    Capabilities, Error, Message, ModelRef, ProviderFileRef, ProviderFiles, Result,
-    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets::anthropic_batch_preset},
+    Error, GenerationCapabilities, Message, ModelRef, ProviderFileRef, ProviderFiles, Result,
+    anthropic::{AnthropicMessages, batch::AnthropicBatch, presets as anthropic_presets},
     batch::{
         BatchDelivery, BatchItem, BatchResults, ItemOutcome, ItemResult, JsonlResults,
         ResultLimits, bind_batch_input,
     },
-    gemini::{GeminiGenerate, batch::GeminiBatch, presets::gemini_batch_preset},
-    http::{HttpClient, WireAdapter},
-    openai::{batch::decode_record, files::OpenAiFiles, presets::openai_responses_profile},
+    gemini::{GeminiGenerate, batch::GeminiBatch, presets as gemini_presets},
+    http::ServiceBinding,
+    openai::{batch::decode_record, files::OpenAiFiles, presets as openai_presets},
     operation::{InferenceOperation, JobPhase, JobRef},
     testing::files_server::{Answer, Server},
 };
-use std::sync::Arc;
-
 async fn consume<S: Send, T: Send>(
     port: &dyn BatchResults<Source = S, Output = T>,
     source: S,
@@ -56,10 +55,18 @@ async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> R
     let messages = Server::start(vec![Answer::bytes(include_bytes!(
         "../../../norte-anthropic/fixtures/message-batch-success.jsonl"
     ))]);
-    let mut profile = anthropic_batch_preset()?.profile_with_key("fixture")?;
-    profile.provider = model.provider.clone();
-    profile.base_url = messages.base.parse().expect("loopback");
-    let model_port = AnthropicMessages::new(model.clone(), profile, Capabilities::default())?;
+    let profile = preset_profile(
+        anthropic_presets::batch()?,
+        &model,
+        &messages.base,
+        norte::http::AuthScheme::header("x-api-key", "fixture"),
+    )?;
+    let model_port = AnthropicMessages::new(
+        norte::http::ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let native = AnthropicBatch::new(model_port, Some("space".into()));
     // Submission-input adaptation must not erase the independent result port.
     let native = bind_batch_input(native, Ok::<Vec<BatchItem>, Error>);
@@ -75,10 +82,14 @@ async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> R
         br#"{"custom_id":"c","response":{"status_code":200,"body":{"id":"answer1"}}}
 {"custom_id":"bad","error":{"code":"rejected","message":"invalid row"}}"#,
     )]);
-    let mut profile = openai_responses_profile("fixture")?;
-    profile.provider = model.provider.clone();
-    profile.base_url = files.base.parse().expect("loopback");
-    let port = OpenAiFiles::new(profile, Arc::new(HttpClient::new()?)).with_scope("space");
+    let profile = norte::http::VendorProfile::builder()
+        .preset(openai_presets::responses()?)
+        .auth(norte::http::AuthScheme::bearer("fixture"))
+        .provider(model.provider.clone())
+        .base_url(&files.base)
+        .endpoint(norte::http::Endpoint::Files, "files")
+        .build()?;
+    let port = OpenAiFiles::new(ServiceBinding::builder(profile).build()?)?.with_scope("space");
     let file = ProviderFileRef::new(model.provider.clone(), "file-1");
     assert!(matches!(
         port.download(&file).await,
@@ -120,11 +131,19 @@ async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()
         inline(r#"{"metadata":{"key":"r"},"response":42}"#),
     ]);
     let model: ModelRef = "host/my-model".parse()?;
-    let mut profile = gemini_batch_preset()?.profile_with_key("fixture")?;
-    profile.provider = model.provider.clone();
-    profile.base_url = server.base.parse().expect("loopback");
+    let profile = preset_profile(
+        gemini_presets::batch()?,
+        &model,
+        &server.base,
+        norte::http::AuthScheme::header("x-goog-api-key", "fixture"),
+    )?;
     let port = GeminiBatch::new(
-        GeminiGenerate::new(model.clone(), profile, Capabilities::default())?,
+        GeminiGenerate::new(
+            norte::http::ServiceBinding::builder(profile)
+                .build()?
+                .bind_reference(model.clone())?,
+            GenerationCapabilities::default(),
+        )?,
         Some("space".into()),
     );
     let job = reference(&model, "batches/1")?;

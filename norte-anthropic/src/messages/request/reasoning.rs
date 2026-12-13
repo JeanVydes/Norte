@@ -3,7 +3,7 @@
 use norte_http::{Quirk, Quirks, ThinkingControl};
 
 use super::{
-    Capabilities, Error, MIN_THINKING_BUDGET, ModelRef, ModelRequest, ReasoningEffort,
+    Error, GenerationCapabilities, MIN_THINKING_BUDGET, ModelRef, ModelRequest, ReasoningEffort,
     ReasoningRequest, Result, Thinking, ThinkingDisplay,
 };
 
@@ -33,7 +33,7 @@ pub(super) fn effort_name(request: ReasoningRequest) -> Option<&'static str> {
 /// adaptive thinking is on by default, its default display) untouched.
 pub(super) fn thinking_config(
     model: &ModelRef,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
     max_tokens: u64,
     quirks: &Quirks,
@@ -42,22 +42,22 @@ pub(super) fn thinking_config(
     if quirks.contains(&Quirk::ThinkingControl(ThinkingControl::None)) {
         return Ok(None);
     }
-    let reasoning = &capabilities.reasoning;
+    let reasoning = capabilities.reasoning();
     match request.reasoning {
         ReasoningRequest::Automatic => Ok(None),
         ReasoningRequest::Disabled => {
-            if reasoning.supported && !reasoning.can_disable {
+            if reasoning.supported() && !reasoning.can_disable() {
                 return Err(Error::InvalidInput(format!(
                     "anthropic: {model} does not allow thinking to be disabled"
                 )));
             }
-            if !reasoning.supported {
+            if !reasoning.supported() {
                 return Ok(None);
             }
             Ok(Some(Thinking::Disabled))
         }
         ReasoningRequest::Budget(tokens) => {
-            if !reasoning.supported || !reasoning.supports_budget {
+            if !reasoning.supported() || !reasoning.supports_budget() {
                 return Err(Error::InvalidInput(format!(
                     "anthropic: {model} does not accept a thinking budget; use an effort level"
                 )));
@@ -78,7 +78,7 @@ pub(super) fn thinking_config(
             }))
         }
         ReasoningRequest::Effort(_) => {
-            if !reasoning.supported || reasoning.efforts.is_empty() {
+            if !reasoning.supported() || reasoning.efforts().is_empty() {
                 return Err(Error::InvalidInput(format!(
                     "anthropic: {model} does not accept an effort level; use auto or a token budget"
                 )));

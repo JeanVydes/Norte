@@ -37,7 +37,7 @@ fn request<'a>(
 ) -> Result<Snapshot<'a>> {
     encode::check_questions(b.byte_limit(), r, limits.questions)?;
     let mut questions = BTreeMap::new();
-    for (name, q) in &r.questions {
+    for (name, q) in r.questions() {
         if name.trim().is_empty()
             || name.chars().count() > limits.name_chars
             || (limits.strict_names
@@ -54,11 +54,11 @@ fn request<'a>(
     }
     let mut images = Vec::new();
     let mut total = 0usize;
-    for m in &r.media {
+    for m in r.media() {
         let cap = limits
             .images
             .ok_or_else(|| b.unsupported("image evidence"))?;
-        if r.media.len() > cap.count {
+        if r.media().len() > cap.count {
             return Err(encode::invalid("too many decision images"));
         }
         if m.kind != MediaKind::Image

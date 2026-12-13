@@ -9,7 +9,7 @@ use norte_core::{
     CallId, ContinuityScope, ContinuityToken, Message, ModelRef, ModelRequest, Part, ReasoningPart,
     ReasoningVisibility, Role, WireFamily,
 };
-use norte_http::{Quirk, Quirks, ReasoningFormat, ReasoningReplay, WireAdapter};
+use norte_http::{GenerationWire, Quirk, Quirks, ReasoningFormat, ReasoningReplay};
 use serde_json::{Value, json};
 
 use super::shared::*;
@@ -49,10 +49,11 @@ fn assistant(reasoning: &str, with_call: bool) -> norte_core::Result<Message> {
 fn body_of(replay: ReasoningReplay, messages: Vec<Message>) -> norte_core::Result<Value> {
     let model = model()?;
     let request = ModelRequest::new(model.clone(), messages);
-    let adapter = <norte_openai::OpenAiChat as WireAdapter>::new(
-        model,
-        profile_with(&quirks(replay))?,
-        norte_core::Capabilities::default(),
+    let adapter = norte_openai::OpenAiChat::new(
+        norte_http::ServiceBinding::builder(profile_with(&quirks(replay))?)
+            .build()?
+            .bind_reference(model)?,
+        norte_core::GenerationCapabilities::default(),
     )?;
     adapter.request_body(&request)
 }

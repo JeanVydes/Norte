@@ -5,9 +5,9 @@
 
 pub(super) use super::super::*;
 pub(super) use norte_core::{
-    CallId, Capabilities, ContinuityAdapter, ExtensionPart, MimeType, ModelId, ProviderId,
-    ProviderTool, ProviderToolCallPart, ProviderToolResultPart, Reasoning, ReasoningPart,
-    ReasoningVisibility, ToolCallPart, ToolChoice, ToolName, WireFamily,
+    CallId, ContinuityAdapter, ExtensionPart, GenerationCapabilities, MimeType, ModelId,
+    ProviderId, ProviderTool, ProviderToolCallPart, ProviderToolResultPart, Reasoning,
+    ReasoningPart, ReasoningVisibility, ToolCallPart, ToolChoice, ToolName, WireFamily,
 };
 pub(super) use serde_json::json;
 
@@ -38,25 +38,26 @@ pub(super) fn continuity_for(model: &ModelRef) -> AnthropicContinuity {
     )
 }
 
-pub(super) fn test_capabilities() -> Capabilities {
-    Capabilities::builder()
-        .reasoning(Reasoning {
-            supported: true,
-            can_disable: true,
-            efforts: [
-                ReasoningEffort::Minimal,
-                ReasoningEffort::Low,
-                ReasoningEffort::Medium,
-                ReasoningEffort::High,
-                ReasoningEffort::XHigh,
-                ReasoningEffort::Max,
-            ]
-            .into_iter()
-            .collect(),
-            supports_budget: true,
-            max_budget: None,
-        })
+pub(super) fn test_capabilities() -> GenerationCapabilities {
+    GenerationCapabilities::builder()
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .can_disable(true)
+                .efforts([
+                    ReasoningEffort::Minimal,
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                    ReasoningEffort::XHigh,
+                    ReasoningEffort::Max,
+                ])
+                .supports_budget(true)
+                .build()
+                .expect("valid reasoning capabilities"),
+        )
         .build()
+        .expect("valid generation capabilities")
 }
 
 pub(super) fn build(
@@ -83,7 +84,7 @@ pub(super) fn build_for(id: &str, request: &ModelRequest) -> Result<Value> {
 
 pub(super) fn build_for_with(
     id: &str,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
 ) -> Result<Value> {
     let model = model_named(id);

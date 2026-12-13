@@ -37,7 +37,7 @@ impl OpenAiMediaInference {
         match image.source {
             MediaSource::ProviderFile(file) => {
                 file.reference
-                    .validate_owner(&self.model.provider, self.scope.as_deref())?;
+                    .validate_owner(&self.binding.reference().provider, self.scope.as_deref())?;
                 if file.is_expired(jiff::Timestamp::now()) {
                     return Err(Error::InvalidInput("expired image file reference".into()));
                 }
@@ -54,7 +54,7 @@ impl OpenAiMediaInference {
             MediaSource::Url(uri) => {
                 if uri.len() > 8192
                     || !uri.starts_with("https://")
-                    || !self.profile.base_url.join(&uri).is_ok_and(|u| {
+                    || !self.binding.profile().base_url().join(&uri).is_ok_and(|u| {
                         u.host().is_some()
                             && u.username().is_empty()
                             && u.password().is_none()
@@ -68,7 +68,7 @@ impl OpenAiMediaInference {
                 Ok(Reference::Url { image_url: uri })
             }
             _ => Err(Error::Capability {
-                model: self.model.clone(),
+                model: self.binding.reference().clone(),
                 feature: "image edit mixing uploads and references".into(),
             }),
         }

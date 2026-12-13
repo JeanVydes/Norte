@@ -96,7 +96,7 @@ impl NativeMessage {
         };
         let usage = self
             .usage
-            .normalize(usage_aliases(adapter.profile.quirks()));
+            .normalize(usage_aliases(adapter.profile().quirks()));
         if usage.input_tokens.is_none() || usage.output_tokens.is_none() {
             return Err(Error::Codec(
                 "completed Messages response has no input/output counters".into(),

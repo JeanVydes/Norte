@@ -24,7 +24,7 @@ fn the_part_budget_is_enforced() {
 
 struct FixtureModel {
     reference: crate::id::ModelRef,
-    capabilities: crate::capability::Capabilities,
+    capabilities: crate::capability::GenerationCapabilities,
     events: Vec<StreamEvent>,
 }
 
@@ -34,7 +34,7 @@ impl crate::model::Model for FixtureModel {
         &self.reference
     }
 
-    fn capabilities(&self) -> &crate::capability::Capabilities {
+    fn capabilities(&self) -> &crate::capability::GenerationCapabilities {
         &self.capabilities
     }
 
@@ -53,7 +53,7 @@ impl crate::model::Model for FixtureModel {
 async fn collect_requires_finish_even_for_an_empty_stream() {
     let mut model = FixtureModel {
         reference: "test/model".parse().expect("model"),
-        capabilities: crate::capability::Capabilities::default(),
+        capabilities: crate::capability::GenerationCapabilities::default(),
         events: Vec::new(),
     };
     for events in [

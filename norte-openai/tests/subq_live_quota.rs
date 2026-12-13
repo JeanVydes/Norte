@@ -5,7 +5,6 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use norte_http::WireAdapter;
 use norte_openai::{OpenAiChat, WIRE_CHAT};
 
 #[path = "support/subq_live.rs"]
@@ -17,7 +16,7 @@ mod subq_quota_request;
 #[path = "support/subq_quota.rs"]
 mod subq_quota_support;
 
-use subq_live_support::{reasoning_capabilities, subq_profile, subq_reference};
+use subq_live_support::{model_binding, reasoning_capabilities, subq_profile, subq_reference};
 use subq_quota_ramp::run_batch;
 use subq_quota_support::{QuotaWindow, quota_config};
 
@@ -25,8 +24,7 @@ use subq_quota_support::{QuotaWindow, quota_config};
 #[ignore = "authorized sequential SubQ concurrency ramp; respects documented 10-request ceiling"]
 async fn subq_chat_quota_controlled_concurrency_ramp() -> Result<(), Box<dyn Error>> {
     let model = Arc::new(OpenAiChat::new(
-        subq_reference()?,
-        subq_profile(WIRE_CHAT)?,
+        model_binding(subq_reference()?, subq_profile(WIRE_CHAT)?)?,
         reasoning_capabilities(),
     )?);
     let config = quota_config()?;

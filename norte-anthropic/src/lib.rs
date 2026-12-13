@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-#![doc = "The `Anthropic` Messages wire family.\n\nThe crate ships no model catalog and no vendor table: the host supplies a\n[`Capabilities`], a [`VendorProfile`] naming the endpoint and credentials, and a\n[`ModelRef`]. The adapter maps the neutral core onto the Messages API in both\ndirections.\n\nPrompt caching is expressed with `cache_control` breakpoints on content blocks,\nplaced from the deterministic cache boundaries reconstruction computes, so the\ncached prefix is byte-stable across turns (FR-CACHE).\n\nStructured output uses `output_config.format` when the model accepts a JSON schema. [`AnthropicFiles`] adds the Files API as an optional [`norte_core::ProviderFiles`] port for hosts that durable-ize media.\n\n[`Capabilities`]: norte_core::Capabilities\n[`VendorProfile`]: norte_http::VendorProfile\n[`ModelRef`]: norte_core::ModelRef\n\nThe `Anthropic` vendor ships as a preset in [`presets::anthropic`], which fixes the base `URL`, the `x-api-key` credential and the required `anthropic-version`."]
+#![doc = "The `Anthropic` Messages wire family.\n\nThe crate ships no model catalog and no vendor table: the host supplies a\n[`GenerationCapabilities`], a [`VendorProfile`] naming the endpoint and credentials, and a\n[`ModelRef`]. The adapter maps the neutral core onto the Messages API in both\ndirections.\n\nPrompt caching is expressed with `cache_control` breakpoints on content blocks,\nplaced from the deterministic cache boundaries reconstruction computes, so the\ncached prefix is byte-stable across turns (FR-CACHE).\n\nStructured output uses `output_config.format` when the model accepts a JSON schema. [`AnthropicFiles`] adds the Files API as an optional [`norte_core::ProviderFiles`] port for hosts that durable-ize media.\n\n[`GenerationCapabilities`]: norte_core::GenerationCapabilities\n[`VendorProfile`]: norte_http::VendorProfile\n[`ModelRef`]: norte_core::ModelRef\n\nThe `Anthropic` vendor ships as a preset in [`presets::messages`], which declares the base `URL`, the `x-api-key` authentication requirement and the `anthropic-version` header; the host supplies the actual credential."]
 
 pub mod batch;
 mod token_count;
@@ -30,10 +30,10 @@ pub const WIRE_MESSAGES: &str = "anthropic.messages";
 /// # Errors
 ///
 /// Returns a [`norte_core::Error::Codec`] error when the value does not
-/// match the [`norte_core::Capabilities`] schema.
+/// match the [`norte_core::GenerationCapabilities`] schema.
 pub fn capabilities_from_json(
     value: &serde_json::Value,
-) -> norte_core::Result<norte_core::Capabilities> {
+) -> norte_core::Result<norte_core::GenerationCapabilities> {
     serde_json::from_value(value.clone())
         .map_err(|error| norte_core::Error::Codec(error.to_string()))
 }

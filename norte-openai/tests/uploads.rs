@@ -2,17 +2,18 @@
 //! ends in one File.
 
 use norte_core::{Error, FileSource, MimeType, PartReader, Result};
-use norte_http::HttpClient;
+use norte_http::{Endpoint, ServiceBinding, VendorProfile};
 use norte_openai::files::{OpenAiUploads, UploadSession};
 use norte_testing::files_server::{Answer, Server};
-use std::sync::Arc;
 
 fn profile(base: &str) -> Result<norte_http::VendorProfile> {
-    norte_http::VendorProfile::new(
-        norte_core::ProviderId::new("openai")?,
-        norte_core::WireFamily::new("openai.chat")?,
-        base,
-    )
+    norte_http::VendorProfile::builder()
+        .provider("openai")
+        .wire("openai.chat")
+        .base_url(base)
+        .endpoint(Endpoint::Files, "files")
+        .endpoint(Endpoint::Uploads, "uploads")
+        .build()
 }
 
 fn mime() -> Result<MimeType> {
@@ -20,10 +21,7 @@ fn mime() -> Result<MimeType> {
 }
 
 fn uploads(base: &str) -> Result<OpenAiUploads> {
-    Ok(OpenAiUploads::new(
-        profile(base)?,
-        Arc::new(HttpClient::new()?),
-    ))
+    OpenAiUploads::new(ServiceBinding::builder(profile(base)?).build()?)
 }
 /// A transfer's id is not a file id: the session is its own resource, and only
 /// completing it produces a file reference.
@@ -57,6 +55,31 @@ async fn an_upload_session_is_not_a_file() -> Result<()> {
     assert_eq!(recorded[1].path(), "/uploads/upload_abc/parts");
     assert_eq!(recorded[2].path(), "/uploads/upload_abc/complete");
     assert!(recorded[2].body_text().contains("part_1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_upload_route_and_session_id_are_preserved_safely() -> Result<()> {
+    let server = Server::start(vec![
+        Answer::json(r#"{"id":"upload/a b","bytes":4}"#),
+        Answer::json(r#"{"id":"part_1"}"#),
+    ]);
+    let profile = VendorProfile::builder()
+        .provider("openai")
+        .wire("openai.chat")
+        .base_url(&server.base)
+        .endpoint(Endpoint::Files, "tenant/v3/files")
+        .endpoint(Endpoint::Uploads, "tenant/v3/uploads")
+        .build()?;
+    let uploads = OpenAiUploads::new(ServiceBinding::builder(profile).build()?)?;
+    let session = uploads.create("a.bin", &mime()?, "user_data", 4).await?;
+    uploads.add_part(&session, b"data".to_vec()).await?;
+    let requests = server.recorded();
+    assert_eq!(requests[0].path(), "/tenant/v3/uploads");
+    assert_eq!(
+        requests[1].path(),
+        "/tenant/v3/uploads/upload%2Fa%20b/parts"
+    );
     Ok(())
 }
 

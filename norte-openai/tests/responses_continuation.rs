@@ -2,22 +2,25 @@
 
 use futures_util::TryStreamExt;
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, Result, StreamEvent, ToolResultPart,
+    GenerationCapabilities, Message, ModelRef, ModelRequest, Result, StreamEvent, ToolResultPart,
 };
-use norte_http::WireAdapter;
-use norte_openai::{
-    OpenAiResponses, ResponsesContinuation, ResponsesOptions, openai_responses_profile,
-};
+use norte_http::{AuthScheme, GenerationWire, ServiceBinding, VendorProfile};
+use norte_openai::{OpenAiResponses, ResponsesContinuation, ResponsesOptions, presets::responses};
 use norte_testing::files_server::{Answer, Server};
 use serde_json::{Value, json};
 
 fn setup(server: &Server) -> Result<(OpenAiResponses, ModelRef)> {
-    let mut profile = openai_responses_profile("fixture")?;
-    profile.base_url = server.base.parse().map_err(|error| {
-        norte_core::Error::InvalidInput(format!("invalid fixture URL: {error}"))
-    })?;
-    let model = ModelRef::new(profile.provider.clone(), "fixture-model".parse()?);
-    let port = OpenAiResponses::new(model.clone(), profile, Capabilities::default())?;
+    let profile = VendorProfile::builder()
+        .preset(responses()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&server.base)
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "fixture-model".parse()?);
+    let service = ServiceBinding::builder(profile).build()?;
+    let port = OpenAiResponses::new(
+        service.bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     Ok((port, model))
 }
 
@@ -200,10 +203,18 @@ async fn accumulated_reasoning_and_tool_identifiers_survive_replay() -> Result<(
     assert_eq!(replay["input"][3]["call_id"], "call_original");
 
     let foreign = ModelRef::new("different-deployment".parse()?, model.model.clone());
-    let mut foreign_profile = port.profile().clone();
-    foreign_profile.provider = foreign.provider.clone();
-    let foreign_port =
-        OpenAiResponses::new(foreign.clone(), foreign_profile, Capabilities::default())?;
+    let foreign_profile = port
+        .profile()
+        .clone()
+        .into_builder()
+        .provider(foreign.provider.clone())
+        .build()?;
+    let foreign_port = OpenAiResponses::new(
+        ServiceBinding::builder(foreign_profile)
+            .build()?
+            .bind_reference(foreign.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     assert!(
         foreign_port
             .request_body(&ModelRequest::new(foreign, vec![assistant.clone()]))

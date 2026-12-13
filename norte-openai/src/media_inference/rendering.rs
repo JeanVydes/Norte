@@ -30,7 +30,7 @@ impl OpenAiMediaInference {
     pub(super) fn rendering(&self, options: ImageRendering) -> Result<Rendering> {
         if options.seed.is_some() {
             return Err(Error::Capability {
-                model: self.model.clone(),
+                model: self.binding.reference().clone(),
                 feature: "native image seed".into(),
             });
         }

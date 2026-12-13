@@ -2,31 +2,33 @@
 
 use norte_anthropic::{AnthropicMessages, WIRE_MESSAGES};
 use norte_core::{
-    Capabilities, Error, GenerationSupport, Message, ModelRef, ModelRequest, ParameterSupport,
-    StructuredOutputMode, SupportedParam,
+    Error, GenerationCapabilities, GenerationSupport, Message, ModelRef, ModelRequest,
+    ParameterSupport, StructuredOutputMode, SupportedParam,
 };
-use norte_http::{Quirk, VendorProfile, WireAdapter};
+use norte_http::{GenerationWire, Quirk, ServiceBinding, VendorProfile};
 
-fn adapter(capabilities: Capabilities) -> norte_core::Result<(AnthropicMessages, ModelRef)> {
+fn adapter(
+    capabilities: GenerationCapabilities,
+) -> norte_core::Result<(AnthropicMessages, ModelRef)> {
     let model = ModelRef::new("example".parse()?, "model".parse()?);
-    let profile = VendorProfile::new(
-        model.provider.clone(),
-        WIRE_MESSAGES.parse()?,
-        "https://example.invalid",
-    )?
-    .with_quirk(Quirk::NoPromptCacheBreakpoints);
-    Ok((
-        <AnthropicMessages as WireAdapter>::new(model.clone(), profile, capabilities)?,
-        model,
-    ))
+    let profile = VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire(WIRE_MESSAGES)
+        .base_url("https://example.invalid")
+        .quirk(Quirk::NoPromptCacheBreakpoints)
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model.clone())?;
+    Ok((AnthropicMessages::new(binding, capabilities)?, model))
 }
 
 #[test]
 fn complete_declarations_reject_unsupported_parameters_before_encoding() {
-    let generation = GenerationSupport {
-        supported: [SupportedParam::TopP].into(),
-        complete: true,
-    };
+    let generation = GenerationSupport::builder()
+        .supported(SupportedParam::TopP)
+        .complete(true)
+        .build();
     assert_eq!(
         generation.support(SupportedParam::TopP),
         ParameterSupport::Supported
@@ -35,8 +37,13 @@ fn complete_declarations_reject_unsupported_parameters_before_encoding() {
         generation.support(SupportedParam::Seed),
         ParameterSupport::Unsupported
     );
-    let (adapter, model) =
-        adapter(Capabilities::builder().generation(generation).build()).expect("adapter");
+    let (adapter, model) = adapter(
+        GenerationCapabilities::builder()
+            .generation(generation)
+            .build()
+            .expect("valid generation capabilities"),
+    )
+    .expect("adapter");
     let mut request = ModelRequest::new(model, vec![Message::user("hello")]);
     request.params.temperature = Some(0.5);
     assert!(
@@ -46,12 +53,17 @@ fn complete_declarations_reject_unsupported_parameters_before_encoding() {
 
 #[test]
 fn model_support_does_not_make_an_unmapped_wire_parameter_sendable() {
-    let generation = GenerationSupport {
-        supported: [SupportedParam::Seed].into(),
-        complete: true,
-    };
-    let (adapter, model) =
-        adapter(Capabilities::builder().generation(generation).build()).expect("adapter");
+    let generation = GenerationSupport::builder()
+        .supported(SupportedParam::Seed)
+        .complete(true)
+        .build();
+    let (adapter, model) = adapter(
+        GenerationCapabilities::builder()
+            .generation(generation)
+            .build()
+            .expect("valid generation capabilities"),
+    )
+    .expect("adapter");
     let mut request = ModelRequest::new(model, vec![Message::user("hello")]);
     request.params.seed = Some(42);
     assert!(
@@ -60,12 +72,22 @@ fn model_support_does_not_make_an_unmapped_wire_parameter_sendable() {
 }
 
 #[test]
-fn partial_declarations_keep_unknown_sampling_and_quirks_omit_automatic_markers() {
-    let caps = Capabilities::builder()
+fn partial_declarations_preserve_unknown_support_and_quirks_omit_automatic_markers() {
+    let caps = GenerationCapabilities::builder()
+        .generation(
+            GenerationSupport::builder()
+                .supported(SupportedParam::Temperature)
+                .build(),
+        )
         .structured_output(StructuredOutputMode::JsonSchema)
-        .build();
+        .build()
+        .expect("valid generation capabilities");
     assert_eq!(
-        caps.generation.support(SupportedParam::Temperature),
+        caps.generation().support(SupportedParam::Temperature),
+        ParameterSupport::Supported
+    );
+    assert_eq!(
+        caps.generation().support(SupportedParam::Seed),
         ParameterSupport::Unknown
     );
     let (adapter, model) = adapter(caps).expect("adapter");

@@ -13,34 +13,35 @@
 use std::error::Error;
 
 use futures_util::StreamExt;
-use norte::http::{AuthScheme, VendorProfile, WireAdapter as _};
+use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiChat, WIRE_CHAT};
 use norte::{
-    Capabilities, Message, Modality, Model, ModelRequest, Role, StreamAccumulator, StreamEvent,
+    GenerationCapabilities, Message, Modality, Model, ModelRequest, Role, StreamAccumulator, StreamEvent,
     StreamLimits, StreamingGranularity,
 };
 
-/// The endpoint, model and key this recipe talks to, spelled out so the file
-/// can be copied and run without setting anything in the environment. A real
-/// host reads them from its own configuration; a placeholder key is what a
-/// recipe can ship, and the provider answers it with an authentication error.
+/// The endpoint and model are examples; the credential comes from the host environment.
 const MODEL: &str = "openai/gpt-6.2-sol";
 const ENDPOINT: &str = "https://openrouter.ai/api/v1";
-const API_KEY: &str = "sk-or-REPLACE_ME";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let profile = VendorProfile::new("openrouter".parse()?, WIRE_CHAT.parse()?, ENDPOINT)?
-        .with_endpoints(norte::openai::presets::openai_chat_preset()?.endpoints())
-        .with_auth(AuthScheme::bearer(API_KEY));
+    let profile = VendorProfile::builder()
+        .provider("openrouter")
+        .wire(WIRE_CHAT)
+        .base_url(ENDPOINT)
+        .endpoint(Endpoint::Inference, "chat/completions")
+        .auth(AuthScheme::bearer(std::env::var("OPENROUTER_API_KEY")?))
+        .build()?;
     let model = OpenAiChat::new(
-        format!("openrouter/{MODEL}").parse()?,
-        profile,
-        Capabilities::builder()
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(MODEL)?,
+        GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
             .streaming(StreamingGranularity::Delta)
-            .build(),
+            .build()?,
     )?;
 
     let mut history = vec![Message::system("Answer in one sentence.")];

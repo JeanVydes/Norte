@@ -6,7 +6,7 @@
 //! mappings in [`content`], [`reasoning`] and [`tools`].
 
 use norte_core::{
-    CallId, Capabilities, Error, MediaKind, MediaPart, MediaSource, Message, ModelRef,
+    CallId, Error, GenerationCapabilities, MediaKind, MediaPart, MediaSource, Message, ModelRef,
     ModelRequest, Part, ReasoningEffort, ReasoningRequest, Result, Role, ToolKind, ToolResultPart,
     ToolSpec, splice_vendor_extensions,
 };
@@ -65,7 +65,7 @@ const MIN_THINKING_BUDGET: u32 = 1024;
 pub(crate) fn build(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
 ) -> Result<Value> {
     build_body(model, continuity, capabilities, request, true)
@@ -81,7 +81,7 @@ pub(crate) fn build(
 pub(crate) fn build_count(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
 ) -> Result<Value> {
     build_body(model, continuity, capabilities, request, false)
@@ -106,7 +106,7 @@ pub(crate) enum Prepared {
 pub(crate) fn prepare(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
     quirks: &Quirks,
     mode: Mode,
@@ -162,7 +162,7 @@ pub(crate) fn prepare(
 fn build_body(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
     stream: bool,
 ) -> Result<Value> {
@@ -179,7 +179,7 @@ fn build_body(
 fn build_typed(
     model: &ModelRef,
     continuity: &AnthropicContinuity,
-    capabilities: &Capabilities,
+    capabilities: &GenerationCapabilities,
     request: &ModelRequest,
     mode: Mode,
     boundaries: &[u32],

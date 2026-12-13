@@ -148,9 +148,7 @@ pub fn validate(cmd: &Cmd, max: usize) -> Result<()> {
         Cmd::Text(t) if t.is_empty() || t.len() > max => {
             return Err(Error::InvalidInput("invalid realtime text size".into()));
         }
-        Cmd::Audio { pcm, rate }
-            if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > max || *rate == 0 =>
-        {
+        Cmd::Audio { pcm, .. } if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > max => {
             return Err(Error::InvalidInput("invalid PCM16 audio chunk".into()));
         }
         Cmd::ToolResult { call_id, .. } if !replyable(call_id) => {

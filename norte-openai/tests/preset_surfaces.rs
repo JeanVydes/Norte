@@ -1,17 +1,16 @@
 //! Public surface metadata stays independent of model selection and profile overrides.
-use norte_core::{Capabilities, Model, ModelRef, Result, operation::InferenceOperation as Op};
+use norte_core::{
+    GenerationCapabilities, Model, ModelRef, Result, operation::InferenceOperation as Op,
+};
 use norte_http::{
-    AuthScheme, Endpoint, Quirk, WireAdapter,
+    AuthScheme, Endpoint, Quirk, ServiceBinding, VendorProfile,
     vendor::{PresetRoute, WirePreset},
 };
-use norte_openai::{
-    OpenAiChat, WIRE_CHAT, WIRE_RESPONSES,
-    presets::{openai_presets, openai_responses_profile, openrouter_preset},
-};
+use norte_openai::{OpenAiChat, WIRE_CHAT, WIRE_RESPONSES, presets};
 
 #[test]
 fn two_surfaces_offer_generation_without_confusing_routes_with_model_capabilities() -> Result<()> {
-    let surfaces = openai_presets()?;
+    let surfaces = presets::all()?;
     let generation: Vec<_> = surfaces
         .iter()
         .filter(|s| {
@@ -26,22 +25,37 @@ fn two_surfaces_offer_generation_without_confusing_routes_with_model_capabilitie
         .iter()
         .find(|s| s.wire().as_str() == WIRE_RESPONSES)
         .expect("Responses");
-    let profile = responses.profile(AuthScheme::None);
+    let profile = VendorProfile::builder()
+        .preset(responses.clone())
+        .allow_unlisted_auth()
+        .auth(AuthScheme::None)
+        .build()?;
     let model: ModelRef = "openai/host-supplied".parse()?;
     assert_eq!(
         profile.endpoint_for(&model, Endpoint::CountTokens)?,
         "responses/input_tokens"
     );
     assert!(profile.endpoint_for(&model, Endpoint::BatchJobs).is_err());
-    let named = openai_responses_profile("fixture")?;
-    assert_eq!(named.endpoints, profile.endpoints);
+    assert_eq!(
+        presets::responses()?.endpoints(),
+        profile.endpoints().clone()
+    );
     assert_eq!(
         responses.authentication(),
         &[norte_http::AuthRequirement::Bearer]
     );
-    let batch = norte_openai::presets::openai_batch_preset()?.profile_with_key("fixture")?;
+    let batch = VendorProfile::builder()
+        .preset(presets::batch()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .build()?;
     assert_eq!(batch.collection_route(Endpoint::BatchJobs)?, "batches");
-    let router = openrouter_preset()?;
+    let files = VendorProfile::builder()
+        .preset(presets::files()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .build()?;
+    assert_eq!(files.collection_route(Endpoint::Files)?, "files");
+    assert_eq!(files.collection_route(Endpoint::Uploads)?, "uploads");
+    let router = presets::openrouter_chat()?;
     assert_eq!(router.wire().as_str(), WIRE_CHAT);
     assert!(
         !router
@@ -67,19 +81,30 @@ fn a_custom_deployment_reuses_chat_with_its_own_route_and_quirk() -> Result<()> 
     )?
     .with_quirk(Quirk::NoStreamUsage);
     let model: ModelRef = "fixture-host/user-choice".parse()?;
-    let profile = custom.profile(AuthScheme::None);
+    let profile = VendorProfile::builder()
+        .preset(custom.clone())
+        .auth(AuthScheme::None)
+        .build()?;
     assert!(custom.quirks().contains(&Quirk::NoStreamUsage));
     assert_eq!(
         profile.endpoint_for(&model, Endpoint::Inference)?,
         "gateway/chat"
     );
-    let profile = profile.with_endpoint(Endpoint::Inference, "other/chat");
+    let profile = profile
+        .into_builder()
+        .endpoint(Endpoint::Inference, "other/chat")
+        .build()?;
     assert_eq!(
         profile.endpoint_for(&model, Endpoint::Inference)?,
         "other/chat"
     );
     assert_eq!(custom.routes()[0].path, "gateway/chat");
-    let adapter = OpenAiChat::new(model.clone(), profile, Capabilities::default())?;
+    let adapter = OpenAiChat::new(
+        ServiceBinding::builder(profile)
+            .build()?
+            .bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     assert_eq!(adapter.reference(), &model);
     Ok(())
 }

@@ -4,36 +4,28 @@ use norte_core::speech::{
     SpeechEncoding, SpeechRecognizer, SpeechRequest, SpeechSynthesizer, TranscriptionRequest,
 };
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result};
-use norte_http::HttpClient;
-use norte_openai::{media_inference::OpenAiMediaInference, presets::openai_media_preset};
+use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
+use norte_openai::{media_inference::OpenAiMediaInference, presets::media};
 use norte_testing::files_server::{Answer, Server};
 use std::{num::NonZeroU32, sync::Arc};
 
 fn setup(server: &Server) -> Result<(OpenAiMediaInference, ModelRef)> {
-    let mut profile = openai_media_preset()?.profile_with_key("fixture")?;
-    profile.base_url = server
-        .base
-        .parse()
-        .map_err(|_| Error::InvalidInput("invalid fixture origin".into()))?;
-    let model = ModelRef::new(profile.provider.clone(), "fixture-model".parse()?);
+    let profile = VendorProfile::builder()
+        .preset(media()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&server.base)
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_model("fixture-model")?;
+    let model = binding.reference().clone();
     Ok((
-        OpenAiMediaInference::new(
-            model.clone(),
-            profile,
-            Arc::new(HttpClient::new()?),
-            Some("team".into()),
-        )?,
+        OpenAiMediaInference::new(binding, Some("team".into()))?,
         model,
     ))
 }
 fn prompt(model: ModelRef) -> ImagePrompt {
-    ImagePrompt {
-        model,
-        prompt: "a blue square".into(),
-        count: NonZeroU32::MIN,
-        rendering: norte_core::image_inference::ImageRendering::default(),
-        size: None,
-    }
+    ImagePrompt::new(model, "a blue square")
 }
 fn image() -> Result<MediaPart> {
     Ok(MediaPart::new(
@@ -43,13 +35,7 @@ fn image() -> Result<MediaPart> {
     ))
 }
 fn speech(model: ModelRef) -> SpeechRequest {
-    SpeechRequest {
-        model,
-        text: "hello".into(),
-        voice: "fixture".into(),
-        format: SpeechEncoding::Wav,
-        instructions: None,
-    }
+    SpeechRequest::new(model, "hello", "fixture", SpeechEncoding::Wav)
 }
 
 #[tokio::test]
@@ -65,15 +51,14 @@ async fn image_routes_encode_generation_and_masked_reference_edit_differently() 
     assert_eq!(got.usage.expect("reported").input_tokens, Some(0));
     assert_eq!(got.images[0].revised_prompt.as_deref(), Some("revised"));
     let edited = adapter
-        .edit_image(ImageEdit {
-            instructions: prompt(model.clone()),
-            image: image()?,
-            references: vec![image()?],
-            mask: Some(norte_core::image_inference::ImageMask {
-                media: image()?,
-                mode: norte_core::image_inference::MaskMode::Transparent,
-            }),
-        })
+        .edit_image(
+            ImageEdit::new(prompt(model.clone()), image()?)
+                .with_references([image()?])
+                .with_mask(norte_core::image_inference::ImageMask {
+                    media: image()?,
+                    mode: norte_core::image_inference::MaskMode::Transparent,
+                }),
+        )
         .await?;
     assert_eq!(
         edited.images[0].media.source,
@@ -104,15 +89,14 @@ async fn audio_sends_native_fields_and_never_interprets_errors_as_sound() -> Res
     ]);
     let (adapter, model) = setup(&server)?;
     let input = |source| -> Result<_> {
-        Ok(TranscriptionRequest {
-            model: model.clone(),
-            audio: MediaPart::new(MediaKind::Audio, source, MimeType::new("audio/wav")?),
-            task: norte_core::speech::RecognitionTask::Transcribe {
-                language: Some("es".into()),
-                timing: norte_core::speech::TranscriptTiming::None,
-            },
-            prompt: None,
-        })
+        Ok(TranscriptionRequest::new(
+            model.clone(),
+            MediaPart::new(MediaKind::Audio, source, MimeType::new("audio/wav")?),
+        )
+        .with_task(norte_core::speech::RecognitionTask::Transcribe {
+            language: Some("es".into()),
+            timing: norte_core::speech::TranscriptTiming::None,
+        }))
     };
     assert!(matches!(
         adapter
@@ -156,9 +140,9 @@ async fn json_edit_preserves_file_scope_and_passes_provider_urls_without_downloa
     let (api, model) = setup(&server)?;
     let request = |scope| -> Result<ImageEdit> {
         let reference = ProviderFileRef::new(model.provider.clone(), "file-1").with_scope(scope);
-        Ok(ImageEdit {
-            instructions: prompt(model.clone()),
-            image: MediaPart::new(
+        Ok(ImageEdit::new(
+            prompt(model.clone()),
+            MediaPart::new(
                 MediaKind::Image,
                 MediaSource::ProviderFile(MediaFile {
                     reference,
@@ -167,13 +151,12 @@ async fn json_edit_preserves_file_scope_and_passes_provider_urls_without_downloa
                 }),
                 MimeType::new("image/png")?,
             ),
-            references: vec![MediaPart::new(
-                MediaKind::Image,
-                MediaSource::Url("https://example.invalid/source.png".into()),
-                MimeType::new("image/png")?,
-            )],
-            mask: None,
-        })
+        )
+        .with_references([MediaPart::new(
+            MediaKind::Image,
+            MediaSource::Url("https://example.invalid/source.png".into()),
+            MimeType::new("image/png")?,
+        )]))
     };
     assert!(matches!(
         api.edit_image(request("other")?).await,
@@ -226,14 +209,16 @@ async fn abandoning_audio_drops_the_pending_response_body_without_background_rea
         }
     }
     let dropped = Arc::new(AtomicBool::new(false));
-    let profile = openai_media_preset()?.profile_with_key("fixture")?;
-    let model = ModelRef::new(profile.provider.clone(), "fixture".parse()?);
-    let api = OpenAiMediaInference::new(
-        model.clone(),
-        profile,
-        Arc::new(PendingAudio(dropped.clone())),
-        None,
-    )?;
+    let profile = VendorProfile::builder()
+        .preset(media()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .transport(Arc::new(PendingAudio(dropped.clone())))
+        .build()?
+        .bind_model("fixture")?;
+    let model = binding.reference().clone();
+    let api = OpenAiMediaInference::new(binding, None)?;
     let mut oversized = prompt(model.clone());
     oversized.count = NonZeroU32::new(11).expect("nonzero");
     assert!(matches!(

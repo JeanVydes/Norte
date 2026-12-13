@@ -12,18 +12,17 @@
     feature = "wasi-http"
 ))]
 
-use norte_core::{ProviderId, WireFamily};
 use norte_http::port::{Body, HttpMethod, HttpRequest};
-use norte_http::{Endpoint, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, VendorProfile};
 
 fn profile() -> VendorProfile {
-    VendorProfile::new(
-        ProviderId::new("acme").expect("provider"),
-        WireFamily::new("acme.wire").expect("wire"),
-        "https://api.example.com:8443/v1",
-    )
-    .expect("profile")
-    .with_endpoint(Endpoint::Inference, "events")
+    VendorProfile::builder()
+        .provider("acme")
+        .wire("acme.wire")
+        .base_url("https://api.example.com:8443/v1")
+        .endpoint(Endpoint::Inference, "events")
+        .build()
+        .expect("profile")
 }
 
 #[test]
@@ -63,7 +62,11 @@ fn a_wasi_request_preserves_each_supported_http_method() {
 
 #[test]
 fn a_wasi_request_preserves_synthetic_bearer_auth_as_a_header() {
-    let profile = profile().with_auth(norte_http::AuthScheme::bearer("synthetic-token"));
+    let profile = profile()
+        .into_builder()
+        .auth(AuthScheme::bearer("synthetic-token"))
+        .build()
+        .expect("authenticated profile");
     let request =
         HttpRequest::post_json(&profile, "events", &serde_json::json!({})).expect("request");
     let prepared = norte_http::prepared::Prepared::new(request).expect("prepared request");

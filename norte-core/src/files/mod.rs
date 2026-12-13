@@ -7,8 +7,8 @@
 //! artifact. The port therefore speaks about files, not about media, and
 //! [`crate::media_adapter::MediaAdapter`] is one consumer of it.
 //!
-//! References identify remote objects; metadata describes them. Capabilities
-//! describe supported operations, and the provider port performs listing and
+//! References identify remote objects; metadata describes them. FileCapabilities
+//! describe supported file operations, and the provider port performs listing and
 //! byte transfers. See [`crate::files::ProviderFiles`].
 
 pub mod capability;
@@ -22,7 +22,7 @@ pub use sized_stream::SizedFileStream;
 
 mod parts;
 
-pub use capability::{FileCapabilities, FileOperation, UploadMode};
+pub use capability::{FileCapabilities, FileCapabilitiesBuilder, FileOperation, UploadMode};
 pub use listing::{FileCursor, FileListRequest, FilePage};
 pub use metadata::{
     ChecksumAlgorithm, FileChecksum, FileMetadata, FileOrigin, FileState, reported_digest,
@@ -80,9 +80,11 @@ mod tests {
 
     #[test]
     fn capabilities_are_checked_before_a_call() {
-        let capabilities = FileCapabilities::new()
-            .with_operation(FileOperation::Upload)
-            .with_upload_mode(UploadMode::SingleRequest);
+        let capabilities = FileCapabilities::builder()
+            .operation(FileOperation::Upload)
+            .upload_mode(UploadMode::SingleRequest)
+            .build()
+            .expect("consistent upload capability");
         assert!(
             capabilities
                 .check(FileOperation::Upload, &provider())
@@ -92,6 +94,64 @@ mod tests {
             .check(FileOperation::List, &provider())
             .expect_err("not declared");
         assert!(matches!(error, crate::Error::Unsupported { .. }));
+    }
+
+    #[test]
+    fn file_capability_builder_and_deserializer_share_validation() {
+        for capabilities in [
+            FileCapabilities::builder()
+                .operation(FileOperation::Upload)
+                .upload_mode(UploadMode::SingleRequest)
+                .max_file_bytes(0)
+                .build(),
+            FileCapabilities::builder()
+                .operation(FileOperation::Upload)
+                .upload_mode(UploadMode::SingleRequest)
+                .max_file_bytes(10)
+                .max_single_upload_bytes(11)
+                .build(),
+            FileCapabilities::builder()
+                .operation(FileOperation::Upload)
+                .max_file_bytes(10)
+                .build(),
+            FileCapabilities::builder()
+                .operation(FileOperation::Register)
+                .upload_mode(UploadMode::SingleRequest)
+                .build(),
+        ] {
+            assert!(matches!(capabilities, Err(crate::Error::InvalidInput(_))));
+        }
+
+        for value in [
+            serde_json::json!({"max_file_bytes": 0}),
+            serde_json::json!({"operations": ["upload"]}),
+            serde_json::json!({"upload_modes": ["single_request"]}),
+            serde_json::json!({"operations": ["register"]}),
+            serde_json::json!({"supports_external_registration": true}),
+            serde_json::json!({
+                "operations": ["upload"],
+                "upload_modes": ["single_request"],
+                "max_file_bytes": 10,
+                "max_single_upload_bytes": 11
+            }),
+        ] {
+            assert!(serde_json::from_value::<FileCapabilities>(value).is_err());
+        }
+
+        let capabilities = FileCapabilities::builder()
+            .operation(FileOperation::Upload)
+            .upload_mode(UploadMode::SingleRequest)
+            .max_file_bytes(10)
+            .max_single_upload_bytes(10)
+            .external_registration()
+            .build()
+            .expect("consistent file contract");
+        assert!(capabilities.supports(FileOperation::Register));
+        assert!(capabilities.supports_external_registration());
+        let encoded = serde_json::to_value(&capabilities).expect("serialized descriptor");
+        let decoded: FileCapabilities =
+            serde_json::from_value(encoded).expect("validated descriptor");
+        assert_eq!(decoded, capabilities);
     }
 
     #[test]

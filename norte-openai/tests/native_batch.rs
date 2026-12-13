@@ -1,19 +1,18 @@
 //! Recorded native batch and input-count contracts: no provider credentials or traffic.
 use norte_core::batch::BatchControl as _;
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, ProviderFileRef, Result,
+    GenerationCapabilities, Message, ModelRef, ModelRequest, ProviderFileRef, Result,
     batch::{ItemOutcome, NativeBatch},
     operation::{InferenceOperation, JobPhase, JobRef},
     token_count::TokenCounter,
 };
-use norte_http::{HttpClient, WireAdapter};
+use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
 use norte_openai::{
     batch::{BatchEndpoint, BatchInput, OpenAiBatch, decode_results},
-    presets::{openai_batch_preset, openai_responses_profile},
+    presets,
     responses::OpenAiResponses,
 };
 use norte_testing::files_server::{Answer, Server};
-use std::sync::Arc;
 
 #[derive(serde::Deserialize)]
 struct Response {
@@ -31,11 +30,17 @@ async fn file_batch_uses_scoped_files_and_correlated_results() -> Result<()> {
         Answer::json(raw),
         Answer::json(r#"{"id":"batch_1","status":"cancelling"}"#),
     ]);
-    let mut profile = openai_batch_preset()?.profile_with_key("fixture")?;
-    profile = profile.with_endpoint(norte_http::Endpoint::BatchJobs, "custom/jobs");
-    profile.base_url = server.base.parse().expect("loopback");
-    let provider = profile.provider.clone();
-    let port = OpenAiBatch::new(profile, Arc::new(HttpClient::new()?), Some("scope".into()));
+    let profile = VendorProfile::builder()
+        .preset(presets::batch()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&server.base)
+        .endpoint(norte_http::Endpoint::BatchJobs, "custom/jobs")
+        .build()?;
+    let provider = profile.provider().clone();
+    let port = OpenAiBatch::new(
+        ServiceBinding::builder(profile).build()?,
+        Some("scope".into()),
+    );
     let file = ProviderFileRef::new(provider.clone(), "file-in");
     assert!(
         port.submit(BatchInput {
@@ -95,10 +100,17 @@ async fn input_count_is_native_and_zero_is_not_missing() -> Result<()> {
         Answer::json(r#"{"input_tokens":0}"#),
         Answer::json("{}"),
     ]);
-    let mut profile = openai_responses_profile("fixture")?;
-    profile.base_url = server.base.parse().expect("loopback");
-    let model = ModelRef::new(profile.provider.clone(), "test".parse()?);
-    let port = OpenAiResponses::new(model.clone(), profile, Capabilities::default())?;
+    let profile = VendorProfile::builder()
+        .preset(presets::responses()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&server.base)
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "test".parse()?);
+    let service = ServiceBinding::builder(profile).build()?;
+    let port = OpenAiResponses::new(
+        service.bind_reference(model.clone())?,
+        GenerationCapabilities::default(),
+    )?;
     let req = ModelRequest::new(
         model,
         vec![Message::system("rules"), Message::user("hello")],

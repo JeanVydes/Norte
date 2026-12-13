@@ -103,28 +103,39 @@ fn build(
 
 #[cfg(test)]
 mod tests {
-    use norte_core::{Capabilities, Message, Modality, Model, ReasoningRequest};
-    use norte_http::WireAdapter;
+    use norte_core::{GenerationCapabilities, Message, Modality, Model, ReasoningRequest};
+    use norte_http::{
+        AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, GenerationWire, ServiceBinding,
+        VendorProfile,
+    };
 
     use super::*;
     use crate::converse::BedrockConverse;
-    use crate::presets::{bedrock_converse, bedrock_converse_profile};
+    use crate::presets;
 
     fn adapter() -> BedrockConverse {
-        let profile = bedrock_converse_profile(
-            "us-east-1",
-            norte_http::AwsCredentials::new("AKIDEXAMPLE", "secret"),
-        )
-        .expect("profile");
-        bedrock_converse("anthropic.claude-sonnet-4-5-v1:0", &profile, capabilities())
-            .expect("adapter")
+        let profile = VendorProfile::builder()
+            .preset(presets::converse("us-east-1").expect("preset"))
+            .auth(AuthScheme::AwsSigV4(AwsSigV4::new(
+                AwsCredentials::new("AKIDEXAMPLE", "secret"),
+                AwsSigningConfig::new("us-east-1", "bedrock"),
+            )))
+            .build()
+            .expect("profile");
+        let binding = ServiceBinding::builder(profile)
+            .build()
+            .expect("service")
+            .bind_model("anthropic.claude-sonnet-4-5-v1:0")
+            .expect("model binding");
+        BedrockConverse::new(binding, capabilities()).expect("adapter")
     }
 
-    fn capabilities() -> Capabilities {
-        Capabilities::builder()
+    fn capabilities() -> GenerationCapabilities {
+        GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
             .build()
+            .expect("valid test capabilities")
     }
 
     fn body(request: &ModelRequest) -> Value {
@@ -224,7 +235,7 @@ mod tests {
         let adapter = adapter();
         let mut request = ModelRequest::new(adapter.reference().clone(), vec![Message::user("x")]);
         request.params.seed = Some(7);
-        let error = <BedrockConverse as WireAdapter>::request_body_with_quirks(
+        let error = <BedrockConverse as GenerationWire>::request_body_with_quirks(
             &adapter,
             &request,
             &Quirks::new(),

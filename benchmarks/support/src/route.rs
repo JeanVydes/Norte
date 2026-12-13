@@ -3,8 +3,8 @@
 use std::error::Error;
 use std::time::Duration;
 
-use norte_core::{Capabilities, ModelId, ModelRef, ProviderId, TurnOptions, WireFamily};
-use norte_http::{AuthScheme, VendorProfile, WireAdapter as _};
+use norte_core::{GenerationCapabilities, ModelId, ProviderId, TurnOptions, WireFamily};
+use norte_http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte_openai::{OpenAiChat, WIRE_CHAT};
 use serde::Serialize;
 
@@ -66,21 +66,21 @@ impl Route {
     ///
     /// Returns an error when the key is missing, the endpoint is not a valid
     /// `URL`, or the model id is empty.
-    pub fn openai(&self, capabilities: Capabilities) -> Result<OpenAiChat, Box<dyn Error>> {
+    pub fn openai(&self, capabilities: GenerationCapabilities) -> Result<OpenAiChat, Box<dyn Error>> {
         let provider = ProviderId::new("openrouter")?;
         let key = std::env::var(&self.key_env)
             .map_err(|_| format!("set {}, the key for {}", self.key_env, self.endpoint))?;
-        let profile = VendorProfile::new(
-            provider.clone(),
-            WireFamily::new(WIRE_CHAT)?,
-            &self.endpoint,
-        )?
-        .with_auth(AuthScheme::bearer(key));
-        Ok(OpenAiChat::new(
-            ModelRef::new(provider, ModelId::new(&self.model)?),
-            profile,
-            capabilities,
-        )?)
+        let profile = VendorProfile::builder()
+            .provider(provider)
+            .wire(WireFamily::new(WIRE_CHAT)?)
+            .base_url(&self.endpoint)
+            .endpoint(Endpoint::Inference, "chat/completions")
+            .auth(AuthScheme::bearer(key))
+            .build()?;
+        let binding = ServiceBinding::builder(profile)
+            .build()?
+            .bind_model(ModelId::new(&self.model)?)?;
+        Ok(OpenAiChat::new(binding, capabilities)?)
     }
 
     /// The turn options a benchmark starts from: an output ceiling and an

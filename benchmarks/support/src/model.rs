@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use norte_core::{
-    Capabilities, ContinuityAdapter, Digest, Model, ModelRef, ModelRequest, ModelStream,
+    GenerationCapabilities, ContinuityAdapter, Digest, Model, ModelRef, ModelRequest, ModelStream,
 };
 use norte_openai::OpenAiChat;
 use serde::Serialize;
@@ -71,7 +71,7 @@ impl Model for RecordingOpenAi {
         self.inner.reference()
     }
 
-    fn capabilities(&self) -> &Capabilities {
+    fn capabilities(&self) -> &GenerationCapabilities {
         self.inner.capabilities()
     }
 
@@ -83,7 +83,7 @@ impl Model for RecordingOpenAi {
         if !self.pause.is_zero() {
             tokio::time::sleep(self.pause).await;
         }
-        let body = norte_http::WireAdapter::request_body(&self.inner, &request)?;
+        let body = norte_http::GenerationWire::request_body(&self.inner, &request)?;
         {
             let mut captured = self
                 .captured

@@ -47,12 +47,12 @@ impl HttpTransport for Recorded {
 }
 
 fn profile() -> Result<VendorProfile> {
-    Ok(VendorProfile::new(
-        ProviderId::new("acme")?,
-        WireFamily::new("acme.wire")?,
-        "https://api.example.com/v1",
-    )?
-    .with_endpoint(Endpoint::Models, "models"))
+    VendorProfile::builder()
+        .provider(ProviderId::new("acme")?)
+        .wire(WireFamily::new("acme.wire")?)
+        .base_url("https://api.example.com/v1")
+        .endpoint(Endpoint::Models, "models")
+        .build()
 }
 
 #[tokio::test]
@@ -99,12 +99,12 @@ async fn a_cursor_is_appended_as_a_query_parameter() {
 
 #[tokio::test]
 async fn a_profile_without_a_models_endpoint_is_a_typed_error() {
-    let bare = VendorProfile::new(
-        ProviderId::new("acme").expect("provider"),
-        WireFamily::new("acme.wire").expect("wire"),
-        "https://api.example.com/v1",
-    )
-    .expect("profile");
+    let bare = VendorProfile::builder()
+        .provider(ProviderId::new("acme").expect("provider"))
+        .wire(WireFamily::new("acme.wire").expect("wire"))
+        .base_url("https://api.example.com/v1")
+        .build()
+        .expect("profile");
     let transport = Recorded {
         answer: "{}",
         seen: Mutex::new(Vec::new()),

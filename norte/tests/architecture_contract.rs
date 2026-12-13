@@ -3,13 +3,13 @@
 #![cfg(all(feature = "http", feature = "testing", not(target_family = "wasm")))]
 
 use norte::http::ported::ranking::{HttpReranker, RankExchange, RankingProtocol};
-use norte::http::{Endpoint, HttpClient, VendorProfile};
+use norte::http::{Endpoint, HttpClient, ServiceBinding, VendorProfile};
 use norte::rerank::{
     RankDocument, RankInput, RankLimits, RerankRequest, RerankResponse, Reranker, correlate,
 };
 use norte::testing::files_server::{Answer, Server};
 use norte::{Error, ModelRef, Result};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::sync::Arc;
 
 struct HostProtocol;
 
@@ -55,29 +55,27 @@ impl RankingProtocol for HostProtocol {
 async fn custom_profile_and_wire_need_no_vendor_or_protocol_registration() -> Result<()> {
     let origin = Server::start(vec![Answer::json("[[0,5.0]]")]);
     let model: ModelRef = "arbitrary-tenant/arbitrary-model".parse()?;
-    let profile = VendorProfile::new(model.provider.clone(), "host.format".parse()?, &origin.base)?
-        .with_endpoint(Endpoint::Rerank, "tenant/relevance");
+    let profile = VendorProfile::builder()
+        .provider(model.provider.clone())
+        .wire("host.format")
+        .base_url(&origin.base)
+        .endpoint(Endpoint::Rerank, "tenant/relevance")
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .transport(Arc::new(HttpClient::new()?))
+        .build()?
+        .bind_reference(model)?;
     let port = HttpReranker::new(
-        model,
-        profile,
+        binding,
         HostProtocol,
-        RankLimits {
-            documents: NonZeroUsize::MIN,
-            input_bytes: NonZeroUsize::new(64).expect("nonzero limit"),
-        },
-        Arc::new(HttpClient::new()?),
+        RankLimits::builder().documents(1).input_bytes(64).build()?,
     )?;
     let caller: &dyn Reranker = &port;
     let ranked = caller
-        .rerank(RerankRequest {
-            query: RankInput::Text("fruit".into()),
-            documents: vec![RankDocument {
-                id: Some("item".into()),
-                content: RankInput::Text("pear".into()),
-            }],
-            top_k: None,
-            truncation: None,
-        })
+        .rerank(RerankRequest::new(
+            RankInput::text("fruit"),
+            vec![RankDocument::new(RankInput::text("pear")).with_id("item")],
+        ))
         .await?;
     let sent = origin.one();
     assert_eq!((sent.method(), sent.path()), ("POST", "/tenant/relevance"));

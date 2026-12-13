@@ -2,7 +2,7 @@
 
 This crate owns the Responses and Chat Completions request/stream formats. Bind the host’s model, capabilities and profile to the appropriate surface; a compatible gateway can share a wire without sharing an identity or an endpoint table.
 
-Responses input counting is a separate native operation. Batches consume uploaded JSONL files and return scoped output/error references; Files and Uploads are explicit operations, not implicit uploads on the generation path. Embeddings, media endpoints and realtime sessions have their own codecs. A Chat Completions profile does not automatically gain Responses-only routes.
+Responses input counting is a separate native operation. Batches consume uploaded JSONL files and return scoped output/error references; Files and Uploads are explicit operations, not implicit uploads on the generation path. Configure `Endpoint::Files` and `Endpoint::Uploads` on the profile used by those adapters. Embeddings, media endpoints and realtime sessions have their own codecs. A Chat Completions profile does not automatically gain Responses-only routes.
 
 To build an input file without sending anything, pass correlated `BatchItem`s to `batch::{chat_manifest, responses_manifest, embeddings_manifest, moderation_manifest}`. Each uses the same bound adapter and native request encoder as the direct call. Streaming fields are omitted; row selectors remain versioned even when the host overrides a direct route. The `_with_limit` variants apply a smaller byte budget to the complete JSONL (including newlines). Embeddings also enforce the native 50,000-input cap across all rows. A host that already has an uploaded file can still submit its `BatchInput` directly. See the [socket parity and limit fixtures](tests/batch_manifest.rs).
 
@@ -10,14 +10,42 @@ To build an input file without sending anything, pass correlated `BatchItem`s to
 
 See [wire adapter conventions](../guide/src/reference/wire-conventions.md) for the boundary between a protocol codec, host configuration and shared transport.
 
-### Inspect configuration before binding credentials
+### Compose a surface
 
-`presets::openai_presets()` lists the configurable native surfaces. Each descriptor pairs a wire identity with its own relative routes, optional inference-operation association and typed quirks. Both Chat and Responses declare generation; only Responses declares Responses input counting. Models/discovery is a route, not a promise about any model. `presets::openrouter_preset()` describes compatible Chat, not every OpenAI-native service.
+Presets are credential-free route descriptors. Select one through
+`VendorProfile::builder()`, supply authentication from host configuration,
+then construct the same service/model binding used by manual profiles:
+the standalone crate example uses `norte-openai`, `norte-core`, and `norte-http`.
 
-Use `surface.profile(auth)` to bind host credentials. Named constructors use
-the same routes and headers as their presets. Batch and Media have their own
-presets. The OpenRouter preset carries public attribution headers. A route
-override does not change the versioned selector inside a Batch JSONL record.
+```rust,no_run
+use std::error::Error;
+
+use norte_core::{GenerationCapabilities, Modality};
+use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
+use norte_openai::{OpenAiResponses, presets};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let capabilities = GenerationCapabilities::builder()
+        .input(Modality::Text)
+        .output(Modality::Text)
+        .build()?;
+    let profile = VendorProfile::builder()
+        .preset(presets::responses()?)
+        .auth(AuthScheme::bearer(std::env::var("OPENAI_API_KEY")?))
+        .build()?;
+    let service = ServiceBinding::builder(profile).build()?;
+    let binding = service.bind_model(std::env::var("OPENAI_MODEL")?)?;
+    let _adapter = OpenAiResponses::new(binding, capabilities)?;
+    Ok(())
+}
+```
+
+Available descriptors are `presets::chat`, `responses`, `embeddings`,
+`batch`, `files`, `media`, `openrouter_chat`, and `all`. The `files`
+descriptor contains both file and multipart-upload routes. The OpenRouter descriptor
+includes public attribution headers. A route override does not change the
+versioned selector inside a Batch JSONL record. A manually configured profile
+uses the same binding and adapter path.
 
 ### Remote Responses continuation
 

@@ -98,8 +98,24 @@ fn a_budget_must_leave_room_under_max_tokens() {
 
 #[test]
 fn a_budget_on_a_model_without_budget_support_is_an_error() {
-    let mut capabilities = test_capabilities();
-    capabilities.reasoning.supports_budget = false;
+    let capabilities = GenerationCapabilities::builder()
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .can_disable(true)
+                .efforts([
+                    ReasoningEffort::Minimal,
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                    ReasoningEffort::XHigh,
+                    ReasoningEffort::Max,
+                ])
+                .build()
+                .expect("valid reasoning support"),
+        )
+        .build()
+        .expect("valid generation capabilities");
     let mut request = ModelRequest::new(model_named("claude-opus-4-7"), vec![Message::user("hi")]);
     request.params.max_output_tokens = Some(8192);
     request.reasoning = ReasoningRequest::Budget(4096);
@@ -113,8 +129,24 @@ fn a_budget_on_a_model_without_budget_support_is_an_error() {
 
 #[test]
 fn a_disabled_request_on_a_non_disableable_model_is_an_error() {
-    let mut capabilities = test_capabilities();
-    capabilities.reasoning.can_disable = false;
+    let capabilities = GenerationCapabilities::builder()
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .efforts([
+                    ReasoningEffort::Minimal,
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                    ReasoningEffort::XHigh,
+                    ReasoningEffort::Max,
+                ])
+                .supports_budget(true)
+                .build()
+                .expect("valid reasoning support"),
+        )
+        .build()
+        .expect("valid generation capabilities");
     let mut request =
         ModelRequest::new(model_named("claude-sonnet-5-5"), vec![Message::user("hi")]);
     request.reasoning = ReasoningRequest::Disabled;

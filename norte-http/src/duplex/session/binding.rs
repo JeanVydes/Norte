@@ -3,7 +3,7 @@ use super::{
     framing::SocketProtocol,
     native::{SessionLimits, connect},
 };
-use crate::VendorProfile;
+use crate::ModelBinding;
 use norte_core::{
     ModelRef, Result,
     realtime::{RealtimeConfig, RealtimeConnector, RealtimeSession},
@@ -14,8 +14,7 @@ use std::sync::Arc;
 /// commercial provider identity; both accept arbitrary host-supplied profiles.
 pub struct SocketConnector {
     wire: Arc<dyn SocketProtocol>,
-    profile: VendorProfile,
-    model: ModelRef,
+    binding: ModelBinding,
     limits: SessionLimits,
 }
 impl SocketConnector {
@@ -23,14 +22,12 @@ impl SocketConnector {
     #[must_use]
     pub fn new(
         wire: impl SocketProtocol + 'static,
-        profile: VendorProfile,
-        model: ModelRef,
+        binding: ModelBinding,
         limits: SessionLimits,
     ) -> Self {
         Self {
             wire: Arc::new(wire),
-            profile,
-            model,
+            binding,
             limits,
         }
     }
@@ -38,13 +35,13 @@ impl SocketConnector {
 #[async_trait::async_trait]
 impl RealtimeConnector for SocketConnector {
     fn model(&self) -> &ModelRef {
-        &self.model
+        self.binding.reference()
     }
     async fn open(&self, config: &RealtimeConfig) -> Result<Box<dyn RealtimeSession>> {
         connect(
             self.wire.clone(),
-            &self.profile,
-            &self.model,
+            self.binding.profile(),
+            self.binding.reference(),
             config,
             self.limits,
         )

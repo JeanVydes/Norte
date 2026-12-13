@@ -1,38 +1,42 @@
 //! Building a capability descriptor field by field.
 
+use norte_types::GenerationSupport;
+
 use super::{
-    CacheMode, Capabilities, Feature, GenerationSupport, Modality, ModalityLimits, Reasoning,
+    CacheMechanism, Feature, GenerationCapabilities, Modality, ModalityLimits, Reasoning,
     StreamingGranularity, StructuredOutputMode, ToolKind,
 };
 
-/// Fluent, fully typed constructor for [`Capabilities`], started by
-/// [`Capabilities::builder`].
+/// Fluent, fully typed constructor for [`GenerationCapabilities`], started by
+/// [`GenerationCapabilities::builder`].
 #[derive(Debug, Default)]
-pub struct CapabilitiesBuilder {
-    capabilities: Capabilities,
+pub struct GenerationCapabilitiesBuilder {
+    capabilities: GenerationCapabilities,
 }
 
-impl CapabilitiesBuilder {
+impl GenerationCapabilitiesBuilder {
     /// Accepts `modality` as an input modality with no extra limits.
     #[must_use]
     pub fn input(mut self, modality: Modality) -> Self {
         self.capabilities
             .modalities
-            .allow_input(modality, ModalityLimits::default());
+            .input
+            .entry(modality)
+            .or_default();
         self
     }
 
     /// Accepts `modality` as an input modality under host-supplied limits.
     #[must_use]
     pub fn input_limits(mut self, modality: Modality, limits: ModalityLimits) -> Self {
-        self.capabilities.modalities.allow_input(modality, limits);
+        self.capabilities.modalities.input.insert(modality, limits);
         self
     }
 
     /// Produces `modality` as an output modality.
     #[must_use]
     pub fn output(mut self, modality: Modality) -> Self {
-        self.capabilities.modalities.allow_output(modality);
+        self.capabilities.modalities.output.insert(modality);
         self
     }
 
@@ -94,8 +98,18 @@ impl CapabilitiesBuilder {
 
     /// Sets the prompt-cache mode.
     #[must_use]
-    pub fn cache(mut self, mode: CacheMode) -> Self {
-        self.capabilities.cache = mode;
+    pub fn cache_mechanism(mut self, mechanism: CacheMechanism) -> Self {
+        self.capabilities.cache.insert(mechanism);
+        self
+    }
+
+    /// Adds each supported prompt-cache mechanism.
+    #[must_use]
+    pub fn cache_mechanisms(
+        mut self,
+        mechanisms: impl IntoIterator<Item = CacheMechanism>,
+    ) -> Self {
+        self.capabilities.cache.extend(mechanisms);
         self
     }
 
@@ -113,23 +127,14 @@ impl CapabilitiesBuilder {
         self
     }
 
-    /// Declares an execution mode for one independent inference operation.
-    #[must_use]
-    pub fn operation(
-        mut self,
-        operation: crate::operation::InferenceOperation,
-        support: crate::operation::OperationSupport,
-    ) -> Self {
-        let modes = self.capabilities.operations.entry(operation).or_default();
-        if !modes.contains(&support) {
-            modes.push(support);
-        }
-        self
-    }
-
     /// Finishes the descriptor.
-    #[must_use]
-    pub fn build(self) -> Capabilities {
-        self.capabilities
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a configured limit is zero or the reasoning
+    /// descriptor is inconsistent.
+    pub fn build(self) -> crate::Result<GenerationCapabilities> {
+        self.capabilities.validate()?;
+        Ok(self.capabilities)
     }
 }

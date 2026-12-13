@@ -1,6 +1,16 @@
 use std::str::FromStr;
 
+use norte_types::GenerationSupport;
+
 use super::*;
+use crate::{
+    domain::{
+        media::{MediaKind, MimeType},
+        part::Part,
+    },
+    error::Error,
+    id::ModelRef,
+};
 
 fn model() -> ModelRef {
     ModelRef::from_str("openai/gpt-5").expect("model")
@@ -8,7 +18,7 @@ fn model() -> ModelRef {
 
 #[test]
 fn reasoning_errors_name_the_model_and_feature() {
-    let capabilities = Capabilities::default();
+    let capabilities = GenerationCapabilities::default();
     let error = capabilities
         .check_reasoning(&model(), ReasoningRequest::Effort(ReasoningEffort::High))
         .expect_err("unsupported");
@@ -45,22 +55,32 @@ fn media_needs_the_input_modality() {
         MimeType::new("image/png").expect("mime"),
     ));
     assert!(
-        Capabilities::default()
+        GenerationCapabilities::default()
             .check_parts(&model(), &[part])
             .is_err()
     );
 }
 
 #[test]
+fn modality_limit_builder_and_deserializer_reject_zero() {
+    assert!(ModalityLimits::builder().max_bytes(0).build().is_err());
+    assert!(ModalityLimits::builder().max_count(0).build().is_err());
+    assert!(serde_json::from_value::<ModalityLimits>(serde_json::json!({"max_bytes": 0})).is_err());
+    assert!(serde_json::from_value::<ModalityLimits>(serde_json::json!({"max_count": 0})).is_err());
+}
+
+#[test]
 fn configured_limits_are_enforced_and_optional() {
     use crate::domain::media::{MediaPart, MediaSource};
-    let mut capabilities = Capabilities::default();
-    let mut limits = ModalityLimits::default();
-    limits
-        .mime_types
-        .insert(MimeType::new("image/png").expect("mime"));
-    limits.max_count = Some(1);
-    capabilities.modalities.allow_input(Modality::Image, limits);
+    let limits = ModalityLimits::builder()
+        .mime_type(MimeType::new("image/png").expect("mime"))
+        .max_count(1)
+        .build()
+        .expect("valid image limits");
+    let capabilities = GenerationCapabilities::builder()
+        .input_limits(Modality::Image, limits)
+        .build()
+        .expect("valid capabilities");
 
     let png = || {
         Part::Media(MediaPart::new(
@@ -82,30 +102,179 @@ fn configured_limits_are_enforced_and_optional() {
 
 #[test]
 fn the_builder_composes_a_descriptor_without_strings() {
-    let capabilities = Capabilities::builder()
+    let capabilities = GenerationCapabilities::builder()
         .input(Modality::Text)
         .input(Modality::Image)
         .output(Modality::Text)
         .tool_kind(ToolKind::Function)
         .feature(Feature::ParallelToolCalls)
         .streaming(StreamingGranularity::Delta)
-        .reasoning(Reasoning {
-            supported: true,
-            supports_budget: true,
-            ..Reasoning::default()
-        })
+        .reasoning(
+            Reasoning::builder()
+                .supported(true)
+                .supports_budget(true)
+                .build()
+                .expect("valid reasoning support"),
+        )
         .max_context(200_000)
         .max_output(32_000)
-        .build();
+        .build()
+        .expect("valid generation capabilities");
 
-    assert!(capabilities.modalities.supports_input(Modality::Text));
-    assert!(capabilities.modalities.supports_input(Modality::Image));
-    assert!(capabilities.modalities.supports_output(Modality::Text));
-    assert!(!capabilities.modalities.supports_output(Modality::Image));
+    assert!(capabilities.modalities().supports_input(Modality::Text));
+    assert!(capabilities.modalities().supports_input(Modality::Image));
+    assert!(capabilities.modalities().supports_output(Modality::Text));
+    assert!(!capabilities.modalities().supports_output(Modality::Image));
     assert!(capabilities.supports(ToolKind::Function));
     assert!(capabilities.supports_feature(Feature::ParallelToolCalls));
-    assert_eq!(capabilities.streaming, Some(StreamingGranularity::Delta));
-    assert!(capabilities.reasoning.supported);
-    assert_eq!(capabilities.max_context, Some(200_000));
-    assert_eq!(capabilities.max_output, Some(32_000));
+    assert_eq!(capabilities.streaming(), Some(StreamingGranularity::Delta));
+    assert!(capabilities.reasoning().supported());
+    assert_eq!(capabilities.max_context(), Some(200_000));
+    assert_eq!(capabilities.max_output(), Some(32_000));
+}
+
+#[test]
+fn invalid_generation_limits_are_rejected_by_builder_and_deserialization() {
+    for build in [
+        GenerationCapabilities::builder().max_context(0).build(),
+        GenerationCapabilities::builder().max_output(0).build(),
+    ] {
+        assert!(matches!(build, Err(Error::InvalidInput(_))));
+    }
+
+    for value in [
+        serde_json::json!({"max_context": 0}),
+        serde_json::json!({"max_output": 0}),
+        serde_json::json!({
+            "reasoning": {"supported": false, "efforts": ["high"]}
+        }),
+    ] {
+        assert!(serde_json::from_value::<GenerationCapabilities>(value).is_err());
+    }
+}
+
+#[test]
+fn reasoning_deserialization_and_builder_reject_contradictory_support() {
+    for value in [
+        serde_json::json!({"supported": false, "can_disable": true}),
+        serde_json::json!({"supported": true, "max_budget": 0}),
+        serde_json::json!({"supported": true, "max_budget": 100}),
+    ] {
+        assert!(serde_json::from_value::<Reasoning>(value).is_err());
+    }
+    assert!(Reasoning::builder().max_budget(100).build().is_err());
+    assert!(
+        Reasoning::builder()
+            .supported(true)
+            .max_budget(100)
+            .supports_budget(true)
+            .build()
+            .is_ok()
+    );
+}
+
+#[test]
+fn unknown_generation_support_is_not_treated_as_confirmed() {
+    let model = model();
+    let params = crate::GenerationParams {
+        temperature: Some(0.25),
+        ..crate::GenerationParams::default()
+    };
+    assert!(matches!(
+        GenerationCapabilities::default().check_generation(&model, &params),
+        Err(Error::Capability { feature, .. }) if feature.contains("unknown support")
+    ));
+
+    let supported = GenerationCapabilities::builder()
+        .generation(
+            GenerationSupport::builder()
+                .supported(crate::SupportedParam::Temperature)
+                .build(),
+        )
+        .build()
+        .expect("valid capabilities");
+    assert!(supported.check_generation(&model, &params).is_ok());
+}
+
+#[test]
+fn modality_composition_intersects_mime_and_uses_stricter_numeric_limits() {
+    let png = MimeType::new("image/png").expect("mime");
+    let both = MimeType::new("image/jpeg").expect("mime");
+    let first = ModalityCapabilities::builder()
+        .input_limits(
+            Modality::Image,
+            ModalityLimits::builder()
+                .mime_types([png.clone(), both.clone()])
+                .max_bytes(4096)
+                .max_count(4)
+                .build()
+                .expect("valid limits"),
+        )
+        .build();
+    let second = ModalityCapabilities::builder()
+        .input_limits(
+            Modality::Image,
+            ModalityLimits::builder()
+                .mime_type(both.clone())
+                .max_bytes(1024)
+                .max_count(2)
+                .build()
+                .expect("valid limits"),
+        )
+        .build();
+
+    let merged = ModalityCapabilities::builder()
+        .extend(&first)
+        .expect("first declaration")
+        .extend(&second)
+        .expect("compatible declarations")
+        .build();
+    let limits = merged.limits(Modality::Image).expect("image limits");
+    assert_eq!(limits.mime_types(), &[both].into_iter().collect());
+    assert_eq!(limits.max_bytes(), Some(1024));
+    assert_eq!(limits.max_count(), Some(2));
+    assert!(!limits.accepts_mime(&png));
+}
+
+#[test]
+fn modality_composition_rejects_disjoint_mime_limits() {
+    let png = ModalityCapabilities::builder()
+        .input_limits(
+            Modality::Image,
+            ModalityLimits::builder()
+                .mime_type(MimeType::new("image/png").expect("mime"))
+                .build()
+                .expect("valid limits"),
+        )
+        .build();
+    let jpeg = ModalityCapabilities::builder()
+        .input_limits(
+            Modality::Image,
+            ModalityLimits::builder()
+                .mime_type(MimeType::new("image/jpeg").expect("mime"))
+                .build()
+                .expect("valid limits"),
+        )
+        .build();
+    assert!(matches!(
+        ModalityCapabilities::builder().extend(&png).unwrap().extend(&jpeg),
+        Err(Error::InvalidInput(message)) if message.contains("conflicting MIME limits")
+    ));
+}
+
+#[test]
+fn cache_mechanisms_compose_and_round_trip() {
+    let capabilities = GenerationCapabilities::builder()
+        .cache_mechanisms([CacheMechanism::Automatic, CacheMechanism::Explicit])
+        .build()
+        .expect("valid capabilities");
+    assert_eq!(
+        capabilities.cache_mechanisms(),
+        &[CacheMechanism::Automatic, CacheMechanism::Explicit]
+            .into_iter()
+            .collect()
+    );
+    let encoded = serde_json::to_value(&capabilities).expect("serialized descriptor");
+    let decoded: GenerationCapabilities = serde_json::from_value(encoded).expect("descriptor");
+    assert_eq!(decoded.cache_mechanisms(), capabilities.cache_mechanisms());
 }

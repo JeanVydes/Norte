@@ -80,7 +80,7 @@ use jiff::Timestamp;
 use norte_bench_support::report::{Align, Report};
 use norte_bench_support::{Mode, RecordingOpenAi, Route, Run, captured as new_capture};
 use norte_core::{
-    Accumulated, CallId, Capabilities, Error as NorteError, FnExecutor, Message, Modality, Model,
+    Accumulated, CallId, GenerationCapabilities, Error as NorteError, FnExecutor, Message, Modality, Model,
     ModelRequest, Part, Result as NorteResult, Role, StreamAccumulator, StreamEvent, StreamLimits,
     StreamingGranularity, ToolArgs, ToolCallPart, ToolContext, ToolDeclaration, ToolKind,
     ToolOutput, ToolRegistry, ToolResultPart, TurnOptions, Usage,
@@ -291,7 +291,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let root = scratch()?;
     seed(&root)?;
     let tools = engine(&root, &route)?;
-    let adapter = route.openai(text_capabilities())?;
+    let adapter = route.openai(text_capabilities()?)?;
     let model = RecordingOpenAi::new(adapter, new_capture(), route.pause());
 
     println!("scratch:  {}", root.display());
@@ -1651,8 +1651,8 @@ fn engine(root: &Path, route: &Route) -> Result<ToolRegistry, Box<dyn Error>> {
 
 /// The capabilities this benchmark needs from a route: text in, text out,
 /// streamed, and function tools it can call.
-fn text_capabilities() -> Capabilities {
-    Capabilities::builder()
+fn text_capabilities() -> norte_core::Result<GenerationCapabilities> {
+    GenerationCapabilities::builder()
         .input(Modality::Text)
         .output(Modality::Text)
         .streaming(StreamingGranularity::Delta)

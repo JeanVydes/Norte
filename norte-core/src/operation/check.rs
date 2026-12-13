@@ -1,7 +1,7 @@
 //! Validate an execution request against one host-declared mode, not the
 //! union of unrelated endpoints or transports on the same model.
 use super::{ExecutionMode, InferenceOperation, OperationSupport, OperationTransport};
-use crate::{Capabilities, Error, Modality, ModelRef, Result};
+use crate::{Error, Modality, ModelRef, Result};
 
 /// The mode, transport and modalities for one proposed call. A provider
 /// request's typed parameters and numeric limits remain the port's concern.
@@ -15,7 +15,7 @@ pub struct OperationRequirements<'a> {
     /// Required output modalities.
     pub output: &'a [Modality],
 }
-impl Capabilities {
+impl super::OperationCapabilities {
     /// Select one declared option satisfying the whole call. In particular a
     /// cancel action on one job wire does not imply it on a different wire.
     ///
@@ -59,13 +59,16 @@ impl Capabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ModalityCapabilities;
     use crate::operation::JobAction;
+    use crate::{ModalityCapabilities, OperationCapabilities};
     #[test]
     fn requirements_cannot_be_assembled_from_unrelated_declared_modes() -> Result<()> {
         let op = InferenceOperation::VideoGeneration;
         let model = "host/video".parse()?;
-        let input = ModalityCapabilities::new([Modality::Text], [Modality::Video]);
+        let input = ModalityCapabilities::builder()
+            .input(Modality::Text)
+            .output(Modality::Video)
+            .build();
         let http = OperationSupport {
             execution: ExecutionMode::Job([JobAction::Retrieve].into()),
             transport: OperationTransport::Http,
@@ -76,7 +79,7 @@ mod tests {
             transport: OperationTransport::StreamingUpload,
             modalities: input,
         };
-        let caps = Capabilities::builder()
+        let caps = OperationCapabilities::builder()
             .operation(op, http)
             .operation(op, alternative)
             .build();

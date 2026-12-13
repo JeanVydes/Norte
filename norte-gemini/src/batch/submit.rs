@@ -5,7 +5,7 @@ use norte_core::{
     batch::{BatchBody, BatchItem, BatchJob, PreparedRows},
     wire::encode_json_bounded,
 };
-use norte_http::{HttpMethod, HttpRequest, WireAdapter};
+use norte_http::{GenerationWire, HttpMethod, HttpRequest};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -53,7 +53,7 @@ impl GeminiBatch {
             |body: &_| encode_json_bounded(body, self.byte_limit, "native batch request bytes");
         let body = match input.input {
             GeminiBatchInput::File(file) => {
-                file.validate_owner(&self.model.profile().provider, self.scope.as_deref())?;
+                file.validate_owner(self.model.profile().provider(), self.scope.as_deref())?;
                 encode(&Create {
                     batch: Batch {
                         model: &model,

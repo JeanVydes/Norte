@@ -5,24 +5,21 @@ use norte_core::{
     FileMetadata, FileOperation, FileSource, FileState, FileUploadRequest, MimeType,
     ProviderFileRef, ProviderFiles, Result,
 };
-use norte_http::{HttpClient, VendorProfile};
+use norte_http::{Endpoint, ServiceBinding, VendorProfile};
 use norte_openai::files::OpenAiFiles;
 use norte_testing::files_server::{Answer, Server};
-use std::sync::Arc;
 
 fn profile(base: &str) -> Result<VendorProfile> {
-    VendorProfile::new(
-        norte_core::ProviderId::new("openai")?,
-        norte_core::WireFamily::new("openai.chat")?,
-        base,
-    )
+    VendorProfile::builder()
+        .provider("openai")
+        .wire("openai.chat")
+        .base_url(base)
+        .endpoint(Endpoint::Files, "files")
+        .build()
 }
 
 fn files(base: &str) -> Result<OpenAiFiles> {
-    Ok(OpenAiFiles::new(
-        profile(base)?,
-        Arc::new(HttpClient::new()?),
-    ))
+    OpenAiFiles::new(ServiceBinding::builder(profile(base)?).build()?)
 }
 
 fn mime() -> Result<MimeType> {
@@ -185,7 +182,10 @@ async fn an_undeclared_operation_is_refused_before_any_request() -> Result<()> {
 
     let error = files
         .capabilities()
-        .check(FileOperation::Register, &files.profile().provider)
+        .check(
+            FileOperation::Register,
+            files.service().profile().provider(),
+        )
         .expect_err("not declared");
     assert!(matches!(error, Error::Unsupported { .. }));
     assert!(server.recorded().is_empty());
@@ -247,5 +247,21 @@ async fn a_configured_file_scope_is_retained_and_checked_before_io() -> Result<(
         Err(norte_core::Error::ProviderFileUnavailable { .. })
     ));
     assert_eq!(server.recorded().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_profile_route_and_opaque_id_are_preserved() -> Result<()> {
+    let server = Server::start(vec![Answer::json(r#"{"id":"file/a b"}"#)]);
+    let profile = VendorProfile::builder()
+        .provider("openai")
+        .wire("openai.chat")
+        .base_url(&server.base)
+        .endpoint(Endpoint::Files, "tenant/v3/files")
+        .build()?;
+    let files = OpenAiFiles::new(ServiceBinding::builder(profile).build()?)?;
+    let metadata = files.retrieve(&reference("file/a b")?).await?;
+    assert_eq!(metadata.reference.id, "file/a b");
+    assert_eq!(server.one().path(), "/tenant/v3/files/file%2Fa%20b");
     Ok(())
 }

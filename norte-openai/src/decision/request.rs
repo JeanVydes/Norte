@@ -80,19 +80,19 @@ pub(super) fn encode_request<'a>(
         openai_json(&serde_json::from_str(raw.get())?)?;
     }
     let questions = r
-        .questions
+        .questions()
         .iter()
         .map(|(n, q)| question(b, n, q))
         .collect::<Result<_>>()?;
     let input = match state {
-        EvidenceRef::Text(text) if r.media.is_empty() => Input::Text(text),
+        EvidenceRef::Text(text) if r.media().is_empty() => Input::Text(text),
         state => {
             let mut content = vec![match state {
                 EvidenceRef::Text(text) => Block::Text { text },
                 EvidenceRef::Structured(data) => Block::Json { data },
             }];
             let mut bytes = 0usize;
-            for m in &r.media {
+            for m in r.media() {
                 let image_url =
                     b.reference_url(UrlSource::image(m, &b.reference().provider)?, bytes)?;
                 bytes = bytes.saturating_add(image_url.len());

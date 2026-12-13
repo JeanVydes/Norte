@@ -14,13 +14,11 @@ use norte_core::{
     operation::{InferenceOperation, JobPhase, JobRef},
 };
 use norte_http::{
-    Endpoint, HttpMethod, HttpRequest, HttpTransport, VendorProfile,
+    Endpoint, HttpMethod, HttpRequest, ServiceBinding,
     ported::{check_status, read_dto},
 };
 pub use results::{decode_record, decode_results};
 use serde::Deserialize;
-
-use std::sync::Arc;
 
 /// Native endpoints accepted in an `OpenAI` batch manifest.
 #[derive(Clone, Copy, Debug)]
@@ -56,40 +54,33 @@ pub struct BatchInput {
 
 /// `OpenAI` asynchronous batch API, bound to one file and job namespace.
 pub struct OpenAiBatch {
-    profile: VendorProfile,
-    transport: Arc<dyn HttpTransport>,
+    service: ServiceBinding,
     scope: Option<String>,
 }
 
 impl OpenAiBatch {
-    /// Installs the configured HTTP transport, profile and nonsecret account namespace.
+    /// Binds the control-plane profile, transport and nonsecret account namespace.
     #[must_use]
-    pub fn new(
-        profile: VendorProfile,
-        transport: Arc<dyn HttpTransport>,
-        scope: Option<String>,
-    ) -> Self {
-        Self {
-            profile,
-            transport,
-            scope,
-        }
+    pub fn new(service: ServiceBinding, scope: Option<String>) -> Self {
+        Self { service, scope }
     }
     fn resource(&self, job: &JobRef) -> Result<String> {
         job.validate_owner(
             InferenceOperation::Batch,
-            &self.profile.provider,
+            self.service.profile().provider(),
             self.scope.as_deref(),
         )?;
         validate_id(job.id())?;
         Ok(format!(
             "{}/{}",
-            self.profile.collection_route(Endpoint::BatchJobs)?,
+            self.service
+                .profile()
+                .collection_route(Endpoint::BatchJobs)?,
             job.id()
         ))
     }
     async fn read<T: serde::de::DeserializeOwned>(&self, request: HttpRequest) -> Result<T> {
-        read_dto(check_status(self.transport.send(request).await?).await?).await
+        read_dto(check_status(self.service.transport().send(request).await?).await?).await
     }
     fn job(&self, raw: Snapshot) -> Result<BatchJob> {
         validate_id(&raw.id)?;
@@ -105,7 +96,7 @@ impl OpenAiBatch {
         };
         let file = |id: String| -> Result<ProviderFileRef> {
             validate_id(&id)?;
-            let mut file = ProviderFileRef::new(self.profile.provider.clone(), id);
+            let mut file = ProviderFileRef::new(self.service.profile().provider().clone(), id);
             file.scope.clone_from(&self.scope);
             Ok(file)
         };
@@ -113,7 +104,7 @@ impl OpenAiBatch {
         Ok(BatchJob {
             reference: JobRef::new(
                 InferenceOperation::Batch,
-                self.profile.provider.clone(),
+                self.service.profile().provider().clone(),
                 self.scope.clone(),
                 raw.id,
             )?,
@@ -181,7 +172,7 @@ impl NativeBatch for OpenAiBatch {
     async fn submit(&self, input: BatchInput) -> Result<BatchJob> {
         input
             .file
-            .validate_owner(&self.profile.provider, self.scope.as_deref())?;
+            .validate_owner(self.service.profile().provider(), self.scope.as_deref())?;
         validate_id(&input.file.id)?;
         let body = Submit {
             input_file_id: &input.file.id,
@@ -190,8 +181,10 @@ impl NativeBatch for OpenAiBatch {
         };
         self.job(
             self.read(HttpRequest::post_json(
-                &self.profile,
-                self.profile.collection_route(Endpoint::BatchJobs)?,
+                self.service.profile(),
+                self.service
+                    .profile()
+                    .collection_route(Endpoint::BatchJobs)?,
                 &body,
             )?)
             .await?,
@@ -203,7 +196,11 @@ impl NativeBatch for OpenAiBatch {
 impl norte_core::batch::BatchControl for OpenAiBatch {
     async fn retrieve(&self, job: &JobRef) -> Result<BatchJob> {
         self.known(
-            HttpRequest::on(&self.profile, HttpMethod::Get, &self.resource(job)?)?,
+            HttpRequest::on(
+                self.service.profile(),
+                HttpMethod::Get,
+                &self.resource(job)?,
+            )?,
             job,
         )
         .await
@@ -221,9 +218,11 @@ impl norte_core::batch::BatchControl for OpenAiBatch {
             ));
         }
         let mut request = HttpRequest::on(
-            &self.profile,
+            self.service.profile(),
             HttpMethod::Get,
-            self.profile.collection_route(Endpoint::BatchJobs)?,
+            self.service
+                .profile()
+                .collection_route(Endpoint::BatchJobs)?,
         )?;
         let mut url = request.url().clone();
         url.query_pairs_mut()
@@ -255,7 +254,7 @@ impl norte_core::batch::BatchControl for OpenAiBatch {
     async fn cancel(&self, job: &JobRef) -> Result<BatchJob> {
         let path = format!("{}/cancel", self.resource(job)?);
         self.known(
-            HttpRequest::on(&self.profile, HttpMethod::Post, &path)?,
+            HttpRequest::on(self.service.profile(), HttpMethod::Post, &path)?,
             job,
         )
         .await

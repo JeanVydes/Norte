@@ -36,7 +36,7 @@ impl Envelope {
             DecisionOutcome::Answers(typed(
                 self.answers
                     .ok_or_else(|| Error::Codec("missing decision answers".into()))?,
-                &r.questions,
+                r.questions(),
                 Answer::resolve,
             )?)
         };

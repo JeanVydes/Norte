@@ -1,39 +1,22 @@
-//! The `Amazon Bedrock` vendor, as a named constructor.
-//!
-//! Bedrock serves many models behind one wire, so there is nothing per model
-//! here: a preset fixes the region's endpoint and an authentication, and the
-//! host chooses the model with a [`norte_core::ModelRef`] and declares what it can do with
-//! [`norte_core::Capabilities`]. Two authentications are presets of their own, because a
-//! Bedrock API key and AWS credentials are different values, not a flag.
+//! Credential-free descriptions of Bedrock service planes.
 
-use norte_core::{
-    Capabilities, ModelRef, ProviderId, Result, WireFamily, operation::InferenceOperation as Op,
-};
+use norte_core::{ProviderId, Result, WireFamily, operation::InferenceOperation as Op};
 use norte_http::{
-    AuthRequirement, AuthScheme, AwsCredentials, AwsSigV4, AwsSigningConfig, Endpoint, Endpoints,
-    VendorProfile, WireAdapter,
+    AuthRequirement, Endpoint,
     vendor::{PresetResource, PresetRoute, WirePreset},
 };
 
 use crate::WIRE_CONVERSE;
-use crate::converse::BedrockConverse;
 
 /// Provider id of `Amazon Bedrock`.
 const BEDROCK_PROVIDER: &str = "bedrock";
-
-/// The signing service of the Bedrock runtime, which is `bedrock` and not
-/// `bedrock-runtime`.
+/// The signing service of the Bedrock runtime.
 const SIGNING_SERVICE: &str = "bedrock";
-
-/// The region the profile is built for, and the host's own when it names none.
+/// Default region for examples that explicitly choose it.
 pub const DEFAULT_REGION: &str = "us-east-1";
 
-/// The path of `ConverseSession` inference, relative to the region's endpoint.
 const CONVERSE_STREAM: &str = "model/{model}/converse-stream";
-
-/// The path of the blocking `Converse` call.
 const CONVERSE: &str = "model/{model}/converse";
-
 const RUNTIME: &[PresetRoute<'static>] = &[
     PresetRoute::new(Endpoint::Inference, CONVERSE_STREAM, Some(Op::Generation)),
     PresetRoute::new(Endpoint::InferenceBlocking, CONVERSE, Some(Op::Generation)),
@@ -54,19 +37,16 @@ const CONTROL: &[PresetRoute<'static>] = &[
         Some(Op::Batch),
     ),
 ];
+const RERANK: &[PresetRoute<'static>] = &[PresetRoute::new(
+    Endpoint::Rerank,
+    "rerank",
+    Some(Op::Rerank),
+)];
 
-/// The region's endpoint.
+/// The region's Bedrock runtime origin.
 #[must_use]
 pub fn bedrock_base_url(region: &str) -> String {
     format!("https://bedrock-runtime.{region}.amazonaws.com")
-}
-
-/// Control-plane profile for native batch jobs, separate from the runtime host.
-///
-/// # Errors
-/// Rejects invalid region labels and origins.
-pub fn bedrock_batch_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
-    Ok(control(region)?.profile(auth))
 }
 
 fn regional(
@@ -99,7 +79,11 @@ fn signing(region: &str) -> AuthRequirement {
     }
 }
 
-fn runtime(region: &str) -> Result<WirePreset<'static>> {
+/// The regional Converse runtime surface, including Converse and token count.
+///
+/// # Errors
+/// Rejects an invalid region or service origin.
+pub fn converse(region: &str) -> Result<WirePreset<'static>> {
     Ok(
         regional(region, WIRE_CONVERSE, &bedrock_base_url(region), RUNTIME)?
             .with_auth_requirement(signing(region))
@@ -107,7 +91,11 @@ fn runtime(region: &str) -> Result<WirePreset<'static>> {
     )
 }
 
-fn control(region: &str) -> Result<WirePreset<'static>> {
+/// The regional control plane for native batch jobs.
+///
+/// # Errors
+/// Rejects an invalid region or service origin.
+pub fn batch(region: &str) -> Result<WirePreset<'static>> {
     Ok(regional(
         region,
         "bedrock-batch",
@@ -118,16 +106,11 @@ fn control(region: &str) -> Result<WirePreset<'static>> {
     .with_auth_requirement(AuthRequirement::Bearer))
 }
 
-/// The regional Agent Runtime reranking surface.
+/// The regional Bedrock Agent Runtime reranking surface.
 ///
 /// # Errors
-/// Returns an error for an invalid region label or origin.
-pub fn bedrock_rerank_preset(region: &str) -> Result<WirePreset<'static>> {
-    const RERANK: &[PresetRoute<'static>] = &[PresetRoute::new(
-        Endpoint::Rerank,
-        "rerank",
-        Some(Op::Rerank),
-    )];
+/// Rejects an invalid region or service origin.
+pub fn rerank(region: &str) -> Result<WirePreset<'static>> {
     Ok(regional(
         region,
         "bedrock.rerank",
@@ -137,129 +120,10 @@ pub fn bedrock_rerank_preset(region: &str) -> Result<WirePreset<'static>> {
     .with_auth_requirement(signing(region)))
 }
 
-/// Inspect the regional runtime and control-plane surfaces without loading credentials.
-/// Each surface binds its own authentication on demand; neither is a model capability.
+/// All service planes Norte describes for one Bedrock region.
 ///
 /// # Errors
-/// Rejects invalid region labels or service origins.
-pub fn bedrock_presets(region: &str) -> Result<[WirePreset<'static>; 2]> {
-    Ok([runtime(region)?, control(region)?])
-}
-
-/// The profile of `Converse` for `region`, authenticated with `auth`.
-///
-/// # Errors
-///
-/// Returns an error when the provider id, the wire family or the base `URL` is
-/// invalid.
-pub fn bedrock_converse_profile_with(region: &str, auth: AuthScheme) -> Result<VendorProfile> {
-    Ok(runtime(region)?.profile(auth))
-}
-
-/// The profile of `Converse` for `region`, signed with AWS credentials.
-///
-/// # Errors
-///
-/// Returns an error when the provider id, the wire family or the base `URL` is
-/// invalid.
-pub fn bedrock_converse_profile(
-    region: &str,
-    credentials: AwsCredentials,
-) -> Result<VendorProfile> {
-    bedrock_converse_profile_with(
-        region,
-        AuthScheme::AwsSigV4(AwsSigV4::new(
-            credentials,
-            AwsSigningConfig::new(region, SIGNING_SERVICE),
-        )),
-    )
-}
-
-/// The profile of `Converse` for `region`, authenticated with a Bedrock API
-/// key.
-///
-/// # Errors
-///
-/// Returns an error when the provider id, the wire family or the base `URL` is
-/// invalid.
-pub fn bedrock_converse_profile_with_api_key(
-    region: &str,
-    api_key: impl Into<String>,
-) -> Result<VendorProfile> {
-    bedrock_converse_profile_with(region, AuthScheme::bearer(api_key))
-}
-
-/// A `ConverseStream` model for `model`, under `profile`.
-///
-/// # Errors
-///
-/// Returns an error when the model id is invalid, when the profile declares a
-/// quirk this wire cannot apply, or when the default `HTTP` client cannot be
-/// built.
-pub fn bedrock_converse(
-    model: &str,
-    profile: &VendorProfile,
-    capabilities: Capabilities,
-) -> Result<BedrockConverse> {
-    let reference = ModelRef::new(profile.provider.clone(), model.parse()?);
-    <BedrockConverse as WireAdapter>::new(reference, profile.clone(), capabilities)
-}
-
-/// The paths of the Bedrock runtime, which a host can put on a profile of its
-/// own.
-#[must_use]
-pub fn bedrock_endpoints() -> Endpoints {
-    RUNTIME
-        .iter()
-        .map(|r| (r.endpoint, r.path.to_owned()))
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use norte_core::{Modality, Model};
-
-    use super::*;
-
-    fn capabilities() -> Capabilities {
-        Capabilities::builder()
-            .input(Modality::Text)
-            .output(Modality::Text)
-            .build()
-    }
-
-    #[test]
-    fn the_endpoint_is_the_regions_and_the_model_is_in_the_path() {
-        let profile =
-            bedrock_converse_profile("eu-west-1", AwsCredentials::new("AKIDEXAMPLE", "secret"))
-                .expect("profile");
-        assert_eq!(profile.provider.as_str(), "bedrock");
-        assert_eq!(profile.wire.as_str(), WIRE_CONVERSE);
-        assert_eq!(
-            profile
-                .endpoint(
-                    &bedrock_endpoints()
-                        .get(&Endpoint::Inference)
-                        .map(|path| path.replace("{model}", "anthropic.claude"))
-                        .unwrap_or_default()
-                )
-                .expect("url")
-                .as_str(),
-            "https://bedrock-runtime.eu-west-1.amazonaws.com/model/anthropic.claude/converse-stream"
-        );
-    }
-
-    #[test]
-    fn the_preset_builds_the_adapter() {
-        let profile =
-            bedrock_converse_profile_with_api_key("us-east-1", "bedrock-key").expect("profile");
-        let adapter =
-            bedrock_converse("amazon.nova-pro-v1:0", &profile, capabilities()).expect("model");
-        assert_eq!(adapter.reference().model.as_str(), "amazon.nova-pro-v1:0");
-        assert!(profile.sigv4().is_none(), "an API key is not a signer");
-        let signed =
-            bedrock_converse_profile("us-east-1", AwsCredentials::new("AKIDEXAMPLE", "secret"))
-                .expect("profile");
-        assert!(signed.sigv4().is_some());
-    }
+/// Rejects an invalid region or service origin.
+pub fn all(region: &str) -> Result<[WirePreset<'static>; 3]> {
+    Ok([converse(region)?, batch(region)?, rerank(region)?])
 }

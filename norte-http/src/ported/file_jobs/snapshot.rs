@@ -31,14 +31,14 @@ impl FileBatch {
         segment(&id)?;
         let file = |id: String| -> Result<ProviderFileRef> {
             segment(&id)?;
-            let mut f = ProviderFileRef::new(self.profile.provider.clone(), id);
+            let mut f = ProviderFileRef::new(self.binding.profile().provider().clone(), id);
             f.scope.clone_from(&self.scope);
             Ok(f)
         };
         Ok(BatchJob {
             reference: JobRef::new(
                 InferenceOperation::Batch,
-                self.profile.provider.clone(),
+                self.binding.profile().provider().clone(),
                 self.scope.clone(),
                 id,
             )?,

@@ -7,7 +7,7 @@ impl OpenAiFiles {
     /// A reference to `id` in this profile's space.
     fn reference(&self, id: &str) -> ProviderFileRef {
         ProviderFileRef {
-            provider: self.profile.provider.clone(),
+            provider: self.service.profile().provider().clone(),
             id: id.to_owned(),
             inference_uri: None,
             scope: self.scope.clone(),

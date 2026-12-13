@@ -7,13 +7,13 @@ use std::error::Error;
 
 use futures_util::StreamExt;
 use norte_core::{Message, Model, ModelRequest, StreamAccumulator, StreamEvent, StreamLimits};
-use norte_http::{HttpClient, HttpMethod, HttpRequest, WireAdapter};
+use norte_http::{HttpClient, HttpMethod, HttpRequest};
 use norte_openai::{OpenAiChat, OpenAiResponses, ResponsesOptions, WIRE_CHAT, WIRE_RESPONSES};
 
 #[path = "support/subq_live.rs"]
 mod subq_live_support;
 
-use subq_live_support::{reasoning_capabilities, subq_profile, subq_reference};
+use subq_live_support::{model_binding, reasoning_capabilities, subq_profile, subq_reference};
 
 const PROMPT: &str = "Reply with exactly the word BLUE.";
 
@@ -22,8 +22,7 @@ const PROMPT: &str = "Reply with exactly the word BLUE.";
 async fn subq_sdk_chat_matches_raw_json_contract() -> Result<(), Box<dyn Error>> {
     let reference = subq_reference()?;
     let chat = OpenAiChat::new(
-        reference.clone(),
-        subq_profile(WIRE_CHAT)?,
+        model_binding(reference.clone(), subq_profile(WIRE_CHAT)?)?,
         reasoning_capabilities(),
     )?;
     let chat = run_chat(&chat, reference.clone()).await?;
@@ -46,8 +45,7 @@ async fn subq_sdk_responses_matches_raw_json_contract() -> Result<(), Box<dyn Er
     let reference = subq_reference()?;
     let responses_profile = subq_profile(WIRE_RESPONSES)?;
     let responses = OpenAiResponses::new(
-        reference.clone(),
-        responses_profile.clone(),
+        model_binding(reference.clone(), responses_profile.clone())?,
         reasoning_capabilities(),
     )?;
     let (response, cleanup) = run_responses(&responses, &responses_profile, reference).await;

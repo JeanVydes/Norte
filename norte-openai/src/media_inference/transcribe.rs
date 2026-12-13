@@ -93,7 +93,7 @@ impl SpeechRecognizer for OpenAiMediaInference {
                 fields.push(text(name, hint));
             }
         }
-        let request = HttpRequest::on(&self.profile, HttpMethod::Post, &path)?
+        let request = HttpRequest::on(self.binding.profile(), HttpMethod::Post, &path)?
             .with_body(Body::Multipart(fields));
         let answer: TextResponse = self.client.send_dto(request).await?;
         if (need_words && answer.words.is_none()) || (need_segments && answer.segments.is_none()) {

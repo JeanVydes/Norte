@@ -5,10 +5,10 @@ use norte_core::{
         ImageEdit, ImageEditor, ImageGenerator, ImageMask, ImagePrompt, ImageRendering, MaskMode,
     },
 };
-use norte_http::HttpClient;
-use norte_stability::{StabilityImages, profile};
+use norte_http::{AuthScheme, HttpClient, ServiceBinding, VendorProfile};
+use norte_stability::{StabilityImages, presets};
 use norte_testing::files_server::{Answer, Server};
-use std::{num::NonZeroU32, sync::Arc};
+use std::sync::Arc;
 
 #[tokio::test]
 async fn generation_and_white_mask_inpainting_preserve_seeds_and_filter_results() -> Result<()> {
@@ -20,19 +20,22 @@ async fn generation_and_white_mask_inpainting_preserve_seeds_and_filter_results(
         Answer::bytes(png),
         Answer::status("422 Unprocessable Entity"),
     ]);
-    let mut p = profile("fixture")?;
-    p.base_url = server.base.parse().expect("loopback");
-    let model = ModelRef::new(p.provider.clone(), "deployment".parse()?);
-    let api = StabilityImages::new(model.clone(), p, Arc::new(HttpClient::new()?))?;
-    let prompt = || ImagePrompt {
-        model: model.clone(),
-        prompt: "tree".into(),
-        size: None,
-        count: NonZeroU32::MIN,
-        rendering: ImageRendering {
-            seed: NonZeroU32::new(47),
+    let p = VendorProfile::builder()
+        .preset(presets::images()?)
+        .auth(AuthScheme::bearer("fixture"))
+        .base_url(&server.base)
+        .build()?;
+    let model = ModelRef::new(p.provider().clone(), "deployment".parse()?);
+    let binding = ServiceBinding::builder(p)
+        .transport(Arc::new(HttpClient::new()?))
+        .build()?
+        .bind_reference(model.clone())?;
+    let api = StabilityImages::new(binding)?;
+    let prompt = || {
+        ImagePrompt::new(model.clone(), "tree").with_rendering(ImageRendering {
+            seed: std::num::NonZeroU32::new(47),
             ..ImageRendering::default()
-        },
+        })
     };
     let image = || -> Result<_> {
         Ok(MediaPart::new(
@@ -42,15 +45,10 @@ async fn generation_and_white_mask_inpainting_preserve_seeds_and_filter_results(
         ))
     };
     let edit = |mode| -> Result<_> {
-        Ok(ImageEdit {
-            instructions: prompt(),
-            image: image()?,
-            references: vec![],
-            mask: Some(ImageMask {
-                media: image()?,
-                mode,
-            }),
-        })
+        Ok(ImageEdit::new(prompt(), image()?).with_mask(ImageMask {
+            media: image()?,
+            mode,
+        }))
     };
     assert!(matches!(
         api.edit_image(edit(MaskMode::Transparent)?).await,

@@ -15,8 +15,8 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use norte_core::{Capabilities, Message, Model, ModelRef, ModelRequest, StreamEvent};
-use norte_http::{Endpoint, VendorProfile, WireAdapter};
+use norte_core::{GenerationCapabilities, Message, Model, ModelRequest, StreamEvent};
+use norte_http::{Endpoint, HttpTransport, ServiceBinding, VendorProfile, GenerationWire};
 use norte_openai::OpenAiResponses;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -124,7 +124,7 @@ async fn main() -> Result<(), BenchError> {
 
 async fn reuse_scenario() -> Result<(), BenchError> {
     let server = start_server(Scenario::Reuse).await?;
-    let adapter = adapter(&server.base_url)?;
+    let adapter = adapter(&server.base_url, None)?;
     let request = request(&adapter, "small repeated request");
     let before = Instant::now();
     let memory = measure_allocations(async {
@@ -142,7 +142,7 @@ async fn reuse_scenario() -> Result<(), BenchError> {
 
 async fn concurrent_scenario() -> Result<(), BenchError> {
     let server = start_server(Scenario::Concurrent).await?;
-    let adapter = adapter(&server.base_url)?;
+    let adapter = adapter(&server.base_url, None)?;
     let request = request(&adapter, "concurrent request");
     let before = Instant::now();
     let memory = measure_allocations(async {
@@ -174,7 +174,7 @@ async fn slow_consumer_scenario() -> Result<(), BenchError> {
         bytes: 8_192,
     })
     .await?;
-    let adapter = adapter(&server.base_url)?;
+    let adapter = adapter(&server.base_url, None)?;
     let request = request(&adapter, "slow consumer fixture");
     let before = Instant::now();
     let memory = measure_allocations(async {
@@ -205,7 +205,7 @@ async fn slow_consumer_scenario() -> Result<(), BenchError> {
 
 async fn cancellation_scenario() -> Result<(), BenchError> {
     let server = start_server(Scenario::Cancellation).await?;
-    let adapter = adapter(&server.base_url)?;
+    let adapter = adapter(&server.base_url, None)?;
     let mut stream = adapter
         .stream(request(&adapter, "cancel after first event"))
         .await?;
@@ -252,7 +252,7 @@ async fn cancellation_scenario() -> Result<(), BenchError> {
 async fn request_memory_scenario() -> Result<(), BenchError> {
     for size in [4_096_usize, 65_536, 1_048_576, 4_194_304] {
         let server = start_server(Scenario::RequestMemory).await?;
-        let adapter = adapter(&server.base_url)?;
+        let adapter = adapter(&server.base_url, None)?;
         let payload = "x".repeat(size);
         let request = request(&adapter, &payload);
         finish(&adapter, request.clone()).await?;
@@ -330,11 +330,22 @@ fn report(
     );
 }
 
-fn adapter(base_url: &str) -> Result<OpenAiResponses, BenchError> {
-    let profile = VendorProfile::new("loopback".parse()?, "openai.responses".parse()?, base_url)?
-        .with_endpoint(Endpoint::Responses, "responses");
-    let reference = ModelRef::new(profile.provider.clone(), "loopback".parse()?);
-    OpenAiResponses::new(reference, profile, Capabilities::default()).map_err(Into::into)
+fn adapter(
+    base_url: &str,
+    transport: Option<Arc<dyn HttpTransport>>,
+) -> Result<OpenAiResponses, BenchError> {
+    let profile = VendorProfile::builder()
+        .provider("loopback")
+        .wire("openai.responses")
+        .base_url(base_url)
+        .endpoint(Endpoint::Responses, "responses")
+        .build()?;
+    let mut service = ServiceBinding::builder(profile);
+    if let Some(transport) = transport {
+        service = service.transport(transport);
+    }
+    let binding = service.build()?.bind_model("loopback")?;
+    OpenAiResponses::new(binding, GenerationCapabilities::default()).map_err(Into::into)
 }
 
 fn request(adapter: &OpenAiResponses, text: &str) -> ModelRequest {

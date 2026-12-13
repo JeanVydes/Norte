@@ -8,4 +8,10 @@ Batch creation and lifecycle requests go to a control-plane profile. The caller 
 
 See [wire adapter conventions](../guide/src/reference/wire-conventions.md) for the boundary between a protocol codec, host configuration and shared transport.
 
-`presets::bedrock_presets(region)` returns the regional runtime and control-plane descriptors. Runtime supplies Converse and native counting; the control plane supplies Batch. Inspect their origins, routes and operation associations before supplying authentication to each `surface.profile(auth)`. They do not share credentials automatically, and a declared route says nothing about one model's capabilities.
+`presets::converse(region)`, `presets::batch(region)`, and
+`presets::rerank(region)` return credential-free descriptors for separate
+Bedrock service planes. `presets::all(region)` returns all three. Compose each
+through `VendorProfile::builder().preset(...)`, provide the host's AWS signing
+configuration with `.auth(...)`, then build the service and model binding.
+Runtime, control-plane and Agent Runtime credentials are configured
+independently. A route declaration says nothing about one model's capabilities.

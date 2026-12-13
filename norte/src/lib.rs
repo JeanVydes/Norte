@@ -10,12 +10,21 @@
 //! ```
 //! # #[cfg(feature = "openai")]
 //! # {
-//! # use norte::{Capabilities, Modality};
-//! let capabilities = Capabilities::builder()
+//! # use norte::{GenerationCapabilities, Modality};
+//! let capabilities = GenerationCapabilities::builder()
 //!     .input(Modality::Text)
 //!     .output(Modality::Text)
-//!     .build();
-//! let model = norte::presets::openai_responses("my-model", "sk-test", capabilities)?;
+//!     .build()?;
+//! let preset = norte::presets::openai::responses()?;
+//! let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_else(|_| "test-key".into());
+//! let profile = norte::http::VendorProfile::builder()
+//!     .preset(preset)
+//!     .auth(norte::http::AuthScheme::bearer(api_key))
+//!     .build()?;
+//! let binding = norte::http::ServiceBinding::builder(profile)
+//!     .build()?
+//!     .bind_model("my-model")?;
+//! let model = norte::openai::OpenAiResponses::new(binding, capabilities)?;
 //! # }
 //! # Ok::<(), norte::Error>(())
 //! ```
@@ -83,51 +92,30 @@ pub use norte_testing as testing;
 #[cfg(feature = "tools")]
 pub use norte_tools as tools;
 
-#[cfg(feature = "anthropic")]
-pub use norte_anthropic::AnthropicMessages;
-#[cfg(feature = "gemini")]
-pub use norte_gemini::GeminiGenerate;
-#[cfg(feature = "openai")]
-pub use norte_openai::{OpenAiChat, OpenAiEmbeddings, OpenAiResponses};
-
-/// The vendor presets, side by side: one function per provider and wire, each
-/// returning a ready adapter for a model id, an API key and a [`Capabilities`]
-/// declaration.
-///
-/// ```
-/// # #[cfg(feature = "openai")]
-/// # {
-/// # use norte::{Capabilities, Modality};
-/// # let capabilities = Capabilities::builder().input(Modality::Text).build();
-/// // The Responses wire, the primary surface...
-/// let model = norte::presets::openai_responses("my-model", "sk-test", capabilities.clone())?;
-/// // ...or Chat Completions, the wire most compatible vendors speak.
-/// let model = norte::presets::openai_chat("my-model", "sk-test", capabilities)?;
-/// # }
-/// # Ok::<(), norte::Error>(())
-/// ```
+/// Built-in credential-free service descriptors, grouped by provider.
+/// The host materializes them through [`http::VendorProfile::builder`], then
+/// binds credentials, transport, model identity, and the operation adapter.
 pub mod presets {
     #[cfg(feature = "anthropic")]
-    pub use norte_anthropic::presets::{
-        anthropic, anthropic_batch_preset, anthropic_preset, anthropic_profile,
-    };
+    pub use norte_anthropic::presets as anthropic;
     #[cfg(feature = "bedrock")]
-    pub use norte_bedrock::presets::{
-        bedrock_converse, bedrock_converse_profile, bedrock_converse_profile_with_api_key,
-        bedrock_presets, bedrock_rerank_preset,
-    };
+    pub use norte_bedrock::presets as bedrock;
+    #[cfg(feature = "elevenlabs")]
+    pub use norte_elevenlabs::presets as elevenlabs;
     #[cfg(feature = "gemini")]
-    pub use norte_gemini::presets::{
-        gemini, gemini_batch_preset, gemini_decisions_preset, gemini_embeddings_preset,
-        gemini_preset, gemini_profile,
-    };
+    pub use norte_gemini::presets as gemini;
+    #[cfg(feature = "mistral")]
+    pub use norte_mistral::presets as mistral;
     #[cfg(feature = "openai")]
-    pub use norte_openai::presets::{
-        openai_batch_preset, openai_chat, openai_chat_preset, openai_chat_profile,
-        openai_embeddings, openai_embeddings_preset, openai_embeddings_profile,
-        openai_media_preset, openai_presets, openai_responses, openai_responses_preset,
-        openai_responses_profile, openrouter_preset,
-    };
+    pub use norte_openai::presets as openai;
+    #[cfg(feature = "stability")]
+    pub use norte_stability::presets as stability;
+    #[cfg(feature = "systemone")]
+    pub use norte_systemone::presets as systemone;
+    #[cfg(feature = "systemone")]
+    pub use norte_systemone::presets::subq;
+    #[cfg(feature = "voyage")]
+    pub use norte_voyage::presets as voyage;
 }
 
 /// The types an application imports once.
@@ -141,8 +129,8 @@ pub mod prelude {
     pub use norte_core::FnExecutor;
     pub use norte_core::blob::InMemoryBlobStore;
     pub use norte_core::{
-        Capabilities, Error, Layer, Message, Modality, Model, ModelRef, Part, Role, ToolOutput,
-        ToolRegistry, TurnOptions, Usage,
+        Error, GenerationCapabilities, Layer, Message, Modality, Model, ModelRef, Part, Role,
+        ToolOutput, ToolRegistry, TurnOptions, Usage,
     };
 
     // The host tool suite needs a native target: it runs processes and touches

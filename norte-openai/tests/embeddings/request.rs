@@ -37,15 +37,18 @@ fn encoding_and_dimensions_are_written_when_asked() {
 
 #[test]
 fn a_capability_the_model_does_not_declare_is_a_typed_error() {
-    let mut narrow = capabilities();
-    narrow.supports_dimensions = false;
-    narrow.encoding_formats.clear();
-    let adapter = <OpenAiEmbeddings as WireAdapter>::new(
-        model().expect("model"),
-        profile().expect("profile"),
-        narrow,
-    )
-    .expect("adapter");
+    let narrow = EmbeddingCapabilities::builder()
+        .input(norte_core::Modality::Text)
+        .max_batch(4)
+        .build()
+        .expect("capabilities");
+    let reference = model().expect("model");
+    let service = ServiceBinding::builder(profile().expect("profile"))
+        .build()
+        .expect("service");
+    let adapter =
+        OpenAiEmbeddings::new(service.bind_reference(reference).expect("binding"), narrow)
+            .expect("adapter");
     let error = adapter
         .request_body(&text_request(&["x"]).expect("request").with_dimensions(10))
         .expect_err("dimensions");
@@ -77,17 +80,20 @@ fn media_is_refused_because_this_wire_is_text_only() {
     assert!(matches!(error, Error::Capability { .. }), "{error}");
 
     // And one that declares images still cannot put them on this wire.
-    let mut wide = capabilities();
-    wide.modalities.allow_input(
-        norte_core::Modality::Image,
-        norte_core::ModalityLimits::default(),
-    );
-    let adapter = <OpenAiEmbeddings as WireAdapter>::new(
-        model().expect("model"),
-        profile().expect("profile"),
-        wide,
-    )
-    .expect("adapter");
+    let wide = EmbeddingCapabilities::builder()
+        .input(norte_core::Modality::Text)
+        .input(norte_core::Modality::Image)
+        .max_batch(4)
+        .supports_dimensions(true)
+        .encoding_format(EncodingFormat::Base64)
+        .build()
+        .expect("capabilities");
+    let reference = model().expect("model");
+    let service = ServiceBinding::builder(profile().expect("profile"))
+        .build()
+        .expect("service");
+    let adapter = OpenAiEmbeddings::new(service.bind_reference(reference).expect("binding"), wide)
+        .expect("adapter");
     let error = adapter.request_body(&request).expect_err("text only");
     assert!(matches!(error, Error::InvalidInput(_)), "{error}");
 }

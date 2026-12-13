@@ -37,13 +37,18 @@ impl OpenAiResponses {
         options: ResponsesOptions<'_>,
     ) -> Result<u64> {
         validate_model(self.reference(), request)?;
-        let body = self.prepare(request, self.profile.quirks(), Mode::Count(options))?;
+        let body = self.prepare(
+            request,
+            self.binding.profile().quirks(),
+            Mode::Count(options),
+        )?;
         let path = self
-            .profile
-            .endpoint_for(&self.reference, Endpoint::CountTokens)?;
-        let request = HttpRequest::post_json(&self.profile, &path, &body)?;
+            .binding
+            .profile()
+            .endpoint_for(self.binding.reference(), Endpoint::CountTokens)?;
+        let request = HttpRequest::post_json(self.binding.profile(), &path, &body)?;
         let response =
-            norte_http::ported::check_status(self.transport.send(request).await?).await?;
+            norte_http::ported::check_status(self.binding.transport().send(request).await?).await?;
         Ok(norte_http::ported::read_dto::<Count>(response)
             .await?
             .input_tokens)

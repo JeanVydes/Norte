@@ -1,28 +1,49 @@
 //! `CountTokens` shares its prompt with Responses, not Chat's tool wrapper or generation controls.
 use norte_core::{
-    Capabilities, Message, ModelRef, ModelRequest, Result, ToolKind, ToolSpec,
-    token_count::TokenCounter,
+    GenerationCapabilities, GenerationSupport, Message, ModelRef, ModelRequest, Result,
+    SupportedParam, ToolKind, ToolSpec, token_count::TokenCounter,
 };
-use norte_http::{Endpoint, WireAdapter};
-use norte_openai::{OpenAiChat, OpenAiResponses, openai_chat_profile, openai_responses_profile};
+use norte_http::{AuthScheme, Endpoint, GenerationWire, ServiceBinding, VendorProfile};
+use norte_openai::{OpenAiChat, OpenAiResponses, presets};
 use norte_testing::files_server::{Answer, Server};
 use serde_json::{Value, json};
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the fixture verifies one end-to-end count and batch contract"
+)]
 async fn responses_count_sends_the_shared_prompt_but_not_generation_settings() -> Result<()> {
     let server = Server::start(vec![Answer::json(r#"{"input_tokens":27}"#)]);
-    let mut profile =
-        openai_responses_profile("test")?.with_endpoint(Endpoint::CountTokens, "private/count");
-    profile.base_url = server
-        .base
-        .parse()
-        .map_err(|e| norte_core::Error::InvalidInput(format!("fixture URL: {e}")))?;
-    let model = ModelRef::new(profile.provider.clone(), "caller-choice".parse()?);
-    let caps = Capabilities::builder()
+    let profile = VendorProfile::builder()
+        .preset(presets::responses()?)
+        .auth(AuthScheme::bearer("test"))
+        .base_url(&server.base)
+        .endpoint(Endpoint::CountTokens, "private/count")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "caller-choice".parse()?);
+    let caps = GenerationCapabilities::builder()
+        .generation(
+            GenerationSupport::builder()
+                .supported(SupportedParam::MaxOutputTokens)
+                .build(),
+        )
         .tool_kind(ToolKind::Function)
-        .build();
-    let port = OpenAiResponses::new(model.clone(), profile, caps.clone())?;
-    let chat = OpenAiChat::new(model.clone(), openai_chat_profile("unused")?, caps)?;
+        .build()
+        .expect("valid capabilities");
+    let service = ServiceBinding::builder(profile).build()?;
+    let port = OpenAiResponses::new(service.bind_reference(model.clone())?, caps.clone())?;
+    let chat = OpenAiChat::new(
+        ServiceBinding::builder(
+            VendorProfile::builder()
+                .preset(presets::chat()?)
+                .auth(AuthScheme::bearer("unused"))
+                .build()?,
+        )
+        .build()?
+        .bind_reference(model.clone())?,
+        caps,
+    )?;
     let mut req = ModelRequest::new(model, vec![Message::system("rules"), Message::user("look")]);
     req.params.max_output_tokens = Some(5);
     let schema = json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"}}});
@@ -113,19 +134,20 @@ async fn responses_count_sends_the_shared_prompt_but_not_generation_settings() -
 /// Assert on the JSONL row actually received inside the Files multipart upload.
 async fn upload_manifest(port: &OpenAiResponses, bytes: Vec<u8>) -> Result<Value> {
     use norte_core::{FileSource, FileUploadRequest, MimeType, ProviderFiles};
-    use norte_http::HttpClient;
+    use norte_http::ServiceBinding;
     use norte_openai::OpenAiFiles;
-    use std::sync::Arc;
 
     let server = Server::start(vec![Answer::json(
         r#"{"id":"file-fixture","purpose":"batch"}"#,
     )]);
-    let mut profile = port.profile().clone();
-    profile.base_url = server
-        .base
-        .parse()
-        .map_err(|e| norte_core::Error::InvalidInput(format!("fixture URL: {e}")))?;
-    let file = OpenAiFiles::new(profile, Arc::new(HttpClient::new()?))
+    let profile = port
+        .profile()
+        .clone()
+        .into_builder()
+        .base_url(&server.base)
+        .endpoint(Endpoint::Files, "files")
+        .build()?;
+    let file = OpenAiFiles::new(ServiceBinding::builder(profile).build()?)?
         .upload(
             FileUploadRequest::new(
                 "batch.jsonl",

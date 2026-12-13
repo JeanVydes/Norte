@@ -117,7 +117,7 @@ async fn the_response_head_metadata_reaches_the_stream() -> Result<()> {
         body: norte_http::ported::body_of(bytes(frames::STOP_END_TURN)?),
     };
     let stream = norte_bedrock::converse::EventStreamEvent::stream_of(response);
-    let model = WireAdapter::decode_stream(&adapter()?, stream);
+    let model = GenerationWire::decode_stream(&adapter()?, stream);
     let events: Vec<_> = model.collect::<Vec<_>>().await;
     let metadata = events
         .iter()

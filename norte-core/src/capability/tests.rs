@@ -1,6 +1,16 @@
 use std::str::FromStr;
 
+use norte_types::GenerationSupport;
+
 use super::*;
+use crate::{
+    domain::{
+        media::{MediaKind, MimeType},
+        part::Part,
+    },
+    error::Error,
+    id::ModelRef,
+};
 
 fn model() -> ModelRef {
     ModelRef::from_str("openai/gpt-5").expect("model")

@@ -1,8 +1,10 @@
 //! Building a capability descriptor field by field.
 
+use norte_types::GenerationSupport;
+
 use super::{
-    CacheMechanism, Feature, GenerationCapabilities, GenerationSupport, Modality, ModalityLimits,
-    Reasoning, StreamingGranularity, StructuredOutputMode, ToolKind,
+    CacheMechanism, Feature, GenerationCapabilities, Modality, ModalityLimits, Reasoning,
+    StreamingGranularity, StructuredOutputMode, ToolKind,
 };
 
 /// Fluent, fully typed constructor for [`GenerationCapabilities`], started by

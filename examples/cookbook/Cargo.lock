@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "norte"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "norte-anthropic",
  "norte-bedrock",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "norte-anthropic"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "norte-bedrock"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "norte-core"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "norte-elevenlabs"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte-core",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "norte-gemini"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "norte-http"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -955,7 +955,7 @@ dependencies = [
 
 [[package]]
 name = "norte-macros"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "norte-mcp"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "norte-mistral"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte-core",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "norte-openai"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "norte-otel"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1023,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "norte-stability"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte-core",
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "norte-systemone"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte-core",
@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "norte-testing"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1055,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "norte-tools"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "norte-types"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "norte-voyage"
-version = "0.0.2"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte-core",

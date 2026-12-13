@@ -7,7 +7,7 @@ All notable changes to Norte are recorded here. The format follows
 Every crate in the workspace shares the version in `[workspace.package]`, so one
 entry describes the whole set.
 
-## [0.0.2] - Unreleased
+## [0.1.0] - Unreleased
 
 Draft. Not published.
 

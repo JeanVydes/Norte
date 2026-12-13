@@ -67,7 +67,7 @@ route metadata is not an authorization or a per-model capability.
   check that each audio event carries its reported MIME type and sample rate
   when available. [Tool call fixtures](https://github.com/JeanVydes/Norte/blob/main/norte/tests/realtime_wires/codec.rs)
   cover native opaque identifiers used to reply to a call.
-* **Fragmented HTTP streams.** [Native wire fixtures](https://github.com/JeanVydes/Norte/blob/main/norte-testing/tests/stream_contract.rs)
+* **Fragmented HTTP streams.** [Native wire fixtures](https://github.com/JeanVydes/Norte/blob/main/norte/tests/stream_contract.rs)
   exercise fragmented events and termination through the production adapter
   paths. [SSE decoder tests](https://github.com/JeanVydes/Norte/blob/main/norte-http/tests/unit/sse_tests.rs)
   cover mixed line endings, valid split UTF-8, malformed bytes and frame limits.

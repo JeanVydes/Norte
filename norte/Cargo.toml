@@ -98,3 +98,7 @@ required-features = ["anthropic", "gemini", "openai", "stability", "testing"]
 [[test]]
 name = "assessment_wires"
 required-features = ["mistral","systemone","gemini","openai","testing"]
+
+[[test]]
+name = "stream_contract"
+required-features = ["anthropic", "openai", "testing"]

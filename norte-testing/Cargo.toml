@@ -34,9 +34,6 @@ async-trait = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 norte-http = { workspace = true }
-norte-openai = { workspace = true }
-norte-anthropic = { workspace = true }
-norte-gemini = { workspace = true }
 
 # Overrides the workspace's lint table (Cargo allows one or the other), so the
 # shared lints are restated here with `panic` allowed.

@@ -105,7 +105,9 @@ def readme_crate_table():
     for member, name, summary in workspace_crates():
         # The first sentence is enough for the README; the guide keeps all of it.
         short = summary.split(". ", 1)[0].rstrip(".")
-        lines.append(f"| [`{name}`]({member}/) | {short}. |")
+        lines.append(
+            f"| [`{name}`](https://github.com/JeanVydes/Norte/tree/main/{member}) | {short}. |"
+        )
     return "\n".join(lines)
 
 

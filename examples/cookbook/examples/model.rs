@@ -7,7 +7,7 @@
 //! finish reason and usage.
 //!
 //! Every native adapter implements this streaming primitive. To collect a
-//! single neutral assistant message, use `norte::collect(&model, request)`;
+//! single neutral assistant message, use `norte::stream::collect(&model, request)`;
 //! it assembles the same stream and does not imply a separate native blocking
 //! HTTP endpoint.
 //!

@@ -21,20 +21,21 @@ workflow for contributing.
   execution; `src/blob.rs`, `src/media_adapter.rs` and `src/preprocess.rs` own
   the blob and media seams. `src/lib.rs` lists the public modules and re-exports.
   Session lifecycle and conversation persistence belong to the host application.
-- `norte-http/` — shared HTTP transport, `VendorProfile`, auth schemes and
-  `HttpMedia`.
-- `norte-openai/`, `norte-anthropic/`, `norte-gemini/` — the wire
-  adapters and the native vendor presets.
-- `norte-tools/` — the default host tool suite, including the `command`
-  executor.
-- `norte-mcp/` — Model Context Protocol integration.
-- `norte-testing/` — the scripted model, fixture replayer, request probe
-  and conformance suites.
-- `norte-macros/` — the procedural macros used across the workspace.
-- `examples/cookbook/` — older, standalone recipes; these are not current
-  workspace members and are not validated against the current API.
-- `benchmarks/` — benchmark sources with their own manifests and documentation,
-  not current workspace members.
+- `norte-http/` — shared HTTP and socket transport, service profiles, auth
+  schemes, and provider-file media.
+- `norte-openai/`, `norte-anthropic/`, `norte-gemini/`, `norte-bedrock/`,
+  `norte-mistral/`, `norte-voyage/`, `norte-systemone/`, `norte-stability/`,
+  and `norte-elevenlabs/` — protocol codecs and operation adapters.
+- `norte-types/` — shared semantic identifiers, capability types and wire
+  deviations; `norte-macros/` — procedural macros used by the facade.
+- `norte-otel/`, `norte-tools/`, and `norte-mcp/` — optional telemetry,
+  filesystem/process tools, and Model Context Protocol integrations.
+- `norte-testing/` — a reusable public library of scripted models, fixture
+  replay, request probes and conformance helpers.
+- `examples/cookbook/` — standalone examples compiled in CI against the
+  current API; they are not published crates or workspace members.
+- `benchmarks/` — reproducible benchmark sources and evidence with their own
+  manifests; they are not workspace members.
 - `guide/` — the multi-page user guide, written in Markdown and built with
   [mdBook](https://rust-lang.github.io/mdBook/) (`mdbook serve guide`). CI
   publishes it to GitHub Pages from `dev`; a pull request only builds it.
@@ -42,7 +43,7 @@ workflow for contributing.
 
 ## How to Contribute
 
-1. **Fork the repository** and create your branch from `dev`.
+1. **Fork the repository** and create your branch from `main`.
 2. **Make changes in the crate that owns the behaviour.** Core contracts live in
    `norte-core`; vendor translations live in the wire crates; host tools
    live in `norte-tools`.
@@ -146,61 +147,28 @@ benchmarks may contact paid models.
    the dependency rule.
 4. Add conformance coverage if it implements an adapter or a port.
 
-## API stability (NFR-2)
+## API stability
 
-Norte follows [semantic versioning](https://semver.org/).
+Norte follows [semantic versioning](https://semver.org/). While the major
+version is zero, a new minor release may include breaking API changes. The
+changelog and migration guide identify those changes. Patch releases preserve
+the published API, and additive changes should remain source-compatible where
+practical. The project does not promise permanent stability for every public
+contract before `1.0.0`.
 
-- **Patch** releases fix behaviour without changing the public API.
-- **Minor** releases add public API in a backwards-compatible way.
-- **Major** releases may change the public API. **Breaking changes to the neutral
-  model — the domain types, capability descriptors and ports in
-  `norte-core` — require a major version.**
-
-Practically:
-
-- The neutral model is the stable surface. Internal modules may move in a minor
-  release; re-exports from a crate root may not be removed in a minor release.
-- Types marked `#[non_exhaustive]` may gain variants in a minor release; match
-  them with a `_` arm.
-- `capabilities_from_json` is a host-configuration bridge. Its schema tracks the
-  neutral model and is versioned with it.
-- Every public item carries a doc comment; run `cargo doc --workspace --no-deps`
-  with warnings denied before publishing.
+Every public item needs a doc comment. Before a release, run
+`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` and review the
+public API migration notes.
 
 ## Publishing crates
 
-The library crates are `norte`, `norte-core`, `norte-macros`, `norte-http`,
-`norte-openai`, `norte-anthropic`, `norte-gemini`, `norte-tools`, `norte-mcp` and `norte-testing`. The facade's optional `testing` dependency pulls
-`norte-testing` into the workspace through its path dependency. The
-cookbook and benchmark sources are not current workspace members.
-
-One command does the whole set, in dependency order, and it works before anything
-is on the registry: `cargo publish --workspace` stands up a temporary local
-registry so each crate is verified against the ones published a moment earlier in
-the same run.
-
-```bash
-cargo publish --workspace --dry-run   # the whole set: packaged, verified, not uploaded
-cargo publish --workspace             # for real
-```
-
-The release checklist:
-
-1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-   `cargo test --workspace`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`.
-2. `cargo publish --workspace --dry-run` clean, with eleven `Uploading` lines and
-   no crate skipped.
-3. The version bumped in `[workspace.package]` and in every `norte-*`
-   `version = "…"` entry of the workspace manifest, plus a `CHANGELOG.md` entry.
-4. `cargo login` once with a crates.io API token for the publishing account;
-   `cargo publish` asks for the one-time code if 2FA is enabled.
-5. After the first release, point the README's install block at the registry
-   (`norte = { version = "0.1" }`) instead of at the git branch.
-
-Every published crate carries `license`, `description`, `homepage`, `repository`,
-`readme`, `keywords` and `categories`; `cargo publish` warns when one is missing.
-A copy of the workspace `LICENSE` sits next to each published crate's
-`Cargo.toml`, so the license text travels inside the published tarball.
+Norte contains 18 publishable crates with internal dependencies. Follow the
+single versioned, topological procedure in [`RELEASING.md`](RELEASING.md); do not
+publish the workspace in one command or bypass Cargo verification. The release
+procedure covers package inspection, dependency waves, registry resolution,
+external consumers, tagging and recovery from a partial upload. Never place a
+crates.io token in a source file, issue or commit. Use Cargo's configured
+credential provider and complete any interactive authentication locally.
 
 ## Reporting issues
 

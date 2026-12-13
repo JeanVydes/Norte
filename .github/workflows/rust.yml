@@ -216,8 +216,8 @@ jobs:
       - name: Exercise real OpenTelemetry providers and exporters
         run: cargo run --release --manifest-path benchmarks/otel-runtime/Cargo.toml
 
-  live:
-    name: Live Provider Smoke (FR-TEST-2)
+  live-mcp:
+    name: Live MCP Streamable HTTP smoke
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
@@ -226,13 +226,23 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run the recorded and live provider smoke tests
-        run: cargo test -p norte-testing --test live -- --ignored --nocapture
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - name: Start the reference Streamable HTTP server
+        run: |
+          setsid npx --yes @modelcontextprotocol/server-everything@2.4.1 streamableHttp > "$RUNNER_TEMP/mcp-server.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/mcp-server.pid"
+          for attempt in $(seq 1 30); do
+            if bash -c '</dev/tcp/127.0.0.1/3001' 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/mcp-server.log"
+          exit 1
+      - name: Run the ignored live MCP loopback tests
+        run: cargo test -p norte-mcp --test http_probe -- --ignored --nocapture
+      - name: Stop the reference server
+        if: always()
+        run: kill -- "-$(cat "$RUNNER_TEMP/mcp-server.pid")" 2>/dev/null || true
 
   wasm:
     name: Wasm Targets

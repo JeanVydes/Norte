@@ -136,9 +136,11 @@ runner are checked in so the run does not depend on ignored local corpus files.
 The runtime matrix compiled all workspace libraries with all features for
 `wasm32-unknown-unknown` and `wasm32-wasip2`. Browser Fetch tests ran in
 headless Chrome: two `norte-http` tests and one provider-blind Voyage ranking
-test passed against local peers. The WASI ranking fixture passed through
-Wasmtime against a local peer. These verify the exercised paths, not all SDK
-operations or provider CORS behavior.
+test passed against local peers. On PR #8's SDK revision `7b23bde`,
+`python3 scripts/check-wasi-ranking.py` built the `wasm32-wasip2` ranking
+consumer and ran it with Wasmtime 48.0.11. The peer observed the expected
+`POST /rank-fixture` and typed JSON body, returned HTTP 200, and the consumer
+validated the ranking result. The fixture covers the local WASI HTTP path.
 
 The [SubQ live observations](https://github.com/JeanVydes/Norte/tree/main/benchmarks/subq-conformance) were made
 against the documented API origin with synthetic inputs and pinned model IDs.

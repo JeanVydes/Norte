@@ -13,7 +13,7 @@
 | `norte-gemini` | Google Gemini client: generateContent with streaming, function calls, safety ratings and cached content |
 | `norte-bedrock` | Amazon Bedrock client: Converse and ConverseStream with AWS EventStream framing, SigV4 and reasoning continuity |
 | `norte-mistral` | Native file jobs, classification and moderation on Mistral-compatible wires |
-| `norte-voyage` | Native file batches on Voyage-compatible wires |
+| `norte-voyage` | Voyage-compatible reranking and native file batches |
 | `norte-systemone` | System One decision snapshots over a host-configured HTTP wire |
 | `norte-stability` | Native Stability image generation and inpainting over Norte HTTP |
 | `norte-elevenlabs` | Native sound effects and music generation over Norte HTTP |

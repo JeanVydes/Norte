@@ -150,8 +150,8 @@ impl CloudVeoBuilder {
     /// Validates the scope and the deployment's configured job routes.
     ///
     /// # Errors
-    /// Rejects missing or invalid project/location values, unsupported quirks,
-    /// or profiles without the two Cloud Veo routes.
+    /// Rejects missing or invalid project/location values, an incompatible wire family,
+    /// unsupported quirks, or profiles without the two Cloud Veo routes.
     pub fn build(self) -> Result<CloudVeo> {
         let project = self
             .project
@@ -173,6 +173,9 @@ impl CloudVeoBuilder {
             "projects/{project}/locations/{location}/publishers/google/models/{}",
             self.binding.reference().model
         );
+        self.binding
+            .profile()
+            .validate_wire_family(&[crate::WIRE_CLOUD_VEO])?;
         self.binding.profile().validate_quirks(|_| false)?;
         for endpoint in [Endpoint::VideoGeneration, Endpoint::VideoOperation] {
             self.binding

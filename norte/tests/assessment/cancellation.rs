@@ -39,7 +39,7 @@ fn dropping_an_inflight_decision_releases_the_http_operation() -> Result<()> {
     let model = ModelRef::new("fixture".parse()?, "test".parse()?);
     let profile = VendorProfile::builder()
         .provider(model.provider.clone())
-        .wire("snap")
+        .wire(norte_systemone::WIRE_DECISIONS)
         .base_url("https://invalid.example")
         .endpoint(Endpoint::Decision, "systemone")
         .build()?;

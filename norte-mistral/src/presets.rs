@@ -1,5 +1,6 @@
 //! Inspectable presets for the native protocol surfaces.
 
+use crate::{WIRE_BATCH, WIRE_CLASSIFICATION, WIRE_MODERATION};
 use norte_core::{Result, operation::InferenceOperation as Op};
 use norte_http::{
     AuthRequirement, Endpoint,
@@ -16,7 +17,7 @@ pub fn batch() -> Result<WirePreset<'static>> {
             PresetRoute::new(Endpoint::BatchJobs, "batch/jobs", Some(Op::Batch))
                 .with_resources(&[PresetResource::ProviderFiles]),
         ];
-    surface("mistral.batch", ROUTES)
+    surface(WIRE_BATCH, ROUTES)
 }
 
 /// The classification surface for the public Mistral API.
@@ -36,7 +37,7 @@ pub fn classification() -> Result<WirePreset<'static>> {
             Some(Op::Classification),
         ),
     ];
-    surface("mistral.classification", ROUTES)
+    surface(WIRE_CLASSIFICATION, ROUTES)
 }
 
 /// The moderation surface for the public Mistral API.
@@ -49,7 +50,7 @@ pub fn moderation() -> Result<WirePreset<'static>> {
         "chat/moderations",
         Some(Op::Moderation),
     )];
-    surface("mistral.moderation", ROUTES)
+    surface(WIRE_MODERATION, ROUTES)
 }
 
 fn surface(wire: &str, routes: &'static [PresetRoute<'static>]) -> Result<WirePreset<'static>> {

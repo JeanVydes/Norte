@@ -1,5 +1,6 @@
 //! Inspectable presets for the native protocol surfaces.
 
+use crate::{WIRE_BATCH, WIRE_RERANK};
 use norte_core::{Result, operation::InferenceOperation as Op};
 use norte_http::{
     AuthRequirement, Endpoint,
@@ -16,7 +17,7 @@ pub fn batch() -> Result<WirePreset<'static>> {
             PresetRoute::new(Endpoint::BatchJobs, "batches", Some(Op::Batch))
                 .with_resources(&[PresetResource::ProviderFiles]),
         ];
-    surface("voyage.batch", ROUTES)
+    surface(WIRE_BATCH, ROUTES)
 }
 
 /// The rerank surface for the public Voyage API.
@@ -29,7 +30,7 @@ pub fn rerank() -> Result<WirePreset<'static>> {
         "rerank",
         Some(Op::Rerank),
     )];
-    surface("voyage.rerank", ROUTES)
+    surface(WIRE_RERANK, ROUTES)
 }
 
 fn surface(wire: &str, routes: &'static [PresetRoute<'static>]) -> Result<WirePreset<'static>> {

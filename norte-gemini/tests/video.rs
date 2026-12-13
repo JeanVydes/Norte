@@ -17,7 +17,7 @@ fn port(server: &Server) -> Result<(CloudVeo, ModelRef)> {
 fn port_with_rendering(server: &Server, rendering: VeoRendering) -> Result<(CloudVeo, ModelRef)> {
     let profile = VendorProfile::builder()
         .provider("cloud")
-        .wire("cloud.veo")
+        .wire(norte_gemini::WIRE_CLOUD_VEO)
         .base_url(&server.base)
         .endpoint(
             Endpoint::VideoGeneration,
@@ -41,6 +41,34 @@ fn port_with_rendering(server: &Server, rendering: VeoRendering) -> Result<(Clou
         .build()?,
         model,
     ))
+}
+
+#[test]
+fn cloud_veo_rejects_another_wire_before_http() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("google-cloud")
+        .wire(norte_gemini::WIRE_GENERATE)
+        .base_url(&server.base)
+        .endpoint(Endpoint::VideoGeneration, "models/video:predictLongRunning")
+        .endpoint(
+            Endpoint::VideoOperation,
+            "models/video:fetchPredictOperation",
+        )
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "video-model".parse()?);
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model)?;
+    assert!(
+        CloudVeo::builder(binding)
+            .project("team")
+            .location("region")
+            .build()
+            .is_err()
+    );
+    assert!(server.recorded().is_empty());
+    Ok(())
 }
 #[tokio::test]
 async fn video_submission_polling_and_extension_preserve_native_states() -> Result<()> {

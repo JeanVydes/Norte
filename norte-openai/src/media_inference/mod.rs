@@ -31,8 +31,11 @@ impl OpenAiMediaInference {
     /// Bind a model to an HTTP port, without contacting or discovering a provider.
     ///
     /// # Errors
-    /// A model belonging to another provider is refused.
+    /// A profile with a wire family other than the native media family is refused.
     pub fn new(binding: ModelBinding, scope: Option<String>) -> Result<Self> {
+        binding
+            .profile()
+            .validate_wire_family(&[crate::WIRE_MEDIA])?;
         binding.profile().validate_quirks(|_| false)?;
         let client = PortedClient::new(binding.transport().clone());
         Ok(Self {

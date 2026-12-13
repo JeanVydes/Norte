@@ -2,6 +2,9 @@
 //! Native routes choose the model: the bound model is a host label for the deployment,
 //! not a string silently inserted into a wire without a model field.
 #![forbid(unsafe_code)]
+/// Wire family name of native Stability image generation and inpainting.
+pub const WIRE_IMAGE: &str = "stability.image";
+
 use norte_core::{
     Error, MediaKind, MediaPart, MediaSource, MimeType, Result,
     image_inference::{
@@ -41,7 +44,7 @@ pub mod presets {
         ];
         Ok(WirePreset::new(
             "stability".parse()?,
-            "stability.image".parse()?,
+            crate::WIRE_IMAGE.parse()?,
             "https://api.stability.ai/v2beta",
             ROUTES,
         )?
@@ -63,8 +66,9 @@ impl StabilityImages {
     /// Bind a model and explicitly configured operation routes.
     ///
     /// # Errors
-    /// Rejects a model from another provider.
+    /// Rejects a profile with another wire family or unsupported quirk.
     pub fn new(binding: ModelBinding) -> Result<Self> {
+        binding.profile().validate_wire_family(&[WIRE_IMAGE])?;
         binding.profile().validate_quirks(|_| false)?;
         Ok(Self { binding })
     }

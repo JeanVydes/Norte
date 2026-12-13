@@ -99,7 +99,7 @@ impl BedrockConverse {
     /// # Errors
     /// Rejects a foreign wire family or quirks this codec cannot apply.
     pub fn new(binding: ModelBinding, capabilities: GenerationCapabilities) -> Result<Self> {
-        if binding.profile().wire().as_str() != WIRE_CONVERSE {
+        if !binding.profile().wire().matches_any(&[WIRE_CONVERSE]) {
             return Err(norte_core::Error::InvalidInput(format!(
                 "bedrock converse requires wire {WIRE_CONVERSE}, received {}",
                 binding.profile().wire()

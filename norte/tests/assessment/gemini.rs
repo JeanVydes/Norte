@@ -43,11 +43,12 @@ async fn native_media_confidence_and_prompt_block_are_not_invented_per_question(
             r#"{"answers":{"clear":{"type":"noul","noul":0.1,"confidence":0.9}},"prompt_feedback":{"block_reason":"SAFETY"}}"#,
         ),
     ]);
-    let a = GeminiDecision::new(support::bind(
+    let a = GeminiDecision::new(support::bind_wire(
         &s,
         Endpoint::Decision,
         "v1beta/decisions",
         8192,
+        norte_gemini::WIRE_DECISIONS,
     )?)?;
     let r = req().with_media([MediaPart::new(
         MediaKind::Audio,

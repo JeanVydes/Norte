@@ -10,6 +10,25 @@ use norte_http::{AuthScheme, HttpClient, ServiceBinding, VendorProfile};
 use norte_testing::files_server::{Answer, Server};
 use std::{sync::Arc, time::Duration};
 
+#[test]
+fn audio_adapter_rejects_another_wire_before_http() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("host")
+        .wire("stability.image")
+        .base_url(&server.base)
+        .endpoint(norte_http::Endpoint::AudioGeneration, "sound-generation")
+        .endpoint(norte_http::Endpoint::MusicGeneration, "music")
+        .build()?;
+    let model = ModelRef::new(profile.provider().clone(), "audio-model".parse()?);
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_reference(model)?;
+    assert!(ElevenLabsAudio::new(binding).is_err());
+    assert!(server.recorded().is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn music_is_not_a_sound_effect_and_billing_is_not_a_token_count() -> Result<()> {
     let server = Server::start(vec![

@@ -60,11 +60,30 @@ pub struct OpenAiBatch {
 
 impl OpenAiBatch {
     /// Binds the control-plane profile, transport and nonsecret account namespace.
+    /// Defers profile validation until the first operation for source compatibility.
+    /// Prefer [`Self::try_new`] when the host wants construction to fail early.
     #[must_use]
     pub fn new(service: ServiceBinding, scope: Option<String>) -> Self {
         Self { service, scope }
     }
+    /// Binds an `OpenAI` batch control surface and checks its wire and route eagerly.
+    ///
+    /// # Errors
+    /// Rejects a profile with another wire family or no batch jobs collection.
+    pub fn try_new(service: ServiceBinding, scope: Option<String>) -> Result<Self> {
+        service
+            .profile()
+            .validate_wire_family(&[crate::WIRE_BATCH])?;
+        service.profile().collection_route(Endpoint::BatchJobs)?;
+        Ok(Self { service, scope })
+    }
+    fn validate_wire(&self) -> Result<()> {
+        self.service
+            .profile()
+            .validate_wire_family(&[crate::WIRE_BATCH])
+    }
     fn resource(&self, job: &JobRef) -> Result<String> {
+        self.validate_wire()?;
         job.validate_owner(
             InferenceOperation::Batch,
             self.service.profile().provider(),
@@ -170,6 +189,7 @@ fn validate_id(id: &str) -> Result<()> {
 impl NativeBatch for OpenAiBatch {
     type Input = BatchInput;
     async fn submit(&self, input: BatchInput) -> Result<BatchJob> {
+        self.validate_wire()?;
         input
             .file
             .validate_owner(self.service.profile().provider(), self.scope.as_deref())?;
@@ -212,6 +232,7 @@ impl norte_core::batch::BatchControl for OpenAiBatch {
             has_more: bool,
             last_id: Option<String>,
         }
+        self.validate_wire()?;
         if !(1..=100).contains(&limit) {
             return Err(Error::InvalidInput(
                 "batch page limit must be 1..=100".into(),

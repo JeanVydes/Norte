@@ -14,6 +14,22 @@ use norte_openai::{
 };
 use norte_testing::files_server::{Answer, Server};
 
+#[tokio::test]
+async fn batch_rejects_another_wire_before_http() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("openai")
+        .wire(norte_openai::WIRE_CHAT)
+        .base_url(&server.base)
+        .endpoint(norte_http::Endpoint::BatchJobs, "batches")
+        .build()?;
+    let service = ServiceBinding::builder(profile).build()?;
+    assert!(OpenAiBatch::try_new(service.clone(), None).is_err());
+    assert!(OpenAiBatch::new(service, None).list(None, 5).await.is_err());
+    assert!(server.recorded().is_empty());
+    Ok(())
+}
+
 #[derive(serde::Deserialize)]
 struct Response {
     output: Vec<serde::de::IgnoredAny>,

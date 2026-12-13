@@ -1,7 +1,7 @@
 //! Agent Runtime wire; the control plane and Converse endpoints do not serve rerank.
 use norte_core::rerank::correlate;
 use norte_core::rerank::{RankInput, RerankRequest, RerankResponse};
-use norte_core::{Error, Result};
+use norte_core::{Error, Result, WireFamily};
 use norte_http::ported::ranking::{RankExchange, RankingProtocol};
 
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,10 @@ struct ResultRow {
 pub struct AgentRanking;
 #[async_trait::async_trait]
 impl RankingProtocol for AgentRanking {
+    fn supports_wire_family(&self, family: &WireFamily) -> bool {
+        family.matches_any(&[crate::WIRE_AGENT_RUNTIME_RERANK])
+    }
+
     async fn rank(&self, model: &RankExchange, request: &RerankRequest) -> Result<RerankResponse> {
         let mut body = body(model, request)?;
         let mut rows = Vec::new();

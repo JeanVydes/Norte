@@ -94,7 +94,7 @@ impl OpenAiResponses {
     /// # Errors
     /// Rejects a foreign wire family or quirks this codec cannot apply.
     pub fn new(binding: ModelBinding, capabilities: GenerationCapabilities) -> Result<Self> {
-        if binding.profile().wire().as_str() != WIRE_RESPONSES {
+        if !binding.profile().wire().matches_any(&[WIRE_RESPONSES]) {
             return Err(norte_core::Error::InvalidInput(format!(
                 "openai responses requires wire {WIRE_RESPONSES}, received {}",
                 binding.profile().wire()

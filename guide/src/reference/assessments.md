@@ -20,24 +20,30 @@ operation. Authentication and response status handling run through Norte HTTP.
   It does not call structured generation, execute actions or choose policy thresholds.
 
 ```rust
-use norte_core::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question, QuestionKind};
-use norte_core::Result;
-use std::collections::BTreeMap;
+use norte::decision::{DecisionModel, DecisionOutcome, DecisionRequest, Evidence, Question};
+use norte::Result;
 
-async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionOutcome> {
-    let response = model.decide(DecisionRequest {
-        state: Evidence::Text(text),
-        media: Vec::new(),
-        questions: BTreeMap::from([("readable".into(), Question {
-            instructions: "Is the writing legible?".into(),
-            kind: QuestionKind::Predicate { positive: None, negative: None },
-        })]),
-    }).await?;
+pub async fn assess(model: &dyn DecisionModel, text: String) -> Result<DecisionOutcome> {
+    let request = DecisionRequest::new(Evidence::text(text))
+        .with_question("readable", Question::predicate("Is the writing legible?"))?;
+    let response = model.decide(request).await?;
     Ok(response.outcome)
 }
 ```
 
 ## Protocol boundaries
+
+### Decisions route evidence
+
+| Preset | Provider evidence | Norte evidence |
+| --- | --- | --- |
+| `norte_openai::presets::decision()` | The [OpenAI API reference](https://developers.openai.com/api/reference/resources/decisions/methods/create) documents `POST https://api.openai.com/v1/decisions` with bearer authentication. | The codec has local wire fixtures. Access for a specific project or model requires separate verification. |
+| `norte_gemini::presets::decision()` | The [Google Codelab](https://codelabs.developers.google.com/getting-started-with-gemini-decisions-api) selects `v1beta`. The official [Python Decisions client](https://github.com/googleapis/python-genai/blob/main/google/genai/_gaos/decisions.py) sends `POST /{api_version}/decisions`, and its [Developer API client](https://github.com/googleapis/python-genai/blob/main/google/genai/_api_client.py) configures `generativelanguage.googleapis.com` and `x-goog-api-key`. | The codec has local wire fixtures. Access for a specific project or model requires separate verification. |
+
+The presets describe routes and authentication requirements. Choose a model
+and declare its supported inputs and limits using evidence for your deployment.
+
+### Wire behavior
 
 The [Mistral classifier specification](https://docs.mistral.ai/api/endpoint/classifiers)
 defines different request envelopes for native raw-text and chat endpoints.

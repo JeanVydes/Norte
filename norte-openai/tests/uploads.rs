@@ -9,7 +9,7 @@ use norte_testing::files_server::{Answer, Server};
 fn profile(base: &str) -> Result<norte_http::VendorProfile> {
     norte_http::VendorProfile::builder()
         .provider("openai")
-        .wire("openai.chat")
+        .wire(norte_openai::WIRE_FILES)
         .base_url(base)
         .endpoint(Endpoint::Files, "files")
         .endpoint(Endpoint::Uploads, "uploads")
@@ -66,7 +66,7 @@ async fn configured_upload_route_and_session_id_are_preserved_safely() -> Result
     ]);
     let profile = VendorProfile::builder()
         .provider("openai")
-        .wire("openai.chat")
+        .wire(norte_openai::WIRE_FILES)
         .base_url(&server.base)
         .endpoint(Endpoint::Files, "tenant/v3/files")
         .endpoint(Endpoint::Uploads, "tenant/v3/uploads")

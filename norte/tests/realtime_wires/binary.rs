@@ -42,7 +42,7 @@ impl SocketProtocol for MixedWire {
 
 #[tokio::test]
 async fn independent_wire_preserves_text_and_binary_in_both_directions() -> Result<()> {
-    let (listener, profile, model) = fixture().await?;
+    let (listener, profile, model) = fixture("fixture").await?;
     let task = tokio::spawn(async move {
         let mut socket = peer(listener).await.expect("fixture peer");
         assert!(matches!(socket.next().await, Some(Ok(Message::Binary(b))) if b[..] == [0xff]));

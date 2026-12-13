@@ -8,17 +8,22 @@ publish = false
 description = "Small, runnable recipes for Norte: the facade alone at the root."
 
 [dependencies]
-# One dependency: the facade. It re-exports the core at its root and each
-# provider under its own module, so a recipe never names a crate directly.
-# `testing` brings the scripted model the offline recipes drive.
-norte = { path = "../../norte", features = ["openai", "testing"] }
+# The facade re-exports core contracts and feature-selected provider adapters.
+# `testing` supplies deterministic offline fixtures used by several recipes.
+norte = { path = "../../norte", features = ["full", "testing"] }
 async-trait = "0.1"
 base64 = "0.22"
+bytes = "1"
 futures-util = "0.3"
+opentelemetry = "0.33"
 schemars = "1"
 serde = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[dev-dependencies]
+# SDK providers are used only by the standalone OTel cookbook example.
+opentelemetry_sdk = { version = "0.33", features = ["trace", "metrics", "testing", "experimental_metrics_custom_reader"] }
 
 
 # Not a workspace member on purpose: the recipes are read and copied, not

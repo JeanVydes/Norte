@@ -43,6 +43,7 @@ impl OpenAiModerator {
         Self::with_images(binding, false)
     }
     fn with_images(binding: JsonBinding, images: bool) -> Result<Self> {
+        binding.check_wire_family(&[crate::WIRE_MODERATION])?;
         binding.check_with(Endpoint::Moderation, |q| {
             matches!(q, norte_http::Quirk::ModerationCategoryVerdictsOnly)
         })?;

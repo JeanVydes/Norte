@@ -17,6 +17,7 @@ dist/
 build/
 out/
 *.lock
+!/examples/cookbook/Cargo.lock
 docs/
 /*.env
 draft_*

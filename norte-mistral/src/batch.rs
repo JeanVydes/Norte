@@ -36,6 +36,9 @@ fn number(after: Option<&str>, limit: u8) -> Result<u64> {
         .map_err(|_| Error::InvalidInput("invalid batch page number".into()))
 }
 impl FileProtocol for Jobs {
+    fn supports_wire_family(&self, family: &norte_core::WireFamily) -> bool {
+        family.matches_any(&[crate::WIRE_BATCH])
+    }
     fn body(&self, owner: &FileBatch, input: Submission) -> Result<HttpRequest> {
         if input.files.is_empty() || input.files.len() > 1000 {
             return Err(Error::InvalidInput(

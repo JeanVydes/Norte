@@ -4,7 +4,7 @@ use norte_core::speech::{
     SpeechEncoding, SpeechRecognizer, SpeechRequest, SpeechSynthesizer, TranscriptionRequest,
 };
 use norte_core::{Error, MediaKind, MediaPart, MediaSource, MimeType, ModelRef, Result};
-use norte_http::{AuthScheme, ServiceBinding, VendorProfile};
+use norte_http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte_openai::{media_inference::OpenAiMediaInference, presets::media};
 use norte_testing::files_server::{Answer, Server};
 use std::{num::NonZeroU32, sync::Arc};
@@ -23,6 +23,23 @@ fn setup(server: &Server) -> Result<(OpenAiMediaInference, ModelRef)> {
         OpenAiMediaInference::new(binding, Some("team".into()))?,
         model,
     ))
+}
+
+#[test]
+fn media_adapter_rejects_a_chat_family_with_a_media_route() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("openai")
+        .wire(norte_openai::WIRE_CHAT)
+        .base_url(&server.base)
+        .endpoint(Endpoint::ImageGeneration, "images/generations")
+        .build()?;
+    let binding = ServiceBinding::builder(profile)
+        .build()?
+        .bind_model("fixture-model")?;
+    assert!(OpenAiMediaInference::new(binding, None).is_err());
+    assert!(server.recorded().is_empty());
+    Ok(())
 }
 fn prompt(model: ModelRef) -> ImagePrompt {
     ImagePrompt::new(model, "a blue square")

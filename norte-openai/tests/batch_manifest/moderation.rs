@@ -17,6 +17,7 @@ async fn moderation_matches_the_real_post_with_joint_evidence() -> Result<()> {
     )]);
     let profile = chat_profile()?
         .into_builder()
+        .wire(norte_openai::WIRE_MODERATION)
         .endpoint(Endpoint::Moderation, "custom/moderation")
         .base_url(&server.base)
         .build()?;
@@ -46,6 +47,7 @@ async fn moderation_matches_the_real_post_with_joint_evidence() -> Result<()> {
 fn moderation_retains_adapter_policy_and_both_size_budgets() -> Result<()> {
     let profile = chat_profile()?
         .into_builder()
+        .wire(norte_openai::WIRE_MODERATION)
         .endpoint(Endpoint::Moderation, "custom/moderation")
         .build()?;
     let port = OpenAiModerator::text_only(binding(profile, 256)?)?;

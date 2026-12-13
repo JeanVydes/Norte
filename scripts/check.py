@@ -24,6 +24,23 @@ STEPS = [
     ("external wire without vendor features", ["python3", "-B", "scripts/check_layer_ownership.py", "--minimal-consumer"]),
     ("file length", ["bash", "scripts/check-file-length.sh"]),
     ("generated docs", ["bash", "scripts/gen-docs.sh", "--check"]),
+    (
+        "cookbook format",
+        ["cargo", "fmt", "--manifest-path", "examples/cookbook/Cargo.toml", "--", "--check"],
+    ),
+    (
+        "cookbook compile",
+        ["cargo", "check", "--manifest-path", "examples/cookbook/Cargo.toml", "--all-features", "--all-targets", "--locked", "--offline"],
+    ),
+    (
+        "cookbook clippy",
+        ["cargo", "clippy", "--manifest-path", "examples/cookbook/Cargo.toml", "--all-features", "--all-targets", "--locked", "--offline", "--", "-D", "warnings"],
+    ),
+    (
+        "cookbook tests",
+        ["cargo", "test", "--manifest-path", "examples/cookbook/Cargo.toml", "--all-features", "--all-targets", "--locked", "--offline"],
+    ),
+    ("guide Rust examples", ["python3", "-B", "scripts/check-guide-rust.py"]),
     ("unused dependencies", ["cargo", "machete"]),
     ("licenses and advisories", ["cargo", "deny", "check"]),
 ]

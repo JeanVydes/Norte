@@ -2,31 +2,54 @@
 //!
 //! Native inference in Rust across provider protocols and modalities.
 //!
-//! The facade exposes the core operation contracts and feature-selected native
-//! adapters, transports and integration helpers. Applications choose models,
-//! credentials, capabilities and state. Bind the port for the operation you
-//! need, such as generation, embeddings, media, Batch or Realtime.
+//! The facade exposes typed operation contracts and feature-selected wire
+//! adapters. Provider identity, wire protocol, model identity, model
+//! capabilities, transport and authentication are separate host choices.
+//! Applications own model selection, credentials and conversation state.
 //!
-//! ```
-//! # #[cfg(feature = "openai")]
-//! # {
-//! # use norte::{GenerationCapabilities, Modality};
-//! let capabilities = GenerationCapabilities::builder()
-//!     .input(Modality::Text)
-//!     .output(Modality::Text)
-//!     .build()?;
-//! let preset = norte::presets::openai::responses()?;
-//! let api_key = std::env::var("OPENAI_API_KEY").unwrap_or_else(|_| "test-key".into());
-//! let profile = norte::http::VendorProfile::builder()
-//!     .preset(preset)
-//!     .auth(norte::http::AuthScheme::bearer(api_key))
-//!     .build()?;
-//! let binding = norte::http::ServiceBinding::builder(profile)
-//!     .build()?
-//!     .bind_model("my-model")?;
-//! let model = norte::openai::OpenAiResponses::new(binding, capabilities)?;
-//! # }
-//! # Ok::<(), norte::Error>(())
+//! This example configures the Responses wire manually. Its credential and
+//! model come from the process environment; the `no_run` fence type-checks
+//! the complete request path without making a network call.
+//!
+//! ```rust,no_run
+//! use std::{env, error::Error};
+//!
+//! use futures_util::StreamExt;
+//! use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
+//! use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
+//! use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn Error>> {
+//!     let profile = VendorProfile::builder()
+//!         .provider("openai")
+//!         .wire(WIRE_RESPONSES)
+//!         .base_url("https://api.openai.com/v1")
+//!         .endpoint(Endpoint::Responses, "responses")
+//!         .auth(AuthScheme::bearer(env::var("OPENAI_API_KEY")?))
+//!         .build()?;
+//!     let model = OpenAiResponses::new(
+//!         ServiceBinding::builder(profile)
+//!             .build()?
+//!             .bind_model(env::var("OPENAI_MODEL")?)?,
+//!         GenerationCapabilities::builder()
+//!             .input(Modality::Text)
+//!             .output(Modality::Text)
+//!             .build()?,
+//!     )?;
+//!     let mut stream = model
+//!         .stream(ModelRequest::new(
+//!             model.reference().clone(),
+//!             vec![Message::user("Explain provider and wire identity in one sentence.")],
+//!         ))
+//!         .await?;
+//!     while let Some(event) = stream.next().await {
+//!         if let StreamEvent::TextDelta { text, .. } = event? {
+//!             print!("{text}");
+//!         }
+//!     }
+//!     Ok(())
+//! }
 //! ```
 //!
 //! # Features

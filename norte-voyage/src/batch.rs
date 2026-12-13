@@ -34,6 +34,9 @@ struct CreateJob<'a> {
 /// Native file-backed job wire.
 pub struct Batches;
 impl FileProtocol for Batches {
+    fn supports_wire_family(&self, family: &norte_core::WireFamily) -> bool {
+        family.matches_any(&[crate::WIRE_BATCH])
+    }
     fn body(&self, owner: &FileBatch, input: Submission) -> Result<HttpRequest> {
         let [file] = input.files.as_slice() else {
             return Err(Error::InvalidInput("expected a single batch file".into()));

@@ -11,6 +11,7 @@ use crate::quirk::{Quirk, Quirks};
 mod builder;
 mod endpoint;
 mod preset;
+mod wire;
 pub use builder::VendorProfileBuilder;
 pub use preset::{PresetResource, PresetRoute, WirePreset};
 

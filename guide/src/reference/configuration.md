@@ -10,20 +10,26 @@ Presets contain no credentials and do not create profiles themselves. Feed a
 descriptor into the canonical profile builder, then choose authentication and
 transport explicitly:
 
-The compiled [Responses quickstart](../../README.md#make-a-request) shows a
-complete manual configuration. The OpenAI README shows the preset form, using
-the same `.build()` → service binding → model binding sequence.
+The compiled [Responses quickstart](https://github.com/JeanVydes/Norte/blob/main/README.md#make-a-request) and the
+[cookbook](https://github.com/JeanVydes/Norte/tree/main/examples/cookbook) show manual configuration. The
+cookbook has a separate preset section explaining how to inspect and
+customize descriptors using the same service and model binding sequence.
 
 The builder validates the merged profile and checks the chosen authentication
 against the preset's credential-free requirements. For custom deployments,
 provide provider, wire, base URL and relative routes directly to
-`VendorProfile::builder()`. A preset is optional when binding a port.
+`VendorProfile::builder()`. A preset is optional when binding a port. It does
+not select a model, declare model capabilities, construct an adapter or
+install a transport.
 
 OpenAI generation profiles contain the routes their wire uses. For native
-jobs bind the Batch preset and a separate Files port. Bind Images and Audio
-through the Media preset. Bedrock's runtime and job control planes have
-different origins. Follow the [operation matrix](inference.md) for adapters
-that require separately provisioned file, object storage, or realtime resources.
+jobs configure the Batch and any required Files routes, then bind the Files
+port separately. Configure Images and Audio routes for the service plane
+that owns them. A credential-free preset can describe those routes, but
+manual profiles use the same adapter path. Bedrock's runtime and job-control
+planes have different origins. Follow the [operation matrix](inference.md)
+for adapters that require separately provisioned files, object storage or
+realtime resources.
 
 ## Optional schemas
 

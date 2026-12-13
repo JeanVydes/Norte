@@ -20,12 +20,12 @@ async fn start(
 ) -> Result<Box<dyn norte::realtime::RealtimeSession>> {
     port.open(config).await
 }
-async fn fixture() -> Result<(TcpListener, VendorProfile, ModelRef)> {
+async fn fixture(wire: &str) -> Result<(TcpListener, VendorProfile, ModelRef)> {
     let server = TcpListener::bind("127.0.0.1:0").await?;
     let model = ModelRef::new("fixture".parse()?, "test".parse()?);
     let profile = VendorProfile::builder()
         .provider(model.provider.clone())
-        .wire("fixture")
+        .wire(wire)
         .base_url(format!("http://{}", server.local_addr()?))
         .endpoint(Endpoint::Realtime, "live")
         .auth(AuthScheme::bearer("local-fixture"))
@@ -67,7 +67,7 @@ async fn init(s: &mut Socket) -> Result<()> {
 }
 #[tokio::test]
 async fn openai_uses_a_real_duplex_session_and_wakes_retained_senders() -> Result<()> {
-    let (listener, profile, model) = fixture().await?;
+    let (listener, profile, model) = fixture(norte::openai::WIRE_REALTIME).await?;
     let peer = tokio::spawn(async move {
         let mut s = peer(listener).await.expect("fixture peer");
         init(&mut s).await.expect("fixture peer");
@@ -119,7 +119,7 @@ async fn openai_uses_a_real_duplex_session_and_wakes_retained_senders() -> Resul
 }
 #[tokio::test]
 async fn audio_session_does_not_infer_openai_output_format() -> Result<()> {
-    let (listener, profile, model) = fixture().await?;
+    let (listener, profile, model) = fixture(norte::openai::WIRE_REALTIME).await?;
     let task = tokio::spawn(async move {
         let mut s = peer(listener).await?;
         init(&mut s).await?;
@@ -150,7 +150,7 @@ async fn audio_session_does_not_infer_openai_output_format() -> Result<()> {
 }
 #[tokio::test]
 async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()> {
-    let (listener, profile, model) = fixture().await?;
+    let (listener, profile, model) = fixture(norte::gemini::WIRE_REALTIME).await?;
     let peer = tokio::spawn(async move {
         let mut s = peer(listener).await.expect("fixture peer");
         let setup = read(&mut s).await.expect("fixture peer");
@@ -240,7 +240,7 @@ async fn gemini_negotiates_resumption_and_decodes_compound_turns() -> Result<()>
 }
 #[tokio::test]
 async fn queue_overflow_is_reported_once_and_close_releases_all_handles() -> Result<()> {
-    let (listener, profile, model) = fixture().await?;
+    let (listener, profile, model) = fixture(norte::openai::WIRE_REALTIME).await?;
     let (full, written) = tokio::sync::oneshot::channel();
     let peer = tokio::spawn(async move {
         let mut s = peer(listener).await.expect("fixture peer");

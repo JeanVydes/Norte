@@ -117,6 +117,7 @@ impl GeminiDecision {
     /// # Errors
     /// Fails if the profile has no matching endpoint.
     pub fn new(binding: JsonBinding) -> Result<Self> {
+        binding.check_wire_family(&[crate::WIRE_DECISIONS])?;
         binding.check(norte_http::Endpoint::Decision)?;
         Ok(Self(binding))
     }

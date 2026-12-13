@@ -6,19 +6,29 @@ use norte_testing::files_server::Server;
 use std::{num::NonZeroUsize, sync::Arc};
 
 pub fn bind(server: &Server, ep: Endpoint, path: &str, limit: usize) -> Result<JsonBinding> {
-    bind_profile(server, ep, path, limit, None)
+    bind_wire(server, ep, path, limit, "fixture")
 }
-pub fn bind_profile(
+pub fn bind_wire(
+    server: &Server,
+    ep: Endpoint,
+    path: &str,
+    limit: usize,
+    wire: &str,
+) -> Result<JsonBinding> {
+    bind_profile_wire(server, ep, path, limit, None, wire)
+}
+pub fn bind_profile_wire(
     server: &Server,
     ep: Endpoint,
     path: &str,
     limit: usize,
     quirk: Option<norte_http::Quirk>,
+    wire: &str,
 ) -> Result<JsonBinding> {
     let model = ModelRef::new("fixture".parse()?, "user-model".parse()?);
     let mut builder = VendorProfile::builder()
         .provider(model.provider.clone())
-        .wire("fixture")
+        .wire(wire)
         .base_url(&server.base)
         .endpoint(ep, path);
     if let Some(quirk) = quirk {

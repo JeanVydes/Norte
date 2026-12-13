@@ -12,7 +12,7 @@ use norte_http::{
     vendor::{PresetRoute, WirePreset},
 };
 
-use crate::WIRE_GENERATE;
+use crate::{WIRE_DECISIONS, WIRE_FILES, WIRE_GENERATE};
 
 /// Provider id of `Google`.
 const GOOGLE_PROVIDER: &str = "google";
@@ -73,7 +73,7 @@ pub fn generate_content() -> Result<WirePreset<'static>> {
 /// # Errors
 /// Returns an error if the built-in surface is invalid.
 pub fn files() -> Result<WirePreset<'static>> {
-    service_preset("google.gemini.files", FILE_ROUTES)
+    service_preset(WIRE_FILES, FILE_ROUTES)
 }
 
 /// Native generation and Batch routes required by the Gemini batch adapter.
@@ -115,7 +115,7 @@ pub fn decision() -> Result<WirePreset<'static>> {
         "decisions",
         Some(Op::Decision),
     )];
-    service_preset("gemini.decisions", DECISIONS)
+    service_preset(WIRE_DECISIONS, DECISIONS)
 }
 
 fn service_preset(

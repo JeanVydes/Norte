@@ -47,8 +47,11 @@ impl GeminiFiles {
     /// A Files port against a validated service binding.
     ///
     /// # Errors
-    /// Returns an error when the profile has no valid Files or Uploads route.
+    /// Returns an error when the profile uses another wire family or has no valid Files or Uploads route.
     pub fn new(service: ServiceBinding) -> Result<Self> {
+        service
+            .profile()
+            .validate_wire_family(&[crate::WIRE_FILES])?;
         service.profile().collection_route(Endpoint::Files)?;
         service.profile().endpoint_from_origin(Endpoint::Uploads)?;
         Ok(Self {

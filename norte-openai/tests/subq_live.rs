@@ -14,7 +14,9 @@ use norte_core::{
 };
 use norte_http::{HttpClient, HttpMethod, HttpRequest, ServiceBinding};
 use norte_openai::files::OpenAiFiles;
-use norte_openai::{OpenAiChat, OpenAiResponses, ResponsesOptions, WIRE_CHAT, WIRE_RESPONSES};
+use norte_openai::{
+    OpenAiChat, OpenAiResponses, ResponsesOptions, WIRE_CHAT, WIRE_FILES, WIRE_RESPONSES,
+};
 use serde_json::Value;
 use serde_json::json;
 
@@ -27,7 +29,7 @@ use subq_live_support::{model_binding, subq_profile};
 #[ignore = "authorized live SubQ request; creates and deletes a synthetic file"]
 async fn subq_files_upload_list_retrieve_delete_matches_native_contract()
 -> Result<(), Box<dyn Error>> {
-    let profile = subq_profile(WIRE_CHAT)?;
+    let profile = subq_profile(WIRE_FILES)?;
     let files = OpenAiFiles::new(ServiceBinding::builder(profile).build()?)?;
     let upload = files
         .upload(

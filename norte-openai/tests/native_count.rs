@@ -144,6 +144,7 @@ async fn upload_manifest(port: &OpenAiResponses, bytes: Vec<u8>) -> Result<Value
         .profile()
         .clone()
         .into_builder()
+        .wire(norte_openai::WIRE_FILES)
         .base_url(&server.base)
         .endpoint(Endpoint::Files, "files")
         .build()?;

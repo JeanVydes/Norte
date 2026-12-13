@@ -224,3 +224,11 @@ name_id!(
         .chars()
         .all(|c| { c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') })
 );
+
+impl WireFamily {
+    /// Whether this family is among the protocol families supported by an adapter.
+    #[must_use]
+    pub fn matches_any(&self, supported: &[&str]) -> bool {
+        supported.iter().any(|family| *family == self.as_str())
+    }
+}

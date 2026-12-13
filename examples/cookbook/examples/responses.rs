@@ -1,9 +1,19 @@
+//! OpenAI Responses with an explicitly configured service profile.
+//!
+//! Set `OPENAI_API_KEY` and `OPENAI_MODEL`, then run:
+//!
+//! ```sh
+//! cargo run --manifest-path examples/cookbook/Cargo.toml --example responses
+//! ```
+
 use std::{env, error::Error};
 
-use futures_util::StreamExt;
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
-use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest, StreamEvent};
+use norte::{GenerationCapabilities, Modality, StreamingGranularity};
+
+#[path = "support/model.rs"]
+mod support;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -12,7 +22,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .wire(WIRE_RESPONSES)
         .base_url("https://api.openai.com/v1")
         .endpoint(Endpoint::Responses, "responses")
-        .endpoint(Endpoint::CountTokens, "responses/input_tokens")
         .auth(AuthScheme::bearer(env::var("OPENAI_API_KEY")?))
         .build()?;
     let model = OpenAiResponses::new(
@@ -22,20 +31,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
+            .streaming(StreamingGranularity::Delta)
             .build()?,
     )?;
-    let mut stream = model
-        .stream(ModelRequest::new(
-            model.reference().clone(),
-            vec![Message::user("Explain a prompt cache in one sentence.")],
-        ))
-        .await?;
-
-    while let Some(event) = stream.next().await {
-        if let StreamEvent::TextDelta { text, .. } = event? {
-            print!("{text}");
-        }
-    }
-    println!();
+    let _assembled = support::run(&model, "Explain a prompt cache in one sentence.").await?;
     Ok(())
 }

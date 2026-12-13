@@ -36,12 +36,29 @@ async fn three_decision_wires_use_one_unmodified_consumer() -> Result<()> {
         Answer::json(r#"{"answers":{"square":{"type":"noul","confidence":0.8,"noul":0.5}}}"#),
         Answer::json(r#"{"model":"c","answers":{"square":{"type":"noul","noul":0.5}}}"#),
     ]);
-    let binding = |route| support::bind(&server, Endpoint::Decision, route, 2048);
     let models: Vec<Box<dyn DecisionModel>> = vec![
-        Box::new(OpenAiDecision::new(binding("first")?)?),
-        Box::new(GeminiDecision::new(binding("second")?)?),
+        Box::new(OpenAiDecision::new(support::bind_wire(
+            &server,
+            Endpoint::Decision,
+            "first",
+            2048,
+            norte_openai::WIRE_DECISIONS,
+        )?)?),
+        Box::new(GeminiDecision::new(support::bind_wire(
+            &server,
+            Endpoint::Decision,
+            "second",
+            2048,
+            norte_gemini::WIRE_DECISIONS,
+        )?)?),
         Box::new(SystemOneDecision::new(
-            binding("third")?,
+            support::bind_wire(
+                &server,
+                Endpoint::Decision,
+                "third",
+                2048,
+                norte_systemone::WIRE_DECISIONS,
+            )?,
             super::support::decision_limits(),
         )?),
     ];
@@ -80,18 +97,27 @@ async fn one_moderation_consumer_preserves_absence_of_native_verdict() -> Result
             r#"{"id":"2","model":"b","results":[{"categories":{},"category_scores":{}}]}"#,
         ),
     ]);
-    let binding = |route| support::bind(&server, Endpoint::Moderation, route, 2048);
+    let binding = |route| {
+        support::bind_wire(
+            &server,
+            Endpoint::Moderation,
+            route,
+            2048,
+            norte_openai::WIRE_MODERATION,
+        )
+    };
     assert_eq!(
         verdict(&OpenAiModerator::new(binding("first")?)?).await?,
         Some(false)
     );
     assert_eq!(
-        verdict(&OpenAiModerator::text_only(support::bind_profile(
+        verdict(&OpenAiModerator::text_only(support::bind_profile_wire(
             &server,
             Endpoint::Moderation,
             "second",
             2048,
-            Some(norte_http::Quirk::ModerationCategoryVerdictsOnly)
+            Some(norte_http::Quirk::ModerationCategoryVerdictsOnly),
+            norte_openai::WIRE_MODERATION,
         )?)?)
         .await?,
         None
@@ -100,7 +126,7 @@ async fn one_moderation_consumer_preserves_absence_of_native_verdict() -> Result
 }
 
 #[tokio::test]
-async fn one_system_one_codec_accepts_two_deployments_with_distinct_limits() -> Result<()> {
+async fn one_system_one_wire_codec_accepts_two_providers_with_distinct_limits() -> Result<()> {
     use norte_core::ModelRef;
     use norte_http::{HttpClient, VendorProfile, ported::binding::JsonBinding};
     use norte_systemone::decision::DecisionLimits;
@@ -125,7 +151,7 @@ async fn one_system_one_codec_accepts_two_deployments_with_distinct_limits() -> 
         let model = ModelRef::new(provider.parse()?, "host-selected".parse()?);
         let profile = VendorProfile::builder()
             .provider(model.provider.clone())
-            .wire("arbitrary-wire-label")
+            .wire(norte_systemone::WIRE_DECISIONS)
             .base_url(&server.base)
             .endpoint(Endpoint::Decision, "v1/systemone")
             .build()?;

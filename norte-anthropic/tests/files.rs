@@ -13,7 +13,7 @@ use norte_testing::files_server::{Answer, Server};
 fn profile(base: &str) -> Result<VendorProfile> {
     VendorProfile::builder()
         .provider(norte_core::ProviderId::new("anthropic")?)
-        .wire(norte_core::WireFamily::new("anthropic.messages")?)
+        .wire(norte_core::WireFamily::new(norte_anthropic::WIRE_FILES)?)
         .base_url(base)
         .endpoint(Endpoint::Files, "files")
         .build()
@@ -21,6 +21,20 @@ fn profile(base: &str) -> Result<VendorProfile> {
 
 fn files(base: &str) -> Result<AnthropicFiles> {
     AnthropicFiles::new(ServiceBinding::builder(profile(base)?).build()?)
+}
+
+#[test]
+fn files_reject_the_messages_wire_even_when_a_files_route_is_present() -> Result<()> {
+    let server = Server::start(vec![]);
+    let profile = VendorProfile::builder()
+        .provider("anthropic")
+        .wire(norte_anthropic::WIRE_MESSAGES)
+        .base_url(&server.base)
+        .endpoint(Endpoint::Files, "files")
+        .build()?;
+    assert!(AnthropicFiles::new(ServiceBinding::builder(profile).build()?).is_err());
+    assert!(server.recorded().is_empty());
+    Ok(())
 }
 
 fn mime() -> Result<MimeType> {
@@ -217,7 +231,7 @@ async fn a_profile_route_and_opaque_id_are_preserved() -> Result<()> {
     let server = Server::start(vec![Answer::json(r#"{"id":"file/a b"}"#)]);
     let profile = VendorProfile::builder()
         .provider("anthropic")
-        .wire("anthropic.messages")
+        .wire(norte_anthropic::WIRE_FILES)
         .base_url(&server.base)
         .endpoint(Endpoint::Files, "tenant/v1/files")
         .build()?;

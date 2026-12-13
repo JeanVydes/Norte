@@ -28,6 +28,12 @@ pub use converse::BedrockConverse;
 /// Wire family name of the `Converse` API.
 pub const WIRE_CONVERSE: &str = "bedrock.converse";
 
+/// Wire family name of the Bedrock Agent Runtime reranking API.
+pub const WIRE_AGENT_RUNTIME_RERANK: &str = "bedrock.agent-runtime.rerank";
+
+/// Wire family name of the Bedrock batch control plane.
+pub const WIRE_BATCH: &str = "bedrock-batch";
+
 /// Builds a capability descriptor from host-supplied `JSON`.
 ///
 /// The framework never carries a model table: the host reads this from its own

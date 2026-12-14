@@ -1,10 +1,16 @@
 //! Prove the Streamable HTTP transport against a real server.
 //!
-//! Run with the server up:
-//!   npx @modelcontextprotocol/server-everything streamableHttp
-//! then:
-//!   cargo test --manifest-path /home/Jean/norte/Cargo.toml -p norte-mcp
-//!     --test `http_probe` -- --ignored --nocapture
+//! Start the reference server:
+//!
+//! ```sh
+//! npx --yes @modelcontextprotocol/server-everything@2.4.1 streamableHttp
+//! ```
+//!
+//! In a second terminal, run the tests:
+//!
+//! ```sh
+//! cargo test -p norte-mcp --test http_probe -- --ignored --nocapture
+//! ```
 
 use std::sync::Arc;
 use std::time::Duration;

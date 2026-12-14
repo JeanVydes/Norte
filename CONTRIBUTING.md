@@ -43,7 +43,8 @@ workflow for contributing.
 
 ## How to Contribute
 
-1. **Fork the repository** and create your branch from `main`.
+1. **Create a temporary branch from `dev`.** Use it for features, fixes,
+   audits, or maintenance, and target `dev` when opening a pull request.
 2. **Make changes in the crate that owns the behaviour.** Core contracts live in
    `norte-core`; vendor translations live in the wire crates; host tools
    live in `norte-tools`.
@@ -51,6 +52,18 @@ workflow for contributing.
 4. **Run the local checks** (see below).
 5. **Open a pull request** with a clear description and reference related issues.
 6. Be respectful and constructive in code reviews and discussions.
+
+`dev` is the integration branch for the next version. `main` holds stable code
+and the commits used for official releases. Promote reviewed and validated
+changes from `dev` to `main` when preparing a release. See [RELEASING.md](RELEASING.md).
+
+### Commit attribution
+
+Use the Git identity configured by the operator. AI assistants must leave that
+identity intact and must not add automatic `Co-authored-by` trailers. Assistance
+is welcome without automatic commit attribution. Preserve genuine human
+authors and co-authors, and retain required attribution and license notices.
+CI checks incoming commits for known automatic Copilot and CommandCode trailers.
 
 ## Code style
 
@@ -80,6 +93,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo doc --workspace --no-deps
 bash scripts/check-dependencies.sh
+bash scripts/check-coauthors.sh origin/dev
 ```
 
 `scripts/check-dependencies.sh` enforces the dependency rule (NFR-ARCH-1): the

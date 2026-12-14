@@ -238,6 +238,7 @@ arithmetic_side_effects = "deny"
 - Do not delete, weaken, or skip tests to get green. If a test is wrong, fix the test and explain why.
 - Keep changes small and reviewable. Do not mix refactors with behavior changes.
 - Commit messages use the imperative mood and describe the change (Conventional Commits if the repo uses them). History lives in commits, never in code comments.
+- Assistants may help with contributions without adding automatic `Co-authored-by` trailers. Use the operator's configured Git identity and leave that configuration intact. Preserve genuine human authorship, co-authorship, and license notices.
 - The final report is short: what changed, what was verified, and anything the user must decide. No long recaps of the code.
 - If a request conflicts with these rules, state the conflict and ask instead of silently choosing.
 

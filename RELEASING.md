@@ -1,15 +1,24 @@
 # Releasing Norte
 
-Norte's 18 publishable workspace crates share a version. This plan is for
-`0.1.0`. The published `0.0.1` line and the Git revision used by existing
-consumers remain separate release points.
+Norte's 18 publishable workspace crates share a version. Integrate fixes and
+improvements on `dev`. Promote the validated release candidate to `main` and
+publish from the exact resulting commit. The next maintenance release is
+`0.1.1`, when there are SDK changes to publish. A history maintenance change
+alone does not warrant a release.
+
+Published versions and their provenance are immutable. In particular,
+`v0.1.0` remains on the original source commit and can keep its original
+history. Start new releases from the active history of `main` and never move
+a historical release tag to the equivalent rewritten commit.
 
 ## Validate a release candidate
 
 Use a clean checkout of the exact release commit, a current stable Cargo
 with workspace packaging support, and Rust 1.85.0 for the MSRV checks.
 Confirm the published versions and owners in crates.io before selecting a
-version, and verify that the release tag is unused.
+version, and verify that the release tag is unused. Update the changelog and
+run CI for the release commit. Record the SHA-256 checksums and embedded source
+revision of all prepared archives and verify them against the published files.
 
 ```sh
 cargo package --workspace --all-features
@@ -55,16 +64,17 @@ After publication is authorized, run `cargo publish -p CRATE --all-features
 --dry-run` against the real registry before each upload. Individual package
 checks require the earlier versioned dependencies to be in the index.
 Remove `--dry-run` only for the authorized upload. After all 18 versions
-are visible, verify a fresh consumer with `norte = "=0.1.0"` and an external
-fixture consumer with `norte-testing = "=0.1.0"`, without local overrides.
+are visible, verify a fresh facade consumer and an external fixture consumer
+with exact requirements for the released `norte` and `norte-testing` versions,
+without local overrides.
 Record the release in `CHANGELOG.md` on the release commit before publishing.
-Create the annotated `v0.1.0` tag at that commit, and push the tag once the
-publication and registry consumer checks pass.
+Create an annotated `vX.Y.Z` tag at that commit. Push the tag and publish the
+corresponding GitHub Release once publication and registry consumer checks pass.
 
 ## Recover from a failed wave
 
 Publication is not atomic. If a package upload or index check fails, record
-which crates reached crates.io and inspect each exact `0.1.0` version before
+which crates reached crates.io and inspect each exact candidate version before
 retrying. Distinguish authentication, package verification, dependency
 resolution, index propagation and registry availability errors. Re-run the
 dry-run for the affected unpublished crate after its earlier-wave dependencies

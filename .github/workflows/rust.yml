@@ -19,6 +19,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check incoming commit attribution
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && ! "$BASE_SHA" =~ ^0+$ ]] &&
+             ! git cat-file -e "$BASE_SHA^{commit}"; then
+            if ! git fetch --no-tags origin "$BASE_SHA"; then
+              echo "Base commit unavailable; checking the entire incoming history."
+              BASE_SHA=""
+            fi
+          fi
+          bash scripts/check-coauthors.sh "$BASE_SHA"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable

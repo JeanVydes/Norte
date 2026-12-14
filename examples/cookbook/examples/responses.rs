@@ -10,10 +10,8 @@ use std::{env, error::Error};
 
 use norte::http::{AuthScheme, Endpoint, ServiceBinding, VendorProfile};
 use norte::openai::{OpenAiResponses, WIRE_RESPONSES};
-use norte::{GenerationCapabilities, Modality, StreamingGranularity};
-
-#[path = "support/model.rs"]
-mod support;
+use norte::stream::collect;
+use norte::{GenerationCapabilities, Message, Modality, Model, ModelRequest};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -31,9 +29,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         GenerationCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Text)
-            .streaming(StreamingGranularity::Delta)
             .build()?,
     )?;
-    let _assembled = support::run(&model, "Explain a prompt cache in one sentence.").await?;
+    let _response = collect(
+        &model,
+        ModelRequest::new(
+            model.reference().clone(),
+            vec![Message::user("Explain a prompt cache in one sentence.")],
+        ),
+    )
+    .await?;
     Ok(())
 }

@@ -52,9 +52,9 @@ struct Completion {
 #[tokio::test]
 async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> Result<()> {
     let model: ModelRef = "host/my-model".parse()?;
-    let messages = Server::start(vec![Answer::bytes(include_bytes!(
-        "../../../norte-anthropic/fixtures/message-batch-success.jsonl"
-    ))]);
+    let messages = Server::start(vec![Answer::bytes(
+        br#"{"custom_id":"completed","result":{"type":"succeeded","message":{"type":"message","role":"assistant","model":"reported-revision","id":"msg_complete","content":[{"type":"text","text":"answer"}],"stop_reason":"max_tokens","usage":{"input_tokens":3,"output_tokens":4}}}}"#,
+    )]);
     let profile = preset_profile(
         anthropic_presets::batch()?,
         &model,

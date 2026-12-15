@@ -66,12 +66,12 @@ impl StreamAccumulator {
                 Partial::Text { text, citations } => Some(Part::Text(TextPart {
                     text,
                     citations,
-                    continuity: self.continuity.remove(&index),
+                    continuity: self.take_detached_continuity(index),
                 })),
                 Partial::Reasoning { visibility, text } => Some(Part::Reasoning(ReasoningPart {
                     visibility,
                     text,
-                    continuity: self.continuity.remove(&index),
+                    continuity: self.take_detached_continuity(index),
                 })),
                 Partial::Refusal { text } => Some(Part::Refusal(RefusalPart { text })),
                 Partial::ToolCall {
@@ -89,7 +89,7 @@ impl StreamAccumulator {
                             call_id,
                             name,
                             arguments,
-                            continuity: self.continuity.remove(&index),
+                            continuity: self.take_detached_continuity(index),
                         })),
                         Err(error) => {
                             failures.push(error);

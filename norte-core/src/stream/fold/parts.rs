@@ -7,6 +7,16 @@
 //! the only one a new part may take.
 
 use super::{CallId, Citation, Error, Part, Partial, Result, StreamAccumulator, check_growth};
+use crate::ContinuityToken;
+
+/// A token charged by the fold, distinct from one embedded in a whole part.
+#[derive(Clone, Debug)]
+pub(super) enum RetainedContinuity {
+    /// Held separately for an open or unsupported part.
+    Detached(ContinuityToken),
+    /// The charged bytes are in the completed part's own field.
+    Attached,
+}
 
 impl StreamAccumulator {
     pub(super) fn begin(&mut self, index: u32, partial: Partial) -> Result<Option<Part>> {
@@ -105,9 +115,10 @@ impl StreamAccumulator {
     /// parts as its budget allows.
     pub(super) fn complete(&mut self, index: u32, mut part: Part) -> Result<Part> {
         self.ensure_part_capacity(index)?;
-        if let Some(token) = self.continuity.remove(&index) {
+        if let Some(token) = self.take_detached_continuity(index) {
             if let Some(slot) = Self::continuity_slot(&mut part) {
                 *slot = Some(token);
+                self.continuity.insert(index, RetainedContinuity::Attached);
             }
         }
         self.partials.remove(&index);
@@ -122,22 +133,23 @@ impl StreamAccumulator {
     ///
     /// Returns [`Error::LimitExceeded`] when the token is larger than the
     /// continuity budget, or when the stream as a whole is.
-    pub fn attach_continuity(
-        &mut self,
-        index: u32,
-        token: crate::domain::continuity::ContinuityToken,
-    ) -> Result<()> {
+    pub fn attach_continuity(&mut self, index: u32, token: ContinuityToken) -> Result<()> {
         self.ensure_part_capacity(index)?;
-        self.charge_continuity(token.len())?;
-        if let Some(slot) = self
+        let charged = self
+            .retained_continuity(index)
+            .map_or(0, ContinuityToken::len);
+        self.replace_continuity_charge(charged, token.len())?;
+        let retained = if let Some(slot) = self
             .complete
             .get_mut(&index)
             .and_then(Self::continuity_slot)
         {
             *slot = Some(token);
+            RetainedContinuity::Attached
         } else {
-            self.continuity.insert(index, token);
-        }
+            RetainedContinuity::Detached(token)
+        };
+        self.continuity.insert(index, retained);
         Ok(())
     }
 
@@ -154,18 +166,30 @@ impl StreamAccumulator {
     ) -> Result<()> {
         self.ensure_part_capacity(index)?;
         let prior = self
-            .continuity
-            .get(&index)
+            .retained_continuity(index)
             .or_else(|| self.complete.get(&index).and_then(Part::continuity));
         let token = adapter.merge(prior.cloned(), fragment)?;
         self.attach_continuity(index, token)
     }
 
+    fn retained_continuity(&self, index: u32) -> Option<&ContinuityToken> {
+        match self.continuity.get(&index)? {
+            RetainedContinuity::Detached(token) => Some(token),
+            RetainedContinuity::Attached => self.complete.get(&index).and_then(Part::continuity),
+        }
+    }
+
+    /// Takes a separately held token while assembling its partial or whole part.
+    pub(super) fn take_detached_continuity(&mut self, index: u32) -> Option<ContinuityToken> {
+        match self.continuity.remove(&index)? {
+            RetainedContinuity::Detached(token) => Some(token),
+            RetainedContinuity::Attached => None,
+        }
+    }
+
     /// The field of a closed part that holds its continuity token, when it has
     /// one.
-    fn continuity_slot(
-        part: &mut Part,
-    ) -> Option<&mut Option<crate::domain::continuity::ContinuityToken>> {
+    fn continuity_slot(part: &mut Part) -> Option<&mut Option<ContinuityToken>> {
         match part {
             Part::Text(part) => Some(&mut part.continuity),
             Part::Reasoning(part) => Some(&mut part.continuity),

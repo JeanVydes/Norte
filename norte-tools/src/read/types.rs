@@ -254,7 +254,8 @@ pub struct ReadLimits {
     /// Cap on the lines one result shows. Zero is raised to one, so a read
     /// always makes progress.
     pub max_lines: usize,
-    /// Cap on the lines a pattern selects per result. Zero is raised to one.
+    /// Cap on matching lines shown, including context. Zero is raised to one.
+    /// The total selected count still covers the entire requested window.
     pub max_matches: usize,
     /// Width a line is clipped to. Zero is raised to one.
     pub max_line_width: usize,

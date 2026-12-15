@@ -20,6 +20,7 @@ mod partial;
 mod parts;
 
 use partial::{MediaChunkEnd, Partial};
+use parts::RetainedContinuity;
 
 /// The result of folding a whole stream: the parts, the finish reason and the
 /// usage the provider reported.
@@ -42,7 +43,7 @@ pub struct StreamAccumulator {
     limits: StreamLimits,
     partials: BTreeMap<u32, Partial>,
     complete: BTreeMap<u32, Part>,
-    continuity: BTreeMap<u32, crate::domain::continuity::ContinuityToken>,
+    continuity: BTreeMap<u32, RetainedContinuity>,
     finish_reason: Option<FinishReason>,
     usage: Usage,
     /// Whether [`StreamEvent::Finish`] has been seen: after it only usage and

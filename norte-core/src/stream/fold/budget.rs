@@ -32,14 +32,24 @@ impl StreamAccumulator {
         Ok(())
     }
 
-    /// Charges the continuity budget of one token, and the stream total with it.
-    pub(super) fn charge_continuity(&mut self, bytes: usize) -> Result<()> {
+    /// Replaces one token's charge without changing other retained bytes.
+    pub(super) fn replace_continuity_charge(&mut self, prior: usize, bytes: usize) -> Result<()> {
         if bytes > self.limits.max_continuity_bytes {
             return Err(Error::LimitExceeded {
                 what: "continuity token".to_owned(),
                 limit: self.limits.max_continuity_bytes,
             });
         }
-        self.charge(bytes)
+        let remaining = self
+            .held
+            .checked_sub(prior)
+            .ok_or_else(|| Error::Codec("continuity charge exceeds held bytes".to_owned()))?;
+        self.held = check_growth(
+            remaining,
+            bytes,
+            self.limits.max_total_bytes,
+            "streamed answer",
+        )?;
+        Ok(())
     }
 }

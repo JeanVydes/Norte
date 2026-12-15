@@ -50,9 +50,13 @@ impl Default for SearchLimits {
 /// A host-scoped source, never a model-selected root.
 #[async_trait]
 pub trait SearchSource: Send + Sync {
-    /// Bind the grant only; do not examine entries until the first advance. Do not traverse deeper than the supplied
-    /// limit or hide examination work in startup, sorting, filtering or paging.
-    /// A source unable to provide bounded deterministic order must fail closed.
+    /// Bind the grant only; do not examine entries until the first advance.
+    /// During traversal, charge all physical entry and file inspections against
+    /// the same ceilings, including rejected or buffered entries never yielded.
+    /// The tool independently bounds yielded steps. A source may sort a complete,
+    /// bounded directory listing, but must fail closed rather than present an
+    /// arbitrarily ordered subset from an incomplete listing as deterministic.
+    /// Do not hide examination work in sorting, filtering or remote paging.
     ///
     /// # Errors
     /// Return an error on denied authority, cancellation or traversal failure.
@@ -64,7 +68,7 @@ pub trait SearchSource: Send + Sync {
 }
 
 /// One traversal. The host checks current grants and cancellation at every
-/// advance, including EOF, and returns no more than one examined entry.
+/// advance, including EOF, and yields at most one entry per call.
 #[async_trait]
 pub trait SearchCursor: Send {
     /// Return one entry in stable order, or None at exhaustion. File names must

@@ -35,13 +35,20 @@ pub(super) fn select(
         return plain_selection(first, last, limits.max_lines.max(1));
     };
 
-    let cap = request.max_matches.unwrap_or(limits.max_matches).max(1);
+    let ceiling = limits.max_matches.max(1);
+    let cap = request.max_matches.unwrap_or(ceiling).clamp(1, ceiling);
+    let mut context_end = last;
     let mut hits = Vec::new();
     let mut selected = 0usize;
     for (index, line) in lines_between(text, first, last) {
         // An inverted request selects what the pattern leaves alone.
         if pattern.is_match(line) != request.invert {
             selected = selected.saturating_add(1);
+            // Context may include matches beyond a narrower request, but never
+            // beyond the operator ceiling. Keep counting for the full total.
+            if selected > ceiling {
+                context_end = context_end.min(index.saturating_sub(1));
+            }
             if hits.len() < cap {
                 hits.push(index);
             }
@@ -51,7 +58,7 @@ pub(super) fn select(
         &hits,
         request.context.unwrap_or(0),
         first,
-        last,
+        context_end,
         limits.max_lines.max(1),
     );
     Selection {

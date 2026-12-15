@@ -116,3 +116,29 @@ async fn a_wide_matched_line_shows_the_match() {
         "the answer stays inside the width"
     );
 }
+
+#[tokio::test]
+async fn request_and_context_cannot_raise_the_operator_match_ceiling() {
+    let directory = scratch("operator-cap");
+    let path = seed(&directory, "log.txt", "hit\nhit\nhit\nhit\n");
+    for (ceiling, requested, context, expected) in [
+        (2, None, None, 2),
+        (2, Some(1), None, 1),
+        (2, Some(usize::MAX), None, 2),
+        (2, Some(1), Some(usize::MAX), 2),
+        (0, Some(usize::MAX), Some(usize::MAX), 1),
+    ] {
+        let tool = ReadTool::new().with_limits(ReadLimits {
+            max_matches: ceiling,
+            ..ReadLimits::default()
+        });
+        let mut request = matching(&path, "hit");
+        request.max_matches = requested;
+        request.context = context;
+        let output = read(tool, request).await;
+        assert_eq!(output.selected, 4);
+        assert_eq!(output.lines.len(), expected);
+        assert!(output.truncated);
+        assert_eq!(output.next_start, Some(expected + 1));
+    }
+}

@@ -47,3 +47,11 @@ pub use shell::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use write::{WriteCode, WriteOutput, WriteRequest, WriteTool, write_tool};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod search;
+#[cfg(not(target_arch = "wasm32"))]
+pub use search::{
+    SearchCursor, SearchEntry, SearchFile, SearchLimits, SearchMatch, SearchOutput, SearchRequest,
+    SearchSource, SearchTool,
+};

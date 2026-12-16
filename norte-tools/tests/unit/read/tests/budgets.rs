@@ -6,26 +6,24 @@ use super::shared::*;
 #[tokio::test]
 async fn the_byte_budget_pages_through_a_file_without_skipping_a_line() {
     let directory = scratch("budget");
-    let path = seed(
-        &directory,
-        "lines.txt",
-        "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n",
-    );
-    let tool = ReadTool::new().with_limits(ReadLimits {
-        max_output_bytes: 20,
+    let body = "é".repeat(80);
+    let text = format!("line {body}\n").repeat(6);
+    let path = seed(&directory, "lines.txt", &text);
+    let one_row = ReadTool::new().with_limits(ReadLimits {
+        max_lines: 1,
         ..ReadLimits::default()
     });
+    let limit = rendered(one_row, plain(&path)).await.len();
 
     let mut start = 1usize;
     let mut seen: Vec<usize> = Vec::new();
     loop {
         let mut request = plain(&path);
         request.lines = Some(LineRange { start, end: None });
-        let output = read(tool.clone(), request).await;
-        assert!(
-            output.lines.len() <= 1,
-            "one line costs more than the whole budget"
-        );
+        let (text, output) = page(limit, request).await;
+        assert!(text.len() <= limit);
+        assert_eq!(output.lines.len(), 1);
+        assert_eq!(output.shown, output.lines.len());
         for line in &output.lines {
             assert!(
                 !seen.contains(&line.number),
@@ -141,4 +139,145 @@ async fn request_and_context_cannot_raise_the_operator_match_ceiling() {
         assert!(output.truncated);
         assert_eq!(output.next_start, Some(expected + 1));
     }
+}
+
+fn bounded(limit: usize) -> ReadTool {
+    ReadTool::new().with_limits(ReadLimits {
+        max_output_bytes: limit,
+        ..ReadLimits::default()
+    })
+}
+
+async fn page(limit: usize, request: ReadRequest) -> (String, ReadOutput) {
+    let result = bounded(limit).call(request).await.expect("page fits");
+    let [part] = result.parts.as_slice() else {
+        panic!("expected exactly one text part");
+    };
+    let report =
+        serde_json::from_value(result.structured.expect("structured report")).expect("read output");
+    (part.as_text().expect("text").to_owned(), report)
+}
+
+async fn rejects_at(limit: usize, request: ReadRequest) {
+    assert!(matches!(
+        failure(bounded(limit), request).await,
+        Error::LimitExceeded { limit: actual, .. } if actual == limit
+    ));
+}
+
+#[tokio::test]
+async fn terminal_reports_respect_the_exact_utf8_byte_limit() {
+    let directory = scratch("reports");
+    let empty = seed(&directory, "empty.txt", "");
+    let two = seed(&directory, "two.txt", "a\nb\n");
+    let text = seed(&directory, "é notes.txt", "hit café\n");
+    let lossy = directory.join("lossy.txt");
+    std::fs::write(&lossy, b"bad \xff byte\n").expect("lossy fixture");
+    let binary = directory.join("binary.txt");
+    std::fs::write(&binary, b"bad \0 byte").expect("binary fixture");
+    let cases = [
+        (plain(&empty), "the file is empty"),
+        (plain(&two), "    2: b"),
+        (plain(&lossy), "bad � byte"),
+        (plain(&binary), "binary content is not shown"),
+        (matching(&text, "missing"), "no line was selected"),
+        (
+            matching(&text, "hit").counting_only(),
+            "1 of 1 line(s) selected",
+        ),
+        (plain(&text), "hit café"),
+    ];
+    for (request, fragment) in cases {
+        let expected = rendered(ReadTool::new(), request.clone()).await;
+        assert!(expected.contains(fragment));
+        let exact = expected.len();
+        for limit in [exact, exact + 1] {
+            let (text, report) = page(limit, request.clone()).await;
+            assert_eq!(text, expected);
+            assert_eq!(report.shown, report.lines.len());
+            assert!(!report.truncated);
+            assert_eq!(report.next_start, None);
+        }
+        rejects_at(exact - 1, request).await;
+    }
+}
+
+#[tokio::test]
+async fn a_sparse_page_accounts_for_capture_groups_gaps_and_the_actual_cursor() {
+    let directory = scratch("group-page");
+    let body = "🧪".repeat(55);
+    let path = seed(
+        &directory,
+        "é file.txt",
+        &format!("hit café\nother\nhit {body}!\n"),
+    );
+    let request = matching(&path, r"hit ([^!]+)(!)?");
+    let full = rendered(ReadTool::new(), request.clone()).await;
+    assert!(full.contains("--\n"));
+    assert!(full.contains("groups: 1=café 2=-\n"));
+    assert!(full.contains("2=!\n"));
+    for limit in [full.len(), full.len() + 1] {
+        let (text, report) = page(limit, request.clone()).await;
+        assert_eq!(text, full);
+        assert_eq!(numbers(&report), vec![1, 3]);
+    }
+    let one_row = ReadTool::new().with_limits(ReadLimits {
+        max_lines: 1,
+        ..ReadLimits::default()
+    });
+    let prefix_bytes = rendered(one_row, request.clone()).await.len();
+    for limit in [prefix_bytes, prefix_bytes + 1, full.len() - 1] {
+        let (text, report) = page(limit, request.clone()).await;
+        assert_eq!(text.len(), prefix_bytes);
+        assert!(text.ends_with("lines.start = 3\n"));
+        assert_eq!(numbers(&report), vec![1]);
+        assert_eq!(report.lines[0].groups, vec![Some("café".to_owned()), None]);
+        assert_eq!(report.shown, 1);
+        assert_eq!(report.selected, 2);
+        assert!(report.truncated);
+        assert_eq!(report.next_start, Some(3));
+    }
+    rejects_at(prefix_bytes - 1, request).await;
+}
+
+#[tokio::test]
+async fn a_preview_near_the_end_keeps_its_configured_width_when_it_fits() {
+    let directory = scratch("tail-match-preview");
+    let path = seed(&directory, "log.txt", &format!("{}end\n", "x".repeat(2048)));
+    let request = matching(&path, "end$");
+    let with_width = |max_output_bytes| {
+        ReadTool::new().with_limits(ReadLimits {
+            max_line_width: 1024,
+            max_output_bytes,
+            ..ReadLimits::default()
+        })
+    };
+    let expected = rendered(with_width(usize::MAX), request.clone()).await;
+    assert!(expected.len() + 2 < 1024);
+    assert!(expected.ends_with("end\n"));
+    assert_eq!(
+        rendered(with_width(expected.len()), request.clone()).await,
+        expected
+    );
+    assert!(matches!(
+        failure(with_width(expected.len() - 1), request).await,
+        Error::LimitExceeded { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_match_cap_points_to_the_start_of_the_first_omitted_context() {
+    let directory = scratch("context-page");
+    let path = seed(&directory, "log.txt", "hit\na\nb\nc\nd\nhit\ne\n");
+    let request = matching(&path, "hit").with_context(1).with_max_matches(1);
+    let (text, output) = page(usize::MAX, request.clone()).await;
+    assert_eq!(numbers(&output), vec![1, 2]);
+    assert_eq!(output.next_start, Some(5));
+    assert!(text.ends_with("lines.start = 5\n"));
+
+    std::fs::write(&path, "hit\na\nhit\n").expect("covered context");
+    let (_, final_page) = page(usize::MAX, request.with_context(2)).await;
+    assert_eq!(numbers(&final_page), vec![1, 2, 3]);
+    assert!(!final_page.truncated);
+    assert_eq!(final_page.next_start, None);
 }

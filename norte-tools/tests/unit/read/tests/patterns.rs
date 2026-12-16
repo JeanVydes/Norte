@@ -174,7 +174,7 @@ async fn a_matching_line_past_the_match_cap_is_still_marked() {
     let path = seed(
         &directory,
         "log.txt",
-        "match one\nplain\nmatch two\nplain\n",
+        "match one\nplain\nmatch two\nplain\nmatch three\n",
     );
 
     let mut request = matching(&path, "match");
@@ -182,8 +182,9 @@ async fn a_matching_line_past_the_match_cap_is_still_marked() {
     request.max_matches = Some(1);
     let output = read(ReadTool::new(), request).await;
 
-    assert_eq!(output.selected, 2, "every match is counted, cap or not");
-    assert!(output.truncated, "the cap left matches out");
+    assert_eq!(output.selected, 3, "every match is counted, cap or not");
+    assert!(output.truncated, "the cap left context out");
+    assert_eq!(output.next_start, Some(4));
     assert_eq!(numbers(&output), vec![1, 2, 3]);
     assert!(output.lines[0].matched);
     assert!(
@@ -206,11 +207,10 @@ async fn a_context_wider_than_the_result_terminates() {
 
     let mut request = matching(&path, "1");
     request.context = Some(usize::MAX);
-    let output = read(ReadTool::new(), request).await;
-
-    assert_eq!(output.shown, limits.max_lines);
-    assert!(output.truncated);
-    assert_eq!(output.next_start, Some(limits.max_lines + 1));
+    assert!(matches!(
+        failure(ReadTool::new(), request).await,
+        Error::LimitExceeded { limit, .. } if limit == limits.max_lines
+    ));
 }
 
 #[tokio::test]

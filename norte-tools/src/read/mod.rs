@@ -13,9 +13,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use norte_core::{
-    Digest, Error, FnExecutor, Part, Result, ToolDeclaration, ToolMetadata, ToolOutput,
-};
+use norte_core::{Digest, Error, FnExecutor, Result, ToolDeclaration, ToolMetadata, ToolOutput};
 use regex::{Regex, RegexBuilder};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,18 +26,12 @@ mod render;
 mod selection;
 mod types;
 
-use emit::{classify, compile, emit};
-use selection::{count_lines, lines_between, select};
+use emit::{classify, compile, project_rows};
+use selection::{checkpoints, count_lines, select};
 pub use types::*;
 
 /// Columns a line number takes in the rendered result.
 const NUMBER_WIDTH: usize = 5;
-/// Bytes a rendered line costs beyond its text and its number: the marker
-/// between them and the newline.
-const MARKER_OVERHEAD: usize = 3;
-/// Bytes a rendered line costs on top of its text: the number, the separator
-/// and the newline.
-const LINE_OVERHEAD: usize = NUMBER_WIDTH + MARKER_OVERHEAD;
 /// Capture groups kept from one pattern. A model-written pattern can declare
 /// hundreds and each one is a string in the result, so a pattern that declares
 /// more is refused before it can be run (FR-TOOL-READ-4).
@@ -51,10 +43,6 @@ const MAX_PATTERN_BYTES: usize = 4096;
 /// patterns, not for a pattern a model wrote this turn.
 const REGEX_SIZE_LIMIT: usize = 1024 * 1024;
 const REGEX_DFA_LIMIT: usize = 256 * 1024;
-/// Bytes a capture group costs in a result beyond its text: the index that
-/// names it and the separators around it.
-const GROUP_OVERHEAD: usize = 4;
-
 /// Reads a text file, whole or selected (FR-TOOL-READ-1).
 ///
 /// The path comes from the request: what may be read is the host's policy
@@ -111,19 +99,17 @@ impl ReadTool {
             .read(&request.path, self.limits.max_file_bytes)
             .await?;
         let request_digest = Digest::of_json(&serde_json::to_value(request)?);
-        let output = self.inspect(request, pattern.as_ref(), &bytes, request_digest);
-        render::render(&output)
+        self.inspect(request, pattern.as_ref(), &bytes, request_digest)
     }
 
-    /// Turns the bytes on disk into the result, without deciding how to render
-    /// it (FR-TOOL-READ-3).
+    /// Builds the structured and rendered views from the same bounded page.
     fn inspect(
         &self,
         request: &ReadRequest,
         pattern: Option<&Regex>,
         bytes: &[u8],
         request_digest: Digest,
-    ) -> ReadOutput {
+    ) -> Result<ToolOutput> {
         let text_kind = classify(bytes);
         let text = String::from_utf8_lossy(bytes);
         let total_lines = count_lines(&text);
@@ -141,32 +127,30 @@ impl ReadTool {
             content_digest: Digest::of(bytes),
             request_digest,
         };
-        if text_kind == TextKind::Binary {
-            return output;
-        }
-
-        let selection = select(&text, request, pattern, &self.limits, total_lines);
+        let selection = if text_kind == TextKind::Binary {
+            Selection::default()
+        } else {
+            select(&text, request, pattern, &self.limits, total_lines)
+        };
         output.selected = selection.selected;
-        if request.count_only {
-            return output;
-        }
-
-        let emitted = emit(
-            &text,
-            &selection.rows,
-            pattern,
-            request.invert,
-            &self.limits,
+        // A match near the end of a long line can use only half the
+        // requested preview width. Use a conservative bound that keeps
+        // any preview that could fit unchanged, without materializing
+        // arbitrarily long omitted lines and capture groups.
+        let width = self.limits.max_line_width.max(1).min(
+            self.limits
+                .max_output_bytes
+                .saturating_mul(2)
+                .saturating_add(2),
         );
-        output.truncated = selection.capped || emitted.truncated;
-        output.next_start = emitted
-            .lines
-            .last()
-            .filter(|_| output.truncated)
-            .map(|line| line.number.saturating_add(1));
-        output.shown = emitted.lines.len();
-        output.lines = emitted.lines;
-        output
+        let lines = project_rows(&text, &selection.rows, pattern, request, width);
+        render::render(
+            output,
+            lines,
+            selection.next_start,
+            &self.limits,
+            checkpoints(&text, request, pattern, total_lines),
+        )
     }
 }
 
@@ -204,16 +188,8 @@ struct Selection {
     rows: Vec<Row>,
     /// How many lines the request selects across the whole window, cap or not.
     selected: usize,
-    /// Whether rows the request selected are missing from `rows`: the match cap
-    /// or the row budget left them out.
-    capped: bool,
-}
-
-/// The lines actually rendered, under the output caps.
-struct Emitted {
-    lines: Vec<ReadLine>,
-    /// Whether lines were left out of the result.
-    truncated: bool,
+    /// First omitted row, 1-based, before applying the rendered byte cap.
+    next_start: Option<usize>,
 }
 
 /// Argument-level checks, run before the file is touched (FR-TOOL-READ-3).

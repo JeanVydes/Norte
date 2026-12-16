@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::path::PathBuf;
 
+use norte_core::Part;
+
 use super::super::*;
 
 pub(super) fn scratch(name: &str) -> PathBuf {

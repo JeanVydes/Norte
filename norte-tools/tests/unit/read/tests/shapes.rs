@@ -2,7 +2,6 @@
 
 use super::super::*;
 use super::shared::*;
-use crate::read::emit::decimals;
 
 #[tokio::test]
 async fn the_rendered_result_reads_like_a_grep() {
@@ -70,15 +69,6 @@ async fn unknown_arguments_are_rejected_before_the_body_runs() {
         .await
         .expect_err("unknown field (FR-TOOL-2)");
     assert!(matches!(error, Error::InvalidToolArguments { .. }));
-}
-
-#[test]
-fn a_line_number_column_grows_with_the_number() {
-    assert_eq!(decimals(1), 1);
-    assert_eq!(decimals(9), 1);
-    assert_eq!(decimals(10), 2);
-    assert_eq!(decimals(2000), 4);
-    assert_eq!(decimals(100_000), 6);
 }
 
 #[test]

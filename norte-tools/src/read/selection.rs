@@ -31,18 +31,26 @@ pub(super) fn select(
     let Some((first, last)) = window(total_lines, request) else {
         return Selection::default();
     };
+    // Each rendered row needs at least one byte. Do not keep a larger
+    // candidate index than the text could possibly contain.
+    let row_budget = limits.max_lines.max(1).min(limits.max_output_bytes.max(1));
     let Some(pattern) = pattern else {
-        return plain_selection(first, last, limits.max_lines.max(1));
+        return plain_selection(first, last, row_budget);
     };
 
     let ceiling = limits.max_matches.max(1);
-    let cap = request.max_matches.unwrap_or(ceiling).clamp(1, ceiling);
+    let cap = request
+        .max_matches
+        .unwrap_or(ceiling)
+        .clamp(1, ceiling)
+        .min(row_budget);
     let mut context_end = last;
     let mut hits = Vec::new();
+    let mut first_excluded = None;
     let mut selected = 0usize;
     for (index, line) in lines_between(text, first, last) {
         // An inverted request selects what the pattern leaves alone.
-        if pattern.is_match(line) != request.invert {
+        if selects(pattern, line, request) {
             selected = selected.saturating_add(1);
             // Context may include matches beyond a narrower request, but never
             // beyond the operator ceiling. Keep counting for the full total.
@@ -51,20 +59,63 @@ pub(super) fn select(
             }
             if hits.len() < cap {
                 hits.push(index);
+            } else {
+                first_excluded.get_or_insert(index);
             }
         }
     }
-    let (rows, bounded) = expand(
-        &hits,
-        request.context.unwrap_or(0),
-        first,
-        context_end,
-        limits.max_lines.max(1),
-    );
+    let context = request.context.unwrap_or(0);
+    let (rows, omitted) = expand(&hits, context, first, context_end, row_budget);
+    let after_rows = rows.last().map_or(first, |row| row.index.saturating_add(1));
+    let omitted_match_rows = first_excluded.and_then(|hit| {
+        let start = hit.saturating_sub(context).max(after_rows);
+        let end = hit.saturating_add(context).min(last);
+        (start <= end).then_some(start)
+    });
     Selection {
         rows,
         selected,
-        capped: selected > hits.len() || bounded,
+        next_start: [omitted, omitted_match_rows]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|index| index.saturating_add(1)),
+    }
+}
+
+pub(super) fn selects(pattern: &Regex, line: &str, request: &ReadRequest) -> bool {
+    pattern.is_match(line) != request.invert
+}
+
+/// Identifies resumable boundaries in increasing order, using 1-based rows.
+/// A trailing context line survives re-windowing only if a match in the
+/// remaining window also selects it. Look for that match without storing a
+/// second index or scanning again for each possible boundary.
+pub(super) fn checkpoints<'a>(
+    text: &'a str,
+    request: &'a ReadRequest,
+    pattern: Option<&'a Regex>,
+    total_lines: usize,
+) -> impl FnMut(usize) -> bool + 'a {
+    let context = request.context.unwrap_or(0);
+    let mut matches = window(total_lines, request)
+        .into_iter()
+        .flat_map(move |(first, last)| lines_between(text, first, last))
+        .filter_map(move |(index, line)| {
+            pattern
+                .filter(|regex| selects(regex, line, request))
+                .map(|_| index)
+        })
+        .peekable();
+    move |number| {
+        if pattern.is_none() || context == 0 {
+            return true;
+        }
+        let start = number.saturating_sub(1);
+        while matches.next_if(|index| *index < start).is_some() {}
+        matches
+            .peek()
+            .is_some_and(|index| *index <= start.saturating_add(context))
     }
 }
 
@@ -81,26 +132,26 @@ pub(super) fn plain_selection(first: usize, last: usize, max_lines: usize) -> Se
             })
             .collect(),
         selected: width,
-        capped: width > take,
+        next_start: (width > take).then_some(first.saturating_add(take).saturating_add(1)),
     }
 }
 
 /// The rows the selected lines need: each one, plus `context` lines on either
 /// side, kept inside the window and inside `budget` rows. The lines are visited
 /// in order, so the rows are in order too and each one appears once; the second
-/// return says the budget left rows out (FR-TOOL-READ-4).
+/// return identifies the first omitted row, if any (FR-TOOL-READ-4).
 pub(super) fn expand(
     hits: &[usize],
     context: usize,
     first: usize,
     last: usize,
     budget: usize,
-) -> (Vec<Row>, bool) {
+) -> (Vec<Row>, Option<usize>) {
     let mut rows: Vec<Row> = Vec::new();
     let mut cursor = first;
-    let mut bounded = false;
+    let mut omitted = None;
     for &hit in hits {
-        if bounded {
+        if omitted.is_some() {
             break;
         }
         let end = hit.saturating_add(context).min(last);
@@ -108,7 +159,7 @@ pub(super) fn expand(
             let start = cursor.max(hit.saturating_sub(context));
             for index in start..=end {
                 if rows.len() == budget {
-                    bounded = true;
+                    omitted = Some(index);
                     break;
                 }
                 rows.push(Row {
@@ -126,7 +177,7 @@ pub(super) fn expand(
             }
         }
     }
-    (rows, bounded)
+    (rows, omitted)
 }
 
 /// The lines of a text with their 0-based index, from `first` to `last`. A

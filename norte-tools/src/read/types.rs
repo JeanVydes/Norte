@@ -233,9 +233,10 @@ pub struct ReadOutput {
     pub shown: usize,
     /// Whether part of the selection was left out of this result.
     pub truncated: bool,
-    /// The line to start the next read at, 1-based, when the selection was left
-    /// out. Pass it as `lines.start`, with the same `pattern` if there was one,
-    /// to continue where this result stopped.
+    /// First omitted row in the selected projection, 1-based. On unchanged
+    /// content, resume with this `lines.start`, the same selection options
+    /// and ending line, and no `tail`. A page ends only at a boundary the
+    /// remaining window can select; if no such prefix fits, the read fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_start: Option<usize>,
     /// Digest of the content the read worked from.
@@ -249,10 +250,12 @@ pub struct ReadOutput {
 pub struct ReadLimits {
     /// Refuse to read a file larger than this.
     pub max_file_bytes: usize,
-    /// Cap on the bytes of one rendered result.
+    /// Cap on the UTF-8 bytes of the rendered text, including notices and
+    /// continuation. A read that cannot fit its report or make page progress
+    /// returns a limit error. Structured metadata and wire framing are separate.
     pub max_output_bytes: usize,
-    /// Cap on the lines one result shows. Zero is raised to one, so a read
-    /// always makes progress.
+    /// Cap on the lines one result shows. Zero is interpreted as one; the
+    /// rendered byte limit still applies.
     pub max_lines: usize,
     /// Cap on matching lines shown, including context. Zero is raised to one.
     /// The total selected count still covers the entire requested window.

@@ -1,100 +1,211 @@
-//! The result rendering of a read: the model text, the groups and the audit trail.
+//! Builds the rendered text and structured view of one read page.
 
-use super::{NUMBER_WIDTH, Part, ReadOutput, Result, TextKind, ToolOutput};
+use std::fmt::{self, Write as _};
 
-pub(super) fn render(output: &ReadOutput) -> Result<ToolOutput> {
-    audit(output);
+use norte_core::{Error, Part};
+
+use super::{NUMBER_WIDTH, ReadLimits, ReadLine, ReadOutput, Result, TextKind, ToolOutput};
+
+pub(super) fn render(
+    mut output: ReadOutput,
+    lines: impl Iterator<Item = ReadLine>,
+    next: Option<usize>,
+    limits: &ReadLimits,
+    can_resume: impl FnMut(usize) -> bool,
+) -> Result<ToolOutput> {
+    let mut text = PageText {
+        text: String::new(),
+        limit: limits.max_output_bytes,
+        max_lines: limits.max_lines.max(1),
+    };
+    let written = write_page(&mut text, &mut output, lines, next, can_resume);
+    if written.is_err() {
+        output.truncated = output.selected > 0 && !output.count_only;
+    }
+    audit(&output);
+    written?;
     Ok(ToolOutput {
-        parts: vec![Part::text(describe(output))],
-        structured: Some(serde_json::to_value(output)?),
+        parts: vec![Part::text(text.text)],
+        structured: Some(serde_json::to_value(&output)?),
         is_error: output.text_kind == TextKind::Binary,
     })
 }
 
-pub(super) fn describe(output: &ReadOutput) -> String {
-    use std::fmt::Write as _;
+fn write_page(
+    text: &mut PageText,
+    output: &mut ReadOutput,
+    lines: impl Iterator<Item = ReadLine>,
+    next: Option<usize>,
+    can_resume: impl FnMut(usize) -> bool,
+) -> Result<()> {
+    prelude(text, output).map_err(|_| text.byte_limit())?;
+    if output.text_kind != TextKind::Binary && !output.count_only && output.selected > 0 {
+        page(text, output, lines, next, can_resume)?;
+    }
+    Ok(())
+}
 
-    let mut text = format!(
+struct PageText {
+    text: String,
+    limit: usize,
+    max_lines: usize,
+}
+
+impl PageText {
+    fn byte_limit(&self) -> Error {
+        Error::LimitExceeded {
+            what: "rendered read bytes".to_owned(),
+            limit: self.limit,
+        }
+    }
+
+    fn line_limit(&self) -> Error {
+        Error::LimitExceeded {
+            what: "read page lines".to_owned(),
+            limit: self.max_lines,
+        }
+    }
+}
+
+impl fmt::Write for PageText {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        if value.len() > self.limit.saturating_sub(self.text.len()) {
+            return Err(fmt::Error);
+        }
+        self.text.push_str(value);
+        Ok(())
+    }
+}
+
+struct PageEnd {
+    bytes: usize,
+    shown: usize,
+    next: usize,
+}
+
+impl PageEnd {
+    fn fit(text: &mut PageText, output: &ReadOutput, next: usize) -> Option<Self> {
+        let shown = output.lines.len();
+        if shown == 0 {
+            return None;
+        }
+        let bytes = text.text.len();
+        let fits = footer(text, shown, output.selected, next).is_ok();
+        text.text.truncate(bytes);
+        fits.then_some(Self { bytes, shown, next })
+    }
+
+    fn finish(self, text: &mut PageText, output: &mut ReadOutput) -> Result<()> {
+        text.text.truncate(self.bytes);
+        output.lines.truncate(self.shown);
+        output.shown = self.shown;
+        output.truncated = true;
+        output.next_start = Some(self.next);
+        footer(text, self.shown, output.selected, self.next).map_err(|_| text.byte_limit())
+    }
+}
+
+fn page(
+    text: &mut PageText,
+    output: &mut ReadOutput,
+    lines: impl Iterator<Item = ReadLine>,
+    next: Option<usize>,
+    mut can_resume: impl FnMut(usize) -> bool,
+) -> Result<()> {
+    let mut end = None;
+    for line in lines {
+        // Test the actual footer at this boundary, not an estimated reserve.
+        // A complete page can fit even when this prefix plus a footer cannot.
+        end = PageEnd::fit(text, output, line.number)
+            .filter(|end| can_resume(end.next))
+            .or(end);
+        if row(text, output.lines.last(), &line).is_err() {
+            return end.ok_or_else(|| text.byte_limit())?.finish(text, output);
+        }
+        output.lines.push(line);
+    }
+    if let Some(next) = next {
+        let resumable = can_resume(next);
+        if resumable {
+            end = PageEnd::fit(text, output, next).or(end);
+        }
+        let end = end.ok_or_else(|| {
+            if !resumable && output.lines.len() == text.max_lines {
+                text.line_limit()
+            } else {
+                text.byte_limit()
+            }
+        })?;
+        return end.finish(text, output);
+    }
+    output.shown = output.lines.len();
+    Ok(())
+}
+
+fn prelude(text: &mut PageText, output: &ReadOutput) -> fmt::Result {
+    write!(
+        text,
         "read {} ({}, {} line(s), {} bytes)",
         output.path.display(),
         kind_text(output.text_kind),
         output.total_lines,
         output.bytes
-    );
+    )?;
     if output.text_kind == TextKind::Binary {
-        let _ = writeln!(text, ": binary content is not shown");
-        return text;
+        return writeln!(text, ": binary content is not shown");
     }
-    let _ = writeln!(text);
+    writeln!(text)?;
     if output.text_kind == TextKind::Lossy {
-        let _ = writeln!(
+        writeln!(
             text,
             "note: not valid UTF-8; bytes that are not text are shown as U+FFFD"
-        );
+        )?;
     }
     if output.count_only {
-        let _ = writeln!(
+        return writeln!(
             text,
             "{} of {} line(s) selected",
             output.selected, output.total_lines
         );
-        return text;
     }
-    if output.lines.is_empty() {
-        if output.total_lines == 0 {
-            let _ = writeln!(text, "the file is empty");
-        } else {
-            let _ = writeln!(
-                text,
-                "no line was selected: the file has {} line(s); check lines.start and the pattern",
-                output.total_lines
-            );
-        }
-        return text;
-    }
-
-    for (position, line) in output.lines.iter().enumerate() {
-        if let Some(previous) = position.checked_sub(1).and_then(|at| output.lines.get(at)) {
-            if line.number > previous.number.saturating_add(1) {
-                let _ = writeln!(text, "--");
-            }
-        }
-        let marker = if line.matched { ':' } else { '-' };
-        let _ = writeln!(
+    if output.total_lines == 0 {
+        writeln!(text, "the file is empty")?;
+    } else if output.selected == 0 {
+        writeln!(
             text,
-            "{:>width$}{marker} {}",
-            line.number,
-            line.text,
-            width = NUMBER_WIDTH
-        );
-        if let Some(groups) = render_groups(&line.groups) {
-            let _ = writeln!(text, "       groups: {groups}");
-        }
+            "no line was selected: the file has {} line(s); check lines.start and the pattern",
+            output.total_lines
+        )?;
     }
-    if let Some(next) = output.next_start {
-        let _ = writeln!(
-            text,
-            "... cut short after {} line(s) of {} selected; continue with lines.start = {next}",
-            output.shown, output.selected
-        );
-    }
-    text
+    Ok(())
 }
 
-/// The captured groups of a matched line, when the pattern had any.
-fn render_groups(groups: &[Option<String>]) -> Option<String> {
-    if groups.is_empty() || groups.iter().all(Option::is_none) {
-        return None;
+fn row(text: &mut PageText, previous: Option<&ReadLine>, line: &ReadLine) -> fmt::Result {
+    if previous.is_some_and(|prior| line.number > prior.number.saturating_add(1)) {
+        writeln!(text, "--")?;
     }
-    let rendered: Vec<String> = groups
-        .iter()
-        .enumerate()
-        .map(|(index, group)| match group {
-            Some(value) => format!("{}={value}", index.saturating_add(1)),
-            None => format!("{}=-", index.saturating_add(1)),
-        })
-        .collect();
-    Some(rendered.join(" "))
+    let marker = if line.matched { ':' } else { '-' };
+    writeln!(text, "{:>NUMBER_WIDTH$}{marker} {}", line.number, line.text)?;
+    if line.groups.iter().any(Option::is_some) {
+        write!(text, "       groups:")?;
+        for (index, group) in line.groups.iter().enumerate() {
+            write!(
+                text,
+                " {}={}",
+                index.saturating_add(1),
+                group.as_deref().unwrap_or("-")
+            )?;
+        }
+        writeln!(text)?;
+    }
+    Ok(())
+}
+
+fn footer(text: &mut PageText, shown: usize, selected: usize, next: usize) -> fmt::Result {
+    writeln!(
+        text,
+        "... cut short after {shown} line(s) of {selected} selected; continue with lines.start = {next}"
+    )
 }
 
 fn kind_text(kind: TextKind) -> &'static str {

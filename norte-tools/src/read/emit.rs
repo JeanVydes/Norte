@@ -1,74 +1,43 @@
-//! Turning selected lines into the result: classification, pattern capture and cost.
+//! Content classification and projection of the selected rows.
 
+use super::selection::selects;
 use super::{
-    Emitted, Error, GROUP_OVERHEAD, LINE_OVERHEAD, MARKER_OVERHEAD, MAX_GROUPS, REGEX_DFA_LIMIT,
-    REGEX_SIZE_LIMIT, ReadLimits, ReadLine, Regex, RegexBuilder, Result, Row, TextKind,
-    char_window, clip, escape, lines_between,
+    Error, MAX_GROUPS, REGEX_DFA_LIMIT, REGEX_SIZE_LIMIT, ReadLine, ReadRequest, Regex,
+    RegexBuilder, Result, Row, TextKind, char_window, clip, escape,
 };
 
-/// Renders the rows under the output caps, so one result stays readable whatever
-/// the file holds. The first line is always rendered, which is what makes
-/// [`crate::read::ReadOutput::next_start`] a step forward rather than a loop
-/// (FR-TOOL-READ-4).
-pub(super) fn emit(
-    text: &str,
-    rows: &[Row],
-    pattern: Option<&Regex>,
-    invert: bool,
-    limits: &ReadLimits,
-) -> Emitted {
-    let max_lines = limits.max_lines.max(1);
-    let max_line_width = limits.max_line_width.max(1);
-    let mut lines = Vec::new();
-    let mut bytes = 0usize;
-    let mut truncated = false;
-    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return Emitted { lines, truncated };
-    };
-    let mut at = 0usize;
-    for (index, source) in lines_between(text, first.index, last.index) {
-        let Some(row) = rows.get(at) else {
-            break;
-        };
-        if row.index != index {
-            continue;
-        }
-        at = at.saturating_add(1);
-        if lines.len() >= max_lines {
-            truncated = true;
-            break;
-        }
-        // A line the pattern selects is marked as selected even when it sits in
-        // the context of an earlier one and fell past the match cap: the marker
-        // has to answer "did the request select this line", not "did the cap
-        // keep it".
+/// Projects each row once and does not construct rows after the caller stops.
+pub(super) fn project_rows<'a>(
+    text: &'a str,
+    rows: &'a [Row],
+    pattern: Option<&'a Regex>,
+    request: &'a ReadRequest,
+    width: usize,
+) -> impl Iterator<Item = ReadLine> + 'a {
+    let mut sources = text.lines().enumerate();
+    rows.iter().map_while(move |row| {
+        let (_, source) = sources.find(|(index, _)| *index == row.index)?;
+        // The marker follows the pattern, even when context exposes a match
+        // outside the requested match cap.
         let selected =
-            row.matched || pattern.is_some_and(|pattern| pattern.is_match(source) != invert);
+            row.matched || pattern.is_some_and(|pattern| selects(pattern, source, request));
         let (display, clipped) = match (selected, pattern) {
-            (true, Some(pattern)) => clip_around(source, pattern, max_line_width),
-            _ => clip(source, max_line_width),
+            (true, Some(pattern)) => clip_around(source, pattern, width),
+            _ => clip(source, width),
         };
-        let display = escape(&display);
         let (groups, column) = match (selected, pattern) {
-            (true, Some(pattern)) => capture(pattern, source, max_line_width),
+            (true, Some(pattern)) => capture(pattern, source, width),
             _ => (Vec::new(), None),
         };
-        let cost = line_cost(row.index.saturating_add(1), &display, &groups);
-        if !lines.is_empty() && bytes.saturating_add(cost) > limits.max_output_bytes {
-            truncated = true;
-            break;
-        }
-        bytes = bytes.saturating_add(cost);
-        lines.push(ReadLine {
+        Some(ReadLine {
             number: row.index.saturating_add(1),
-            text: display,
+            text: escape(&display),
             matched: selected,
             groups,
             column,
             truncated: clipped,
-        });
-    }
-    Emitted { lines, truncated }
+        })
+    })
 }
 
 /// What kind of content the bytes are. Only the bytes are trusted: a NUL byte
@@ -108,33 +77,6 @@ pub(super) fn compile(pattern: &str, ignore_case: bool) -> Result<Regex> {
         )));
     }
     Ok(regex)
-}
-
-/// The number of bytes a rendered line costs, its text aside: the number column,
-/// the marker and the space after it, and every capture group with the index
-/// that names it. All of it lands in the result, so all of it is paid for
-/// (FR-TOOL-READ-4).
-pub(super) fn line_cost(number: usize, text: &str, groups: &[Option<String>]) -> usize {
-    let column = decimals(number)
-        .saturating_add(MARKER_OVERHEAD)
-        .max(LINE_OVERHEAD);
-    let captured: usize = groups
-        .iter()
-        .flatten()
-        .map(|group| group.len().saturating_add(GROUP_OVERHEAD))
-        .fold(0, usize::saturating_add);
-    column.saturating_add(text.len()).saturating_add(captured)
-}
-
-/// How many characters a number takes. The byte budget was written for a
-/// five-digit column; a longer file costs more and has to pay for it.
-pub(super) fn decimals(mut number: usize) -> usize {
-    let mut digits = 1usize;
-    while number >= 10 {
-        number /= 10;
-        digits = digits.saturating_add(1);
-    }
-    digits
 }
 
 /// The capture groups of the first match on a line, from group 1 on, and the

@@ -4,6 +4,7 @@
 
 mod budgets;
 mod content;
+mod continuation;
 mod patterns;
 mod reading;
 mod shapes;

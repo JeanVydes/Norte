@@ -10,28 +10,22 @@ use serde::{Deserialize, Serialize};
 /// One search-and-replace pair.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(description = "One search-and-replace pair. search and replace must differ.")]
+#[schemars(description = "One search-and-replace pair.")]
 pub struct EditSpec {
-    /// The text to find, exactly once in the file.
+    /// The text to find in the current working copy.
     #[schemars(
-        description = "The text to find. It has to match exactly once; keep it to the few lines that make it unique instead of copying a large block. When nothing matches exactly, a block that differs only in whitespace still applies."
+        description = "The text to find. Keep it to the few lines that make it unique. If there are multiple exact matches, specify occurrence. If there are no exact matches, a sufficiently close unique block can still apply."
     )]
     pub old: String,
-    /// What replaces it; it has to differ from `old`.
+    /// The replacement text. It has to change the matched text.
     #[schemars(
-        description = "The new text that replaces old. It must differ from old: an edit that would leave the file as it is fails. An empty string deletes the block."
+        description = "The replacement text. It must differ from the matched text; an edit that changes nothing fails. An empty string deletes the block."
     )]
     pub new: String,
-    /// Which of several identical places to change, counting from one.
-    ///
-    /// Only needed when `search` matches more than once, which is the case the
-    /// tool otherwise refuses: two identical lines a file apart are a block that
-    /// cannot be told from its twin by any amount of surrounding context. Naming
-    /// the occurrence is what saves copying twenty lines of neighbourhood to
-    /// disambiguate something the file already numbers.
+    /// Selects one of several exact matches, counting from one in file order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Which occurrence to change when search matches more than once, counting from 1 in the order they appear in the file. Leave it out when search is unique; the failure lists the occurrences when it is not."
+        description = "Select an exact match by its position in file order, starting at 1. Leave this out unless old has more than one exact match."
     )]
     pub occurrence: Option<usize>,
 }
@@ -64,10 +58,10 @@ pub struct EditRequest {
     /// The file to edit.
     #[schemars(description = "The file to edit.", example = &"src/main.rs")]
     pub path: PathBuf,
-    /// Applied in order, each one over the result of the previous.
+    /// Evaluated in order against the text left by the edits that applied.
     #[schemars(
-        description = "Applied in order, each one over the result of the previous. Nothing is written unless every edit applies and changes the file.",
-        example = serde_json::json!([{"search": "let x = 1;", "replace": "let x = 2;"}])
+        description = "Tried in order against the text left by the edits that applied. A failed edit does not stop later edits. The file is written only when the final text differs from the original, even if some edits failed.",
+        example = [EditSpec::new("let x = 1;", "let x = 2;")]
     )]
     pub edits: Vec<EditSpec>,
 }
@@ -113,8 +107,8 @@ impl EditRequest {
 pub enum EditCode {
     /// Every edit applied and the file was written.
     Applied,
-    /// Some edits applied and the file was written with them. The ones that
-    /// did not are in `failures`, each with its own reason and evidence.
+    /// Some edits applied and others failed. See [`EditOutcome::written`] for
+    /// whether the resulting text was written.
     Partial,
     /// An edit, or the request as a whole, would have left the file exactly as
     /// it was. That is never what an edit is for, so it is a failure the model
@@ -225,18 +219,14 @@ pub struct EditOutcome {
     pub code: EditCode,
     /// The file the request named.
     pub path: PathBuf,
-    /// The edits that matched, in order. On a failure, the ones before it.
+    /// The edits that applied to the working copy, in order.
     pub matches: Vec<EditMatch>,
-    /// The evidence for a retry, one entry per edit that did not apply.
-    ///
-    /// Empty on [`EditCode::Applied`]. An [`EditCode::Unchanged`] whose edits
-    /// each changed something but together cancelled out has no single edit to
-    /// blame, so it carries one entry naming the request as a whole.
+    /// One entry for each failed edit. Empty if all edits applied, even if
+    /// their changes cancelled out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<EditFailure>,
-    /// Whether the file on disk was rewritten: false on any failure, including
-    /// [`EditCode::Unchanged`], so a no-op is never told to the model as a
-    /// change.
+    /// Whether the file was written. A partial outcome may have written
+    /// changes; if the final text equals the original, this is false.
     pub written: bool,
     /// Lines and bytes of the file after the call, written or not.
     pub total_lines: usize,

@@ -20,7 +20,7 @@ async fn edits_apply_in_order_and_see_each_other() {
 }
 
 #[tokio::test]
-async fn one_edit_that_fails_leaves_the_file_untouched() {
+async fn a_later_failure_does_not_undo_the_partial_write() {
     let (path, request) = seeded(
         "partial",
         SOURCE,
@@ -33,6 +33,8 @@ async fn one_edit_that_fails_leaves_the_file_untouched() {
     let output = run(&request).await;
     assert!(output.is_error);
     let structured = structured(&output);
+    assert_eq!(structured["code"], "partial");
+    assert_eq!(structured["written"], true);
     assert_eq!(structured["failures"][0]["edit"], 1);
     assert_eq!(
         structured["matches"].as_array().map(Vec::len),

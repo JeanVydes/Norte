@@ -2,23 +2,25 @@
 //!
 //! The default reads and writes this host's disk. A host may keep its files
 //! somewhere else entirely: an object store, a container, or a tree in memory
-//! for a simulation. This case is the last one, and it pins that the write
-//! executor goes through the port for every step it takes.
+//! for a simulation. These cases observe writes and edits through the port.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use norte_core::{FnExecutor, Result};
-use norte_tools::WriteTool;
 use norte_tools::files::{FileKind, FileSystem};
-use norte_tools::{WriteCode, WriteOutput, WriteRequest};
+use norte_tools::{
+    EditCode, EditOutcome, EditRequest, EditTool, WriteCode, WriteOutput, WriteRequest, WriteTool,
+};
 
 /// A file system in memory, keyed by path.
 #[derive(Debug, Default)]
 struct InMemory {
     files: Mutex<BTreeMap<PathBuf, Vec<u8>>>,
+    mutations: AtomicUsize,
 }
 
 impl InMemory {
@@ -58,6 +60,7 @@ impl FileSystem for InMemory {
     }
 
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        self.mutations.fetch_add(1, Ordering::Relaxed);
         self.files
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -66,6 +69,7 @@ impl FileSystem for InMemory {
     }
 
     async fn create(&self, path: &Path, bytes: &[u8]) -> Result<bool> {
+        self.mutations.fetch_add(1, Ordering::Relaxed);
         let mut files = self
             .files
             .lock()
@@ -142,4 +146,52 @@ async fn a_host_file_system_decides_whether_a_name_is_taken() {
         WriteCode::Overwritten
     );
     assert_eq!(files.contents(Path::new("a.txt")), Some(b"second".to_vec()));
+}
+
+#[tokio::test]
+async fn a_partial_edit_with_no_net_change_does_not_write() {
+    let path = PathBuf::from("notes/state.txt");
+    let original = b"status: alpha\n";
+    let files = Arc::new(InMemory {
+        files: Mutex::new(BTreeMap::from([(path.clone(), original.to_vec())])),
+        ..InMemory::default()
+    });
+    let request = EditRequest::new(&path, "status: alpha", "status: beta")
+        .with_edit("status: beta", "status: beta")
+        .with_edit("status: beta", "status: alpha");
+    let output = EditTool::new()
+        .with_file_system(files.clone())
+        .call(request)
+        .await
+        .expect("reported partial outcome");
+    assert!(output.is_error);
+    let outcome: EditOutcome =
+        serde_json::from_value(output.structured.expect("structured")).expect("native outcome");
+    assert_eq!(outcome.code, EditCode::Partial);
+    assert!(!outcome.written);
+    assert_eq!(
+        outcome
+            .matches
+            .iter()
+            .map(|edit| edit.edit)
+            .collect::<Vec<_>>(),
+        [0, 2]
+    );
+    assert_eq!(
+        outcome
+            .failures
+            .iter()
+            .map(|edit| edit.edit)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(files.contents(&path).as_deref(), Some(original.as_slice()));
+    assert_eq!(files.mutations.load(Ordering::Relaxed), 0);
+    let report = output
+        .parts
+        .first()
+        .and_then(norte_core::Part::as_text)
+        .expect("text report");
+    assert!(report.contains("nothing was written"), "{report}");
+    assert!(!report.contains("were written"), "{report}");
 }

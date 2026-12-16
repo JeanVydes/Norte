@@ -24,10 +24,18 @@ pub(crate) fn describe(outcome: &EditOutcome, hints: &[(usize, String)]) -> Stri
     let edits = outcome.matches.len().saturating_add(outcome.failures.len());
     match outcome.code {
         EditCode::Applied => return applied(outcome),
-        EditCode::Partial => {
+        EditCode::Partial if outcome.written => {
             let _ = writeln!(
                 text,
                 "edited {}: {} of {edits} edit(s) applied and were written; the rest did not",
+                outcome.path.display(),
+                outcome.matches.len()
+            );
+        }
+        EditCode::Partial => {
+            let _ = writeln!(
+                text,
+                "edit failed: nothing was written to {}; {} of {edits} edit(s) applied in memory, but the final text was unchanged",
                 outcome.path.display(),
                 outcome.matches.len()
             );

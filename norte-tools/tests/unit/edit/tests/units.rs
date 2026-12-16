@@ -14,30 +14,34 @@ async fn the_rich_declarator_keeps_the_rendered_envelope() {
     assert_eq!(spec.description, <EditTool as ToolMetadata>::DESCRIPTION);
 
     let path = scratch("envelope").join("main.rs");
-    std::fs::write(&path, "let a = 1;\n").expect("seed");
+    std::fs::write(&path, "let x = 1;\n").expect("seed");
+    let example = spec
+        .parameters
+        .pointer("/properties/edits/examples/0")
+        .expect("model-facing edit example");
+    let arguments = serde_json::json!({ "path": path, "edits": example });
+    let decoded: EditRequest =
+        serde_json::from_value(arguments.clone()).expect("native edit arguments");
+    assert_eq!(decoded, EditRequest::new(&path, "let x = 1;", "let x = 2;"));
     let output = registry
-        .execute(
-            &norte_core::ToolContext::new(),
-            &name,
-            serde_json::json!({
-                "path": path,
-                "edits": [{ "old": "let a = 1;", "new": "let a = 2;" }]
-            }),
-        )
+        .execute(&norte_core::ToolContext::new(), &name, arguments)
         .await
         .expect("execute");
     assert!(!output.is_error);
     assert!(!output.parts.is_empty(), "a completed call reports output");
     assert_eq!(
         std::fs::read_to_string(&path).expect("read"),
-        "let a = 2;\n"
+        "let x = 2;\n"
     );
 }
 
 #[test]
 fn the_schema_tells_the_model_that_old_and_new_must_differ() {
     let schema = serde_json::to_string(&schemars::schema_for!(EditRequest)).expect("schema");
-    assert!(schema.contains("It must differ from old"), "{schema}");
+    assert!(
+        schema.contains("It must differ from the matched text"),
+        "{schema}"
+    );
     assert!(EditTool::DESCRIPTION.contains("has to differ"));
     assert!(!EditTool::DESCRIPTION.contains("reported as unchanged"));
 }

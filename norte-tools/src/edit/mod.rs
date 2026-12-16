@@ -2,12 +2,11 @@
 //! whitespace-tolerant fallback and failures that show the lines that are
 //! actually there (FR-TOOL-EDIT-1 .. FR-TOOL-EDIT-5).
 //!
-//! Every edit is applied to the file in memory and the file is written once, so
-//! a request that fails on its third pair leaves the file byte-identical. When a
-//! block does not match exactly, the executor compares whole lines with
-//! whitespace runs collapsed; a block off by indentation alone therefore still
-//! lands, and an edit that is too far off comes back as a failure carrying the
-//! current text around the closest candidate, for the model to retry with.
+//! Edits run in order on a working copy. A failure leaves that copy intact
+//! for the remaining edits. The executor writes once if the final text
+//! differs from the original, even when some edits failed. When there is no
+//! exact match, whitespace-tolerant and fuzzy matching can find a close
+//! candidate or report the current text around it.
 
 use std::sync::Arc;
 
@@ -36,7 +35,7 @@ pub use types::{
 /// (FR-POL-1), not the executor's business.
 #[norte_core::tool(
     name = "edit",
-    description = "Change a text file with search and replace. Each edit's search has to match exactly once, and its replace has to differ from it: an edit that would leave the file as it is fails. Keep search to the few lines that make it unique rather than copying a large block. A block that differs only in indentation or whitespace still applies. Nothing is written unless every edit applies. A failure reports the lines around the closest region, so the next attempt can be exact."
+    description = "Change a text file with search and replace. Use old for the text to find and new for its replacement. The replacement has to differ from the matched text. Keep old to the few lines that make it unique. Use occurrence only to select among repeated exact matches, counted from 1 in file order. Without an exact match, a sufficiently close unique block can still apply. Edits run in order. A failed edit does not stop the rest. The file is written once only if the final text differs. Check written in the result to see whether the file changed."
 )]
 pub struct EditTool {
     limits: EditLimits,
@@ -132,19 +131,8 @@ impl EditTool {
         render(&outcome, &hints)
     }
 
-    /// Applies every edit to an in-memory copy, or reports the first one that
-    /// does not apply (FR-TOOL-EDIT-1).
-    ///
-    /// The rejection is returned by value because it is the answer, not an
-    /// error: a failure carries the snippets the model reads to retry. Boxing it
-    /// would put an allocation on the path of every failed edit to satisfy a
-    /// size lint, and the type is bounded — a handful of snippets and a hint.
-    /// Applies every edit it can, in order, and reports the ones it could not.
-    ///
-    /// One bad pair does not stop the batch: the edits after it are applied to
-    /// the text the ones before it left, and each failure comes back with its
-    /// own reason and evidence. The file is written with whatever applied, and
-    /// the report says both what was done and what was not.
+    /// Tries each edit in order on a working copy, keeping the successful
+    /// changes and each failure's evidence for a retry.
     fn apply(&self, before: &str, request: &EditRequest) -> Attempt {
         let budget = Budget::new();
         let mut content = before.to_owned();

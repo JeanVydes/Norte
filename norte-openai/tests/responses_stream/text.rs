@@ -1,5 +1,5 @@
 use super::shared::*;
-use norte_core::{FinishReason, StreamEvent};
+use norte_core::{Error, FinishReason, Part, StreamAccumulator, StreamEvent, StreamLimits};
 use serde_json::Value;
 
 #[tokio::test]
@@ -66,15 +66,91 @@ async fn the_conversation_resource_id_is_surfaced() {
 
 #[tokio::test]
 async fn reports_the_model_from_the_responses_schema() {
-    let events = drain(&[
-        r#"{"type":"response.completed","response":{"model":"gpt-revision","status":"completed","usage":{}}}"#,
-    ])
-    .await.expect("events");
+    let events =
+        drain(&[r#"{"type":"response.completed","response":{"model":"gpt-revision","usage":{}}}"#])
+            .await
+            .expect("events");
     assert!(events.iter().any(|event| matches!(
         event,
         StreamEvent::ResponseMetadata { resolved_model: Some(model), .. }
             if model == "gpt-revision"
     )));
+    assert_eq!(
+        events.last(),
+        Some(&StreamEvent::Finish(FinishReason::Stop))
+    );
+}
+
+#[tokio::test]
+async fn incomplete_terminals_preserve_reason_metadata_and_usage() {
+    for (terminal, expected) in [
+        (
+            r#"{"type":"response.incomplete","response":{"id":"resp_1","incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":2}}}"#,
+            FinishReason::Length,
+        ),
+        (
+            r#"{"type":"response.incomplete","response":{"id":"resp_1","status":"incomplete","incomplete_details":{"reason":"content_filter"},"usage":{"output_tokens":2}}}"#,
+            FinishReason::ContentFilter,
+        ),
+    ] {
+        let events = drain(&[terminal]).await.expect("incomplete response");
+        let [
+            StreamEvent::ResponseMetadata {
+                provider_response_id: Some(id),
+                ..
+            },
+            StreamEvent::Usage(usage),
+            StreamEvent::Finish(reason),
+        ] = events.as_slice()
+        else {
+            panic!("expected metadata, usage and finish");
+        };
+        assert_eq!(id, "resp_1");
+        assert_eq!(usage.output_tokens, Some(2));
+        assert_eq!(reason, &expected);
+    }
+}
+
+#[tokio::test]
+async fn invalid_incomplete_terminals_leave_only_preceding_partial_text() {
+    let incomplete_error = "openai wire: missing or unsupported Responses incomplete reason";
+    let status_error = "openai wire: inconsistent Responses terminal status";
+    for (terminal, diagnostic) in [
+        (
+            r#"{"type":"response.incomplete","response":{"id":"resp_1","usage":{"output_tokens":2}}}"#,
+            incomplete_error,
+        ),
+        (
+            r#"{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"unknown_reason"}}}"#,
+            incomplete_error,
+        ),
+        (
+            r#"{"type":"response.incomplete","response":{"status":"completed","incomplete_details":{"reason":"max_output_tokens"}}}"#,
+            status_error,
+        ),
+        (
+            r#"{"type":"response.completed","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"id":"resp_1","usage":{"output_tokens":2}}}"#,
+            status_error,
+        ),
+    ] {
+        let mut stream = decode(stream_of(&[
+            r#"{"type":"response.output_text.delta","output_index":0,"delta":"partial"}"#,
+            terminal,
+        ]))
+        .expect("decoder");
+        let mut accumulator = StreamAccumulator::new(StreamLimits::default());
+        let delta = stream.next().await.expect("delta").expect("text");
+        accumulator.apply(delta).expect("fold text");
+        assert!(matches!(
+            stream.next().await,
+            Some(Err(Error::Codec(message))) if message == diagnostic
+        ));
+        assert!(stream.next().await.is_none());
+        let (recovered, failures) = accumulator.recover();
+        assert!(failures.is_empty());
+        assert!(recovered.finish_reason.is_none());
+        assert!(matches!(recovered.parts.as_slice(), [Part::Text(part)] if part.text == "partial"));
+    }
 }
 
 #[tokio::test]

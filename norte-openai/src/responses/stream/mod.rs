@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use norte_core::wire::{opt_str, str_field, u32_field};
 use norte_core::{
-    FinishReason, ModelStream, Part, ReasoningVisibility, RefusalPart, Result, StreamEvent,
+    Error, FinishReason, ModelStream, Part, ReasoningVisibility, RefusalPart, Result, StreamEvent,
 };
 use norte_http::{SseStream, decode_model_stream};
 use serde_json::Value;
@@ -42,6 +42,11 @@ struct Decoder {
     audio: AudioStream,
 }
 
+enum TerminalEvent {
+    Completed,
+    Incomplete,
+}
+
 impl Decoder {
     fn new(continuity: OpenAiContinuity) -> Self {
         Self {
@@ -75,7 +80,8 @@ impl Decoder {
             "response.audio.delta" => self.audio_delta(&value),
             "response.audio.done" => Ok(self.audio_done()),
             "response.audio.transcript.delta" => self.transcript_delta(&value),
-            "response.completed" | "response.incomplete" => Ok(self.finish(&value)),
+            "response.completed" => self.finish(&value, TerminalEvent::Completed),
+            "response.incomplete" => self.finish(&value, TerminalEvent::Incomplete),
             "response.failed" => Err(failed_error(&value)),
             "error" => Err(stream_error(&value)),
             _ => Ok(Vec::new()),
@@ -212,27 +218,42 @@ impl Decoder {
         self.audio.transcript(value)
     }
 
-    fn finish(&self, value: &Value) -> Vec<StreamEvent> {
+    fn finish(&self, value: &Value, terminal: TerminalEvent) -> Result<Vec<StreamEvent>> {
         let response = value.get("response").unwrap_or(value);
+        let reason = self.finish_reason(response, terminal)?;
         let mut events = response_model_metadata(value);
         events.extend([
             StreamEvent::Usage(usage_of(response)),
-            StreamEvent::Finish(self.finish_reason(response)),
+            StreamEvent::Finish(reason),
         ]);
-        events
+        Ok(events)
     }
 
-    fn finish_reason(&self, response: &Value) -> FinishReason {
-        let status = opt_str(response, "status");
-        let detail = response
-            .get("incomplete_details")
-            .and_then(|details| opt_str(details, "reason"));
-        match (status, detail) {
-            (Some("incomplete"), Some("content_filter")) => FinishReason::ContentFilter,
-            (Some("incomplete"), _) => FinishReason::Length,
-            _ if self.calls.seen() => FinishReason::ToolCalls,
-            _ => FinishReason::Stop,
+    fn finish_reason(&self, response: &Value, terminal: TerminalEvent) -> Result<FinishReason> {
+        match (terminal, opt_str(response, "status")) {
+            (TerminalEvent::Incomplete, None | Some("incomplete")) => incomplete_reason(response),
+            (TerminalEvent::Completed, None | Some("completed")) => Ok(if self.calls.seen() {
+                FinishReason::ToolCalls
+            } else {
+                FinishReason::Stop
+            }),
+            _ => Err(Error::Codec(
+                "openai wire: inconsistent Responses terminal status".into(),
+            )),
         }
+    }
+}
+
+fn incomplete_reason(response: &Value) -> Result<FinishReason> {
+    let detail = response
+        .get("incomplete_details")
+        .and_then(|details| opt_str(details, "reason"));
+    match detail {
+        Some("max_output_tokens") => Ok(FinishReason::Length),
+        Some("content_filter") => Ok(FinishReason::ContentFilter),
+        _ => Err(Error::Codec(
+            "openai wire: missing or unsupported Responses incomplete reason".into(),
+        )),
     }
 }
 

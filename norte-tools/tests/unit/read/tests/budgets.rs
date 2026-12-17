@@ -204,17 +204,19 @@ async fn terminal_reports_respect_the_exact_utf8_byte_limit() {
 
 #[tokio::test]
 async fn a_sparse_page_accounts_for_capture_groups_gaps_and_the_actual_cursor() {
+    let label = "café\u{2028}au lait";
     let directory = scratch("group-page");
     let body = "🧪".repeat(55);
     let path = seed(
         &directory,
-        "é file.txt",
-        &format!("hit café\nother\nhit {body}!\n"),
+        "é\u{2028}file.txt",
+        &format!("hit {label}\nother\nhit {body}!\n"),
     );
     let request = matching(&path, r"hit ([^!]+)(!)?");
     let full = rendered(ReadTool::new(), request.clone()).await;
-    assert!(full.contains("--\n"));
-    assert!(full.contains("groups: 1=café 2=-\n"));
+    assert!(full.contains("é\\u{2028}file.txt ("));
+    assert!(full.contains("hit café\\u{2028}au lait\n"));
+    assert!(full.contains("groups: 1=café\\u{2028}au lait 2=-\n--\n"));
     assert!(full.contains("2=!\n"));
     for limit in [full.len(), full.len() + 1] {
         let (text, report) = page(limit, request.clone()).await;
@@ -231,7 +233,8 @@ async fn a_sparse_page_accounts_for_capture_groups_gaps_and_the_actual_cursor() 
         assert_eq!(text.len(), prefix_bytes);
         assert!(text.ends_with("lines.start = 3\n"));
         assert_eq!(numbers(&report), vec![1]);
-        assert_eq!(report.lines[0].groups, vec![Some("café".to_owned()), None]);
+        assert_eq!(report.path, path);
+        assert_eq!(report.lines[0].groups, vec![Some(label.to_owned()), None]);
         assert_eq!(report.shown, 1);
         assert_eq!(report.selected, 2);
         assert!(report.truncated);

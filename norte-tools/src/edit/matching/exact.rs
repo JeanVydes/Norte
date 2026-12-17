@@ -1,9 +1,7 @@
 //! Matching a block against the file: the exact match, and the occurrence the file does not have.
 
 use super::super::engine::{Budget, MatchResult};
-use super::super::textual::{
-    eol_at, line_of, line_starts, line_texts, normalize_newlines, normalized_block,
-};
+use super::super::textual::{line_of, line_starts, line_texts, normalized_block, replace};
 use super::super::types::{
     EditFailure, EditFailureReason, EditLimits, EditMatch, EditSpec, MatchKind,
 };
@@ -30,49 +28,27 @@ pub(crate) fn apply_one(
     // A block that matches several times may name which one it means. That is
     // the whole answer to "two identical lines and no way to tell them apart":
     // the file numbers them, so the request can too.
-    if let Some(nth) = spec.occurrence {
-        let Some(offset) = offsets.get(nth.wrapping_sub(1)).copied() else {
-            return Err(occurrence_out_of_range(
-                content, index, spec, &offsets, &starts, limits,
-            ));
-        };
-        let end = offset.saturating_add(spec.old.len());
-        let first = line_of(&starts, offset);
-        let last = line_of(&starts, end.saturating_sub(1));
-        let replacement = normalize_newlines(&spec.new, eol_at(content, offset));
-        if content.get(offset..end) == Some(replacement.as_str()) {
-            return Err(unchanged(content, index, spec, (first, last), None, limits));
-        }
-        content.replace_range(offset..end, &replacement);
-        return Ok(EditMatch {
-            edit: index,
-            kind: MatchKind::Exact,
-            start_line: first.saturating_add(1),
-            end_line: last.saturating_add(1),
-            confidence: 1.0,
-        });
+    let offset = match (spec.occurrence, offsets.as_slice()) {
+        (Some(nth), _) => offsets.get(nth.wrapping_sub(1)).copied().ok_or_else(|| {
+            occurrence_out_of_range(content, index, spec, &offsets, &starts, limits)
+        })?,
+        (None, []) => return fuzzy_apply(content, index, spec, limits, budget),
+        (None, [offset]) => *offset,
+        (None, _) => return Err(ambiguous(content, &starts, index, spec, &offsets, limits).into()),
+    };
+    let end = offset.saturating_add(spec.old.len());
+    let first = line_of(&starts, offset);
+    let last = line_of(&starts, end.saturating_sub(1));
+    if !replace(content, offset..end, &spec.new, None, limits.max_file_bytes)? {
+        return Err(unchanged(content, index, spec, (first, last), None, limits).into());
     }
-    match offsets.as_slice() {
-        [] => fuzzy_apply(content, index, spec, limits, budget),
-        [offset] => {
-            let end = offset.saturating_add(spec.old.len());
-            let first = line_of(&starts, *offset);
-            let last = line_of(&starts, end.saturating_sub(1));
-            let replacement = normalize_newlines(&spec.new, eol_at(content, *offset));
-            if content.get(*offset..end) == Some(replacement.as_str()) {
-                return Err(unchanged(content, index, spec, (first, last), None, limits));
-            }
-            content.replace_range(*offset..end, &replacement);
-            Ok(EditMatch {
-                edit: index,
-                kind: MatchKind::Exact,
-                start_line: first.saturating_add(1),
-                end_line: last.saturating_add(1),
-                confidence: 1.0,
-            })
-        }
-        _ => Err(ambiguous(content, &starts, index, spec, &offsets, limits)),
-    }
+    Ok(EditMatch {
+        edit: index,
+        kind: MatchKind::Exact,
+        start_line: first.saturating_add(1),
+        end_line: last.saturating_add(1),
+        confidence: 1.0,
+    })
 }
 /// The failure for an `occurrence` the file does not have.
 ///

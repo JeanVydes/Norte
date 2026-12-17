@@ -14,7 +14,20 @@ pub(crate) struct Attempt {
 }
 
 /// The engine's own result for one edit.
-pub(crate) type MatchResult = std::result::Result<EditMatch, EditFailure>;
+pub(crate) type MatchResult = Result<EditMatch, MatchError>;
+
+/// Match failures can leave other edits intact. A hard file budget cannot.
+pub(crate) enum MatchError {
+    Match(EditFailure),
+    FileSize(usize),
+    Allocation(std::collections::TryReserveError),
+}
+
+impl From<EditFailure> for MatchError {
+    fn from(failure: EditFailure) -> Self {
+        Self::Match(failure)
+    }
+}
 
 /// One window of source lines that could be the searched block.
 #[derive(Clone, Copy, Debug)]
@@ -24,9 +37,6 @@ pub(crate) struct Candidate {
     pub(crate) first: usize,
     /// 0-based line number of the last line, in the file.
     pub(crate) last: usize,
-    /// Where the window starts in the normalised source, which is what lines
-    /// the block's own lines were compared with.
-    pub(crate) start: usize,
 }
 
 /// Character comparisons one call may spend comparing a block with the file, so

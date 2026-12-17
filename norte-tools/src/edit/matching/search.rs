@@ -55,7 +55,6 @@ pub(crate) fn candidates(
                 score: scored_similarity(budget, &join_lines(window), &wanted)?,
                 first: window.first()?.0,
                 last: window.last()?.0,
-                start: *start,
             })
         })
         .collect();
@@ -134,7 +133,6 @@ pub(crate) fn whole_file(
         score: scored_similarity(budget, &join_lines(source), wanted)?,
         first,
         last,
-        start: 0,
     })
 }
 

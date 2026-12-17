@@ -1,30 +1,100 @@
 //! Line arithmetic over a text: endings, indentation and line indexes.
 
-use super::engine::{Budget, Candidate};
+use std::ops::Range;
 
-pub(super) fn splice_lines(
+use super::engine::{Budget, MatchError};
+
+/// Splice one rendered replacement. Offsets come from the matched input.
+pub(super) fn replace(
     content: &mut String,
-    first: usize,
-    last: usize,
+    range: Range<usize>,
     replacement: &str,
-) -> bool {
-    let starts = line_starts(content);
-    let start = starts.get(first).copied().unwrap_or(content.len());
-    let end = starts
-        .get(last.saturating_add(1))
-        .copied()
-        .unwrap_or(content.len());
-    let removed = content.get(start..end).unwrap_or_default();
-    let terminated = removed.ends_with('\n');
-    let mut text = replacement.to_owned();
-    if terminated && !text.is_empty() && !text.ends_with('\n') {
-        text.push_str(eol_at(content, start));
+    line_search: Option<&str>,
+    ceiling: usize,
+) -> Result<bool, MatchError> {
+    // A String cannot address more than isize::MAX bytes, even with a larger
+    // operator budget. Fail as a hard file bound rather than panicking.
+    let ceiling = ceiling.min(isize::MAX.unsigned_abs());
+    let removed = content
+        .get(range.clone())
+        .ok_or(MatchError::FileSize(ceiling))?;
+    let unchanged = content.len().saturating_sub(removed.len());
+    let available = ceiling
+        .checked_sub(unchanged)
+        .ok_or(MatchError::FileSize(ceiling))?;
+    let eol = eol_at(content, range.start);
+    // A line match moves the search block's indentation onto the first actual
+    // source line and preserves its last terminator. Byte-exact edits do neither.
+    let shift = line_search
+        .and_then(|search| {
+            let from = search.lines().find(|line| !line.trim().is_empty())?;
+            let to = removed.lines().next()?;
+            Some((indentation(from), indentation(to)))
+        })
+        .filter(|(from, to)| from != to);
+    let preserve_eol = line_search.is_some()
+        && removed.ends_with('\n')
+        && !replacement.is_empty()
+        && !replacement.ends_with('\n');
+    let mut len = 0usize;
+    visit(replacement, eol, shift, preserve_eol, |piece| {
+        len = len.checked_add(piece.len()).filter(|n| *n <= available)?;
+        Some(())
+    })
+    .ok_or(MatchError::FileSize(ceiling))?;
+    // The first pass counts exactly what this second pass copies. Neither
+    // indentation expansion nor CRLF normalization creates an unbounded scratch.
+    let mut rendered = String::new();
+    rendered
+        .try_reserve_exact(len)
+        .map_err(MatchError::Allocation)?;
+    visit(replacement, eol, shift, preserve_eol, |piece| {
+        rendered.push_str(piece);
+        Some(())
+    })
+    .ok_or(MatchError::FileSize(ceiling))?;
+    if removed == rendered {
+        return Ok(false);
     }
-    if removed == text {
-        return false;
+    content
+        .try_reserve(rendered.len().saturating_sub(removed.len()))
+        .map_err(MatchError::Allocation)?;
+    content.replace_range(range, &rendered);
+    Ok(true)
+}
+
+fn visit(
+    replacement: &str,
+    eol: &str,
+    shift: Option<(&str, &str)>,
+    preserve_eol: bool,
+    mut emit: impl FnMut(&str) -> Option<()>,
+) -> Option<()> {
+    for piece in replacement.split_inclusive('\n') {
+        let (body, term) = split_terminator(piece);
+        if let Some((from, to)) = shift.filter(|_| !body.trim_start().is_empty()) {
+            let mut rest = indentation(body);
+            if from.is_empty() {
+                emit(to)?;
+            } else {
+                while let Some(after) = rest.strip_prefix(from) {
+                    emit(to)?;
+                    rest = after;
+                }
+            }
+            emit(rest)?;
+            emit(body.trim_start())?;
+        } else {
+            emit(body)?;
+        }
+        if !term.is_empty() {
+            emit(if eol == "\n" { term } else { eol })?;
+        }
     }
-    content.replace_range(start..end, &text);
-    true
+    if preserve_eol {
+        emit(eol)?;
+    }
+    Some(())
 }
 
 /// The terminator the line that contains `offset` ends with, and the file's own
@@ -54,95 +124,6 @@ pub(super) fn eol_of(content: &str) -> &'static str {
     if crlf > lf { "\r\n" } else { "\n" }
 }
 
-/// Rewrites a replacement's terminators to match the line it lands on, so an
-/// edit never mixes endings into a file that uses CRLF.
-pub(super) fn normalize_newlines(text: &str, eol: &str) -> String {
-    if eol == "\n" {
-        text.to_owned()
-    } else {
-        text.replace("\r\n", "\n").replace('\n', eol)
-    }
-}
-
-/// The text that replaces the matched window: the model's own, with its
-/// terminators moved onto the file's and its indentation moved onto the file's
-/// (FR-TOOL-EDIT-3).
-///
-/// The move is one prefix for the whole block: whatever the replacement indents
-/// a line with that the block also indented its first line with becomes what the
-/// file indents that line with, so nested levels keep their depth while the
-/// style becomes the file's — a block written in four-space steps lands in a
-/// tab-indented file as tabs. A line whose indentation does not begin with the
-/// block's is left exactly as the model wrote it: the executor translates the
-/// indentation the block lets it translate, and invents nothing.
-pub(super) fn reindent(
-    content: &str,
-    source: &[(usize, String)],
-    window: &Candidate,
-    search: &str,
-    replacement: &str,
-) -> String {
-    let eol = eol_at(content, line_offset(content, window.first));
-    let replacement = normalize_newlines(replacement, eol);
-    match indentation_pair(content, source, window, search) {
-        Some((from, to)) if from != to => reindent_text(&replacement, from, to),
-        _ => replacement,
-    }
-}
-
-/// The indentation the block starts at and the one the file gave the same line:
-/// what the replacement's indentation is moved between. `None` when the window
-/// cannot be lined up with the block at all, which is a file with fewer lines
-/// than the block and nothing to move anything onto.
-pub(super) fn indentation_pair<'a>(
-    content: &'a str,
-    source: &[(usize, String)],
-    window: &Candidate,
-    search: &'a str,
-) -> Option<(&'a str, &'a str)> {
-    let lines = line_texts(content);
-    let first = *lines.get(source.get(window.start)?.0)?;
-    let block = search
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or_default();
-    Some((indentation(block), indentation(first)))
-}
-
-/// Moves every line of `text` from one indentation onto another.
-pub(super) fn reindent_text(text: &str, from: &str, to: &str) -> String {
-    let mut out = String::with_capacity(text.len().saturating_add(8));
-    for piece in text.split_inclusive('\n') {
-        let (body, terminator) = split_terminator(piece);
-        if body.trim_start().is_empty() {
-            out.push_str(body);
-        } else {
-            out.push_str(&map_indent(indentation(body), from, to));
-            out.push_str(body.trim_start());
-        }
-        out.push_str(terminator);
-    }
-    out
-}
-
-/// Moves one indentation onto another: every `from` the indentation starts with
-/// becomes a `to`, so a line nested three levels deep moves by three. An empty
-/// `from` — a block written flush left — moves as a whole.
-pub(super) fn map_indent(indent: &str, from: &str, to: &str) -> String {
-    let mut mapped = String::with_capacity(indent.len().saturating_add(to.len()));
-    let mut rest = indent;
-    if from.is_empty() {
-        mapped.push_str(to);
-    } else {
-        while let Some(after) = rest.strip_prefix(from) {
-            mapped.push_str(to);
-            rest = after;
-        }
-    }
-    mapped.push_str(rest);
-    mapped
-}
-
 /// The leading whitespace of a line, which is what indentation is.
 pub(super) fn indentation(line: &str) -> &str {
     let width = line.len().saturating_sub(line.trim_start().len());
@@ -158,14 +139,6 @@ pub(super) fn split_terminator(piece: &str) -> (&str, &str) {
         },
         None => (piece, ""),
     }
-}
-
-/// The byte offset a line starts at.
-pub(super) fn line_offset(content: &str, line: usize) -> usize {
-    line_starts(content)
-        .get(line)
-        .copied()
-        .unwrap_or(content.len())
 }
 
 /// Byte offset of the start of every line, plus one past the end of the text.

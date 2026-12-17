@@ -4,7 +4,7 @@ use std::fmt::{self, Write as _};
 
 use norte_core::{Error, Part};
 
-use super::{NUMBER_WIDTH, ReadLimits, ReadLine, ReadOutput, Result, TextKind, ToolOutput};
+use super::{NUMBER_WIDTH, ReadLimits, ReadLine, ReadOutput, Result, TextKind, ToolOutput, escape};
 
 pub(super) fn render(
     mut output: ReadOutput,
@@ -143,10 +143,14 @@ fn page(
 }
 
 fn prelude(text: &mut PageText, output: &ReadOutput) -> fmt::Result {
+    // Escaping cannot shorten a path. Reject an oversized one before allocating its display.
+    if output.path.as_os_str().len() > text.limit {
+        return Err(fmt::Error);
+    }
     write!(
         text,
         "read {} ({}, {} line(s), {} bytes)",
-        output.path.display(),
+        escape(&output.path.to_string_lossy()),
         kind_text(output.text_kind),
         output.total_lines,
         output.bytes
@@ -189,12 +193,11 @@ fn row(text: &mut PageText, previous: Option<&ReadLine>, line: &ReadLine) -> fmt
     if line.groups.iter().any(Option::is_some) {
         write!(text, "       groups:")?;
         for (index, group) in line.groups.iter().enumerate() {
-            write!(
-                text,
-                " {}={}",
-                index.saturating_add(1),
-                group.as_deref().unwrap_or("-")
-            )?;
+            write!(text, " {}=", index.saturating_add(1))?;
+            match group {
+                Some(value) => text.write_str(&escape(value))?,
+                None => text.write_str("-")?,
+            }
         }
         writeln!(text)?;
     }

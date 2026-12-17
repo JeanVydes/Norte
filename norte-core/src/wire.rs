@@ -8,7 +8,7 @@
 
 mod bounded;
 pub(crate) use bounded::check_json_bounded;
-pub use bounded::encode_json_bounded;
+pub use bounded::{encode_json_bounded, write_json_bounded};
 
 use base64::Engine as _;
 use serde_json::Value;

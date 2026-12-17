@@ -6,6 +6,12 @@ Responses input counting is a separate native operation. Batches consume uploade
 
 To build an input file without sending anything, pass correlated `BatchItem`s to `batch::{chat_manifest, responses_manifest, embeddings_manifest, moderation_manifest}`. Each uses the same bound adapter and native request encoder as the direct call. Streaming fields are omitted; row selectors remain versioned even when the host overrides a direct route. The `_with_limit` variants apply a smaller byte budget to the complete JSONL (including newlines). Embeddings also enforce the native 50,000-input cap across all rows. A host that already has an uploaded file can still submit its `BatchInput` directly. See the [socket parity and limit fixtures](tests/batch_manifest.rs).
 
+A Chat profile declaring `StreamTermination::SentinelRequired` needs both a model finish reason
+and the physical `[DONE]` marker. The decoder delivers intervening usage before the native reason;
+a truncated connection, a later choice, or a lone marker cannot complete the turn. The Chat adapter
+rejects `FinishEventOrSentinel` at binding: a lone marker contains no model finish reason. See the
+[termination fixtures](tests/chat_stream/ending.rs).
+
 **Implementation and evidence:** [Chat encoder](src/chat/request.rs), [Responses adapter](src/responses/mod.rs), [native batch + input-count fixtures](tests/native_batch.rs), [media fixtures](tests/media_inference.rs).
 
 See [wire adapter conventions](../guide/src/reference/wire-conventions.md) for the boundary between a protocol codec, host configuration and shared transport.

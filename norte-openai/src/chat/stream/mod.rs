@@ -11,6 +11,7 @@ use norte_http::{Ending, Quirk, Quirks, SseStream, decode_model_stream};
 use serde_json::Value;
 
 use self::chunk::{chat_citation, finish_reason, push_logprobs, stream_error};
+use self::ending::{Completion, DONE};
 use crate::continuity::OpenAiContinuity;
 
 use self::audio::AudioStream;
@@ -20,6 +21,7 @@ use self::usage::UsageReader;
 
 mod audio;
 mod chunk;
+mod ending;
 mod path;
 mod reasoning;
 mod tools;
@@ -38,19 +40,21 @@ const OPAQUE_BASE: u32 = 10_000;
 /// newline-delimited `JSON` is opened through the same `SSE` shape by the HTTP
 /// layer, which reads the profile's own framing quirk.
 pub(crate) fn map(sse: SseStream, continuity: OpenAiContinuity, quirks: &Quirks) -> ModelStream {
-    let mut decoder = Decoder::new(continuity, quirks);
-    decode_model_stream(
-        sse,
-        Ending::from_termination(quirks.iter().find_map(|quirk| match quirk {
-            Quirk::StreamTermination(termination) => Some(*termination),
-            _ => None,
-        })),
-        move |event| decoder.decode(&event.data),
-    )
+    let termination = quirks.iter().find_map(|quirk| match quirk {
+        Quirk::StreamTermination(termination) => Some(*termination),
+        _ => None,
+    });
+    let completion = Completion::new(termination);
+    let sse = completion.input(sse);
+    let mut decoder = Decoder::new(continuity, quirks, completion);
+    decode_model_stream(sse, Ending::from_termination(termination), move |event| {
+        decoder.decode(&event.data)
+    })
 }
 
 #[derive(Clone, Debug)]
 struct Decoder {
+    completion: Completion,
     continuity: OpenAiContinuity,
     /// Where the vendor keeps opaque material of a tool call, if it keeps any.
     continuity_path: Option<String>,
@@ -65,12 +69,13 @@ struct Decoder {
 }
 
 impl Decoder {
-    fn new(continuity: OpenAiContinuity, quirks: &Quirks) -> Self {
+    fn new(continuity: OpenAiContinuity, quirks: &Quirks, completion: Completion) -> Self {
         let continuity_path = quirks.iter().find_map(|quirk| match quirk {
             Quirk::ToolCallContinuityField { path } => Some(path.clone()),
             _ => None,
         });
         Self {
+            completion,
             reasoning: ReasoningReader::new(quirks),
             tools: ToolCalls::new(quirks.contains(&Quirk::ToolCallIndexOptional)),
             usage: UsageReader::new(quirks),
@@ -83,10 +88,11 @@ impl Decoder {
     }
 
     fn decode(&mut self, data: &str) -> Result<Vec<StreamEvent>> {
-        if data == "[DONE]" {
+        if data == DONE {
             let mut events = Vec::new();
             self.release(&mut events)?;
             events.extend(self.audio.flush());
+            self.completion.marker(&mut events);
             return Ok(events);
         }
         let value: Value = serde_json::from_str(data)?;
@@ -101,6 +107,7 @@ impl Decoder {
             .into_iter()
             .flatten()
         {
+            self.completion.check_choice()?;
             if let Some(delta) = choice.get("delta") {
                 self.delta(delta, &mut events)?;
             }
@@ -110,7 +117,7 @@ impl Decoder {
             if let Some(finish) = choice.get("finish_reason").and_then(Value::as_str) {
                 self.release(&mut events)?;
                 events.extend(self.audio.flush());
-                events.push(StreamEvent::Finish(finish_reason(finish)));
+                self.completion.reason(finish_reason(finish), &mut events);
             }
         }
         Ok(events)
@@ -270,7 +277,7 @@ impl FuzzChat {
     #[must_use]
     pub fn new(continuity: OpenAiContinuity) -> Self {
         Self {
-            decoder: Decoder::new(continuity, &Quirks::new()),
+            decoder: Decoder::new(continuity, &Quirks::new(), Completion::new(None)),
         }
     }
 

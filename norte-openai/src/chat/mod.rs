@@ -14,7 +14,7 @@ use norte_core::{
 };
 use norte_http::{
     Endpoint, GenerationWire, HttpTransport, MaxTokensField, ModelBinding, Quirk, Quirks,
-    SseStream, ThinkingControl, VendorProfile,
+    SseStream, StreamTermination, ThinkingControl, VendorProfile,
 };
 use serde_json::Value;
 
@@ -115,7 +115,11 @@ impl OpenAiChat {
                 | Quirk::ToolCallContinuityField { .. }
                 | Quirk::ReasoningFormat(_)
                 | Quirk::ReasoningReplay(_)
-                | Quirk::StreamTermination(_)
+                | Quirk::StreamTermination(
+                    StreamTermination::SentinelRequired
+                        | StreamTermination::FinishEventRequired
+                        | StreamTermination::Eof
+                )
                 | Quirk::StreamUsageMode(_)
                 | Quirk::UsageFieldAliases { .. }
                 | Quirk::ToolCallArgumentsFormat(_)

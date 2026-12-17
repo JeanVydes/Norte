@@ -6,6 +6,7 @@
 
 mod shared;
 
+mod ending;
 mod reasoning;
 mod text;
 mod tools;

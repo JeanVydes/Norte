@@ -229,16 +229,28 @@ impl OpenAiChat {
                 ),
             });
         }
-        // A model without reasoning already satisfies the disabled mode.
-        let mut without_reasoning;
-        let request = if request.reasoning == norte_core::ReasoningRequest::Disabled
-            && !self.capabilities.reasoning().supported()
-        {
-            without_reasoning = request.clone();
-            without_reasoning.reasoning = norte_core::ReasoningRequest::Automatic;
-            &without_reasoning
-        } else {
-            request
+        // An unspecified effort takes the declared default; a model without
+        // reasoning already satisfies the disabled mode.
+        let mut adjusted;
+        let request = match request.reasoning {
+            norte_core::ReasoningRequest::Automatic => {
+                match self.capabilities.reasoning().default_effort() {
+                    Some(level) => {
+                        adjusted = request.clone();
+                        adjusted.reasoning = norte_core::ReasoningRequest::Effort(level);
+                        &adjusted
+                    }
+                    None => request,
+                }
+            }
+            norte_core::ReasoningRequest::Disabled
+                if !self.capabilities.reasoning().supported() =>
+            {
+                adjusted = request.clone();
+                adjusted.reasoning = norte_core::ReasoningRequest::Automatic;
+                &adjusted
+            }
+            _ => request,
         };
         request::prepare(
             self.binding.reference(),

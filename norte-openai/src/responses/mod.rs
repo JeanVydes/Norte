@@ -242,6 +242,13 @@ impl OpenAiResponses {
             {
                 norte_core::ReasoningRequest::Automatic
             }
+            norte_core::ReasoningRequest::Automatic => self
+                .capabilities
+                .reasoning()
+                .default_effort()
+                .map_or(norte_core::ReasoningRequest::Automatic, |level| {
+                    norte_core::ReasoningRequest::Effort(level)
+                }),
             reasoning => reasoning,
         };
         self.binding.profile().check_wire_params(

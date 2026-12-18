@@ -310,3 +310,28 @@ fn output_minimum_is_validated_and_enforced_per_request() {
             .is_err()
     );
 }
+
+#[test]
+fn reasoning_default_effort_requires_support_and_membership() {
+    assert!(
+        Reasoning::builder()
+            .default_effort(ReasoningEffort::High)
+            .build()
+            .is_err()
+    );
+    assert!(
+        Reasoning::builder()
+            .supported(true)
+            .efforts([ReasoningEffort::Low])
+            .default_effort(ReasoningEffort::High)
+            .build()
+            .is_err()
+    );
+    let reasoning = Reasoning::builder()
+        .supported(true)
+        .efforts([ReasoningEffort::Low, ReasoningEffort::High])
+        .default_effort(ReasoningEffort::High)
+        .build()
+        .expect("valid default");
+    assert_eq!(reasoning.default_effort(), Some(ReasoningEffort::High));
+}

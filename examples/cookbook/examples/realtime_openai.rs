@@ -18,10 +18,7 @@ use norte::realtime::{
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let model = ModelRef::new(
-        "openai".parse()?,
-        std::env::var("REALTIME_MODEL")?.parse()?,
-    );
+    let model = ModelRef::new("openai".parse()?, std::env::var("REALTIME_MODEL")?.parse()?);
     let profile = VendorProfile::builder()
         .provider(model.provider.clone())
         .wire("openai.realtime")

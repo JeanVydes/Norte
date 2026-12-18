@@ -117,13 +117,12 @@ impl Reasoning {
                 "reasoning details require reasoning support".into(),
             ));
         }
-        if let Some(default) = self.default_effort
-            && !self.efforts.is_empty()
-            && !self.efforts.contains(&default)
-        {
-            return Err(Error::InvalidInput(
-                "reasoning default effort must be a supported effort".into(),
-            ));
+        if let Some(default) = self.default_effort {
+            if !self.efforts.is_empty() && !self.efforts.contains(&default) {
+                return Err(Error::InvalidInput(
+                    "reasoning default effort must be a supported effort".into(),
+                ));
+            }
         }
         if self.max_budget == Some(0) {
             return Err(Error::InvalidInput(
@@ -240,5 +239,35 @@ impl ReasoningBuilder {
     pub fn build(self) -> Result<Reasoning> {
         self.reasoning.validate()?;
         Ok(self.reasoning)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_default_effort_requires_support_and_membership() {
+        assert!(
+            Reasoning::builder()
+                .default_effort(ReasoningEffort::High)
+                .build()
+                .is_err()
+        );
+        assert!(
+            Reasoning::builder()
+                .supported(true)
+                .efforts([ReasoningEffort::Low])
+                .default_effort(ReasoningEffort::High)
+                .build()
+                .is_err()
+        );
+        let reasoning = Reasoning::builder()
+            .supported(true)
+            .efforts([ReasoningEffort::Low, ReasoningEffort::High])
+            .default_effort(ReasoningEffort::High)
+            .build()
+            .expect("valid default");
+        assert_eq!(reasoning.default_effort(), Some(ReasoningEffort::High));
     }
 }

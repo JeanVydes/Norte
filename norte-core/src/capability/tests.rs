@@ -278,3 +278,35 @@ fn cache_mechanisms_compose_and_round_trip() {
     let decoded: GenerationCapabilities = serde_json::from_value(encoded).expect("descriptor");
     assert_eq!(decoded.cache_mechanisms(), capabilities.cache_mechanisms());
 }
+
+#[test]
+fn output_minimum_is_validated_and_enforced_per_request() {
+    let capabilities = GenerationCapabilities::builder()
+        .min_output(128)
+        .max_output(1024)
+        .build()
+        .expect("valid limits");
+    let mut request = crate::ModelRequest::new(model(), vec![crate::Message::user("hi")]);
+    request.params.max_output_tokens = Some(64);
+    let error = capabilities
+        .validate_request(&request)
+        .expect_err("below minimum");
+    assert!(matches!(error, Error::Capability { .. }), "{error:?}");
+    request.params.max_output_tokens = Some(128);
+    capabilities.validate_request(&request).expect("at minimum");
+    request.params.max_output_tokens = None;
+    capabilities.validate_request(&request).expect("omitted");
+    assert!(
+        GenerationCapabilities::builder()
+            .min_output(2048)
+            .max_output(1024)
+            .build()
+            .is_err()
+    );
+    assert!(
+        GenerationCapabilities::builder()
+            .min_output(0)
+            .build()
+            .is_err()
+    );
+}

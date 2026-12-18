@@ -184,6 +184,7 @@ impl OpenAiResponses {
         request: ModelRequest,
         options: ResponsesOptions<'_>,
     ) -> Result<ModelStream> {
+        self.capabilities.validate_request(&request)?;
         let body = self.prepare(
             &request,
             self.binding.profile().quirks(),

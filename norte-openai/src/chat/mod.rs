@@ -52,6 +52,7 @@ impl Model for OpenAiChat {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
+        self.capabilities.validate_request(&request)?;
         let body = self.prepare(
             &request,
             self.binding.profile().quirks(),

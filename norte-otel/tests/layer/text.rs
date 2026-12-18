@@ -51,7 +51,10 @@ async fn a_host_provider_id_is_not_a_standard_one() -> Result<()> {
     // `acme` speaks an OpenAI-shaped wire, but it is not OpenAI: the standard
     // attribute stays unset and the host's own id is kept as a custom one.
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
-    let model = "acme/gpt-5".parse().expect("model");
+    let model = norte_core::ModelRef::new(
+        "acme".parse().expect("provider"),
+        "gpt-5".parse().expect("model"),
+    );
     let request = ModelRequest::new(model, vec![Message::user("hello")]);
     let layer = norte_otel::OtelLayer::new(sdk.telemetry.clone());
     let continuation = Fixed {

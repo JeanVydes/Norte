@@ -75,7 +75,7 @@ async fn a_token_of_another_model_is_dropped_from_the_request() -> Result<()> {
         .continuity
         .clone()
         .ok_or_else(|| Error::Codec("no token".to_owned()))?;
-    let other: norte_core::ModelRef = "bedrock/another.model-v1:0".parse()?;
+    let other = norte_core::ModelRef::new("bedrock".parse()?, "another.model-v1:0".parse()?);
     reasoning.continuity = Some(norte_core::ContinuityToken::new(
         token.family.clone(),
         norte_core::ContinuityScope::Exact(other),

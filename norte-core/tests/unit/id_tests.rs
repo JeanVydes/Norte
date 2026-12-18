@@ -7,16 +7,23 @@ fn entity_ids_round_trip() {
 }
 
 #[test]
-fn model_ref_round_trips() {
-    let value: ModelRef = "anthropic/claude-sonnet-4-5".parse().expect("valid ref");
+fn model_ref_keeps_its_parts() {
+    let value = ModelRef::new(
+        "anthropic".parse().expect("provider"),
+        "claude-sonnet-4-5".parse().expect("model"),
+    );
     assert_eq!(value.provider.as_str(), "anthropic");
     assert_eq!(value.model.as_str(), "claude-sonnet-4-5");
-    assert_eq!(value.to_string(), "anthropic/claude-sonnet-4-5");
 }
 
 #[test]
-fn model_ref_rejects_missing_provider() {
-    assert!(ModelRef::from_str("claude").is_err());
+fn model_ref_keeps_provider_and_model_independent() {
+    // Both halves admit '/', so neither can be recovered by splitting one.
+    let provider = ProviderId::new("gateway/regional").expect("provider");
+    let model = ModelId::new("org/model/v2").expect("model");
+    let reference = ModelRef::new(provider.clone(), model.clone());
+    assert_eq!(reference.provider, provider);
+    assert_eq!(reference.model, model);
 }
 
 #[test]

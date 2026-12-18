@@ -193,27 +193,28 @@ fn mid_tool_loop(history: &[Message]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
-
     use norte_core::{CallId, Role, ToolCallPart, ToolResultPart};
 
     use super::*;
 
-    fn model_ref(id: &str) -> ModelRef {
-        ModelRef::from_str(id).expect("model")
+    fn model_ref(provider: &str, model: &str) -> ModelRef {
+        ModelRef::new(
+            provider.parse().expect("provider"),
+            model.parse().expect("model"),
+        )
     }
 
     fn continuity() -> OpenAiContinuity {
         OpenAiContinuity::new(
             WireFamily::new(crate::WIRE_RESPONSES).expect("family"),
-            model_ref("openai/gpt-5"),
+            model_ref("openai", "gpt-5"),
         )
     }
 
-    fn token(model: &str) -> ContinuityToken {
+    fn token(provider: &str, model: &str) -> ContinuityToken {
         ContinuityToken::new(
             WireFamily::new(crate::WIRE_RESPONSES).expect("family"),
-            ContinuityScope::Exact(model_ref(model)),
+            ContinuityScope::Exact(model_ref(provider, model)),
             1,
             b"opaque".to_vec(),
         )
@@ -221,16 +222,20 @@ mod tests {
 
     #[test]
     fn an_exact_token_replays_for_its_own_model() {
-        let decision = continuity().replay(&model_ref("openai/gpt-5"), &[], &token("openai/gpt-5"));
+        let decision = continuity().replay(
+            &model_ref("openai", "gpt-5"),
+            &[],
+            &token("openai", "gpt-5"),
+        );
         assert_eq!(decision, ReplayDecision::Replay);
     }
 
     #[test]
     fn a_non_replayable_token_outside_a_tool_loop_is_dropped() {
         let decision = continuity().replay(
-            &model_ref("openai/gpt-5-mini"),
+            &model_ref("openai", "gpt-5-mini"),
             &[Message::user("hello")],
-            &token("openai/gpt-5"),
+            &token("openai", "gpt-5"),
         );
         assert_eq!(decision, ReplayDecision::Drop);
     }
@@ -244,9 +249,9 @@ mod tests {
             "ok",
         )])];
         let decision = continuity().replay(
-            &model_ref("openai/gpt-5-mini"),
+            &model_ref("openai", "gpt-5-mini"),
             &history,
-            &token("openai/gpt-5"),
+            &token("openai", "gpt-5"),
         );
         assert!(matches!(decision, ReplayDecision::Block(_)));
     }
@@ -272,9 +277,9 @@ mod tests {
             Message::assistant("done"),
         ];
         let decision = continuity().replay(
-            &model_ref("openai/gpt-5-mini"),
+            &model_ref("openai", "gpt-5-mini"),
             &history,
-            &token("openai/gpt-5"),
+            &token("openai", "gpt-5"),
         );
         assert_eq!(decision, ReplayDecision::Drop);
     }

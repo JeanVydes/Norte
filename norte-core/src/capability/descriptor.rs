@@ -224,8 +224,6 @@ impl GenerationCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
-
     #[test]
     fn output_minimum_is_validated_and_enforced_per_request() {
         let capabilities = GenerationCapabilities::builder()
@@ -233,7 +231,10 @@ mod tests {
             .max_output(1024)
             .build()
             .expect("valid limits");
-        let model = crate::ModelRef::from_str("openai/gpt-5").expect("model");
+        let model = crate::ModelRef::new(
+            "openai".parse().expect("provider"),
+            "gpt-5".parse().expect("model"),
+        );
         let mut request = crate::ModelRequest::new(model, vec![crate::Message::user("hi")]);
         request.params.max_output_tokens = Some(64);
         let error = capabilities

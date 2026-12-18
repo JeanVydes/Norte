@@ -88,7 +88,10 @@ mod tests {
     use super::*;
 
     fn model() -> ModelRef {
-        "bedrock/anthropic.claude-3".parse().expect("model")
+        ModelRef::new(
+            "bedrock".parse().expect("provider"),
+            "anthropic.claude-3".parse().expect("model"),
+        )
     }
 
     fn part(mime: &str, source: MediaSource) -> MediaPart {

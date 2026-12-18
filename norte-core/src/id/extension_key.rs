@@ -115,23 +115,6 @@ impl ModelRef {
     }
 }
 
-impl Display for ModelRef {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.provider, self.model)
-    }
-}
-
-impl FromStr for ModelRef {
-    type Err = Error;
-
-    fn from_str(value: &str) -> Result<Self> {
-        let (provider, model) = value
-            .split_once('/')
-            .ok_or_else(|| Error::InvalidId(format!("model ref: {value}")))?;
-        Ok(Self::new(ProviderId::new(provider)?, ModelId::new(model)?))
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/unit/id_tests.rs"]
 mod tests;

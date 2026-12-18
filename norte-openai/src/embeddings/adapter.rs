@@ -83,7 +83,7 @@ impl OpenAiEmbeddings {
     ) -> Result<impl serde::Serialize> {
         if request.model != *self.binding.reference() {
             return Err(Error::InvalidInput(format!(
-                "openai embeddings: the request is for {} but this adapter answers for {}",
+                "openai embeddings: the request is for {:?} but this adapter answers for {:?}",
                 request.model,
                 self.binding.reference()
             )));

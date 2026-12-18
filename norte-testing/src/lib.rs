@@ -14,7 +14,7 @@ pub mod model;
 pub mod probe;
 
 pub use conformance::{embedding_conformance, model_conformance};
-pub use fixtures::{model, system, user};
+pub use fixtures::{system, user};
 pub use model::{
     FailingModel, OpaqueContinuity, ScriptedModel, StrictContinuity, text_capabilities,
 };

@@ -26,7 +26,10 @@ fn building_a_token_is_refused() {
 
 #[test]
 fn replaying_drops_the_token() {
-    let target: ModelRef = "acme/model".parse().expect("model");
+    let target = ModelRef::new(
+        "acme".parse().expect("provider"),
+        "model".parse().expect("model"),
+    );
     assert_eq!(
         NoContinuity.replay(&target, &[], &token()),
         ReplayDecision::Drop

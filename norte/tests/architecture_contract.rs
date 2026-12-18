@@ -54,7 +54,7 @@ impl RankingProtocol for HostProtocol {
 #[tokio::test]
 async fn custom_profile_and_wire_need_no_vendor_or_protocol_registration() -> Result<()> {
     let origin = Server::start(vec![Answer::json("[[0,5.0]]")]);
-    let model: ModelRef = "arbitrary-tenant/arbitrary-model".parse()?;
+    let model: ModelRef = ModelRef::new("arbitrary-tenant".parse()?, "arbitrary-model".parse()?);
     let profile = VendorProfile::builder()
         .provider(model.provider.clone())
         .wire("host.format")

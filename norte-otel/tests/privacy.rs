@@ -92,7 +92,7 @@ async fn no_marker_reaches_a_span_or_a_metric() -> Result<()> {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new().with_provider_name("openai"));
     let layer = norte_otel::OtelLayer::new(sdk.telemetry.clone());
     let stack = norte_core::LayerStack::new(vec![Arc::new(layer) as Arc<dyn Layer>]);
-    let model = "openai/gpt-5".parse()?;
+    let model = norte_core::ModelRef::new("openai".parse()?, "gpt-5".parse()?);
     let request = ModelRequest::new(model, vec![Message::user(PROMPT)]);
     let context = LayerContext {
         session: SessionId::new(),
@@ -169,7 +169,7 @@ async fn a_provider_error_body_is_not_an_attribute() -> Result<()> {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
     let layer = norte_otel::OtelLayer::new(sdk.telemetry.clone());
     let stack = norte_core::LayerStack::new(vec![Arc::new(layer) as Arc<dyn Layer>]);
-    let model = "openai/gpt-5".parse()?;
+    let model = norte_core::ModelRef::new("openai".parse()?, "gpt-5".parse()?);
     let request = ModelRequest::new(model, vec![Message::user(PROMPT)]);
     let context = LayerContext {
         session: SessionId::new(),

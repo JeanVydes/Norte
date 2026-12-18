@@ -48,7 +48,7 @@ pub(super) fn thinking_config(
         ReasoningRequest::Disabled => {
             if reasoning.supported() && !reasoning.can_disable() {
                 return Err(Error::InvalidInput(format!(
-                    "anthropic: {model} does not allow thinking to be disabled"
+                    "anthropic: {model:?} does not allow thinking to be disabled"
                 )));
             }
             if !reasoning.supported() {
@@ -59,7 +59,7 @@ pub(super) fn thinking_config(
         ReasoningRequest::Budget(tokens) => {
             if !reasoning.supported() || !reasoning.supports_budget() {
                 return Err(Error::InvalidInput(format!(
-                    "anthropic: {model} does not accept a thinking budget; use an effort level"
+                    "anthropic: {model:?} does not accept a thinking budget; use an effort level"
                 )));
             }
             if tokens < MIN_THINKING_BUDGET {
@@ -80,7 +80,7 @@ pub(super) fn thinking_config(
         ReasoningRequest::Effort(_) => {
             if !reasoning.supported() || reasoning.efforts().is_empty() {
                 return Err(Error::InvalidInput(format!(
-                    "anthropic: {model} does not accept an effort level; use auto or a token budget"
+                    "anthropic: {model:?} does not accept an effort level; use auto or a token budget"
                 )));
             }
             if adaptive_thinking(model) {

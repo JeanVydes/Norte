@@ -8,7 +8,7 @@ use norte_core::{
 #[derive(Debug, thiserror::Error)]
 pub enum Violation {
     /// The model reported a different reference than the one it was built with.
-    #[error("the model reports {found}, not the reference it was built with ({expected})")]
+    #[error("the model reports {found:?}, not the reference it was built with ({expected:?})")]
     Reference {
         /// The reference the contract expects.
         expected: ModelRef,

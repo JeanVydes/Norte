@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use norte_types::GenerationSupport;
 
 use super::*;
@@ -13,7 +11,10 @@ use crate::{
 };
 
 fn model() -> ModelRef {
-    ModelRef::from_str("openai/gpt-5").expect("model")
+    ModelRef::new(
+        "openai".parse().expect("provider"),
+        "gpt-5".parse().expect("model"),
+    )
 }
 
 #[test]

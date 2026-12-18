@@ -32,7 +32,10 @@ extern "C" {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn browser_executes_a_provider_blind_buffered_ranking_request() {
     let host = serve();
-    let model: ModelRef = "fixture-origin/fixture".parse().expect("model");
+    let model: ModelRef = ModelRef::new(
+        "fixture-origin".parse().expect("provider"),
+        "fixture".parse().expect("model"),
+    );
     let profile = VendorProfile::builder()
         .provider(model.provider.clone())
         .wire("indexed")

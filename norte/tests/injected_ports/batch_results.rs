@@ -51,7 +51,7 @@ struct Completion {
 
 #[tokio::test]
 async fn a_job_reader_and_scoped_file_reader_preserve_their_actual_output() -> Result<()> {
-    let model: ModelRef = "host/my-model".parse()?;
+    let model: ModelRef = ModelRef::new("host".parse()?, "my-model".parse()?);
     let messages = Server::start(vec![Answer::bytes(
         br#"{"custom_id":"completed","result":{"type":"succeeded","message":{"type":"message","role":"assistant","model":"reported-revision","id":"msg_complete","content":[{"type":"text","text":"answer"}],"stop_reason":"max_tokens","usage":{"input_tokens":3,"output_tokens":4}}}}"#,
     )]);
@@ -131,7 +131,7 @@ async fn inline_items_empty_active_and_external_file_are_distinct() -> Result<()
         inline(&format!("{ROW},{ROW}")),
         inline(r#"{"metadata":{"key":"r"},"response":42}"#),
     ]);
-    let model: ModelRef = "host/my-model".parse()?;
+    let model: ModelRef = ModelRef::new("host".parse()?, "my-model".parse()?);
     let profile = preset_profile(
         gemini_presets::batch()?,
         &model,

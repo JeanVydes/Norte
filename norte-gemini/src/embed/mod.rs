@@ -73,7 +73,7 @@ impl GeminiEmbeddings {
     pub fn request_body(&self, request: &EmbeddingRequest) -> Result<(Value, Method)> {
         if request.model != *self.binding.reference() {
             return Err(Error::InvalidInput(format!(
-                "gemini embeddings: request is for {} but this adapter is bound to {}",
+                "gemini embeddings: request is for {:?} but this adapter is bound to {:?}",
                 request.model,
                 self.binding.reference()
             )));

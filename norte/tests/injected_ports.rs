@@ -56,7 +56,7 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
         batch::{GeminiBatch, GeminiBatchInput, GeminiSubmission},
         presets as gemini_presets,
     };
-    let model: ModelRef = "arbitrary-deployment/selected".parse()?;
+    let model: ModelRef = ModelRef::new("arbitrary-deployment".parse()?, "selected".parse()?);
     let messages = Server::start(vec![
         Answer::json(r#"{"input_tokens":7}"#),
         Answer::json(
@@ -109,7 +109,7 @@ async fn one_caller_counts_and_submits_inline_items_through_distinct_wires() -> 
 async fn one_caller_generates_an_image_on_json_and_multipart_wires() -> Result<()> {
     use norte::openai::{media_inference::OpenAiMediaInference, presets as openai_presets};
     use norte::stability::StabilityImages;
-    let model: ModelRef = "my-deployment/image-model".parse()?;
+    let model: ModelRef = ModelRef::new("my-deployment".parse()?, "image-model".parse()?);
     let a = Server::start(vec![Answer::json(
         r#"{"data":[{"b64_json":"iVBORw0KGgo="}]}"#,
     )]);

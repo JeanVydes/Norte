@@ -1,19 +1,4 @@
-use std::str::FromStr;
-
-use norte_core::{Message, ModelRef};
-
-/// Parses a `provider/model` reference, panicking only on a caller bug.
-///
-/// # Panics
-///
-/// Panics when the reference is not a valid `provider/model` pair.
-#[must_use]
-pub fn model(reference: &str) -> ModelRef {
-    match ModelRef::from_str(reference) {
-        Ok(reference) => reference,
-        Err(error) => panic!("invalid model reference {reference:?}: {error}"),
-    }
-}
+use norte_core::Message;
 
 /// A user message carrying `text`.
 #[must_use]

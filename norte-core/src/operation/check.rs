@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn requirements_cannot_be_assembled_from_unrelated_declared_modes() -> Result<()> {
         let op = InferenceOperation::VideoGeneration;
-        let model = "host/video".parse()?;
+        let model = ModelRef::new("host".parse()?, "video".parse()?);
         let input = ModalityCapabilities::builder()
             .input(Modality::Text)
             .output(Modality::Video)

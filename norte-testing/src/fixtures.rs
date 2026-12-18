@@ -1,4 +1,17 @@
-use norte_core::Message;
+use norte_core::{Message, ModelRef};
+
+/// A provider and model pair, panicking only on a caller bug.
+///
+/// # Panics
+///
+/// Panics when either identifier is invalid.
+#[must_use]
+pub fn model(provider: &str, model: &str) -> ModelRef {
+    match (provider.parse(), model.parse()) {
+        (Ok(provider), Ok(model)) => ModelRef::new(provider, model),
+        _ => panic!("invalid provider/model pair {provider:?}/{model:?}"),
+    }
+}
 
 /// A user message carrying `text`.
 #[must_use]

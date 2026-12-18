@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut registry = ToolRegistry::new();
     registry.register_tool_declaration(weather_tool::Weather::declaration())?;
 
-    let model = ScriptedModel::new(norte::testing::model("cookbook/scripted"))
+    let model = ScriptedModel::new(norte::testing::model("cookbook", "scripted"))
         .turn_tool_call(CallId::new(), "weather", &json!({ "city": "Lisbon" }))
         .turn_text("Lisbon is 22°C and clear.");
     let mut history = vec![

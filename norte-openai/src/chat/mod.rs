@@ -60,7 +60,7 @@ impl Model for OpenAiChat {
         let path = self
             .binding
             .profile()
-            .endpoint_for(self.binding.reference(), Endpoint::Inference)?;
+            .endpoint_for(self.binding.reference(), Self::generation_endpoint())?;
         let sse = norte_http::ported::open_stream(
             self.binding.transport().as_ref(),
             self.binding.profile(),
@@ -93,6 +93,15 @@ impl OpenAiChat {
             capabilities,
             continuity,
         })
+    }
+
+    /// The profile endpoint a generation request addresses.
+    ///
+    /// It is the same association the adapter sends with, exposed so a host can
+    /// configure the route without reconstructing a commercial preset.
+    #[must_use]
+    pub const fn generation_endpoint() -> Endpoint {
+        Endpoint::Inference
     }
 
     /// Whether the chat codec implements `quirk`.

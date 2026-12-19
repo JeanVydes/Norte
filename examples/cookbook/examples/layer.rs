@@ -132,7 +132,7 @@ impl Layer for Downstream {
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn Error>> {
     let model: Arc<dyn Model> = Arc::new(
-        ScriptedModel::new(model("cookbook/scripted"))
+        ScriptedModel::new(model("cookbook", "scripted"))
             .turn_text("A prompt cache keeps the shared prefix warm."),
     );
 

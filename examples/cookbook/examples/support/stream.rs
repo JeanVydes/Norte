@@ -8,7 +8,7 @@ use norte::{
 
 /// Consumes a model stream into bounded parts and reports neutral events.
 pub(super) async fn consume(model: &dyn Model, request: ModelRequest) -> Result<Accumulated> {
-    println!("model reference: {}", model.reference());
+    println!("model reference: {:?}", model.reference());
     let mut stream = model.stream(request).await?;
     let mut accumulator = StreamAccumulator::new(StreamLimits::default());
 

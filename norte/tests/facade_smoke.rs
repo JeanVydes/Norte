@@ -26,7 +26,8 @@ mod tests {
             norte::ProviderId::new("openai").expect("a provider"),
             norte::ModelId::new("gpt-5").expect("a model"),
         );
-        assert_eq!(reference.to_string(), "openai/gpt-5");
+        assert_eq!(reference.provider.as_str(), "openai");
+        assert_eq!(reference.model.as_str(), "gpt-5");
 
         let message = Message::user("Hello!");
         assert_eq!(message.role, Role::User);
@@ -72,7 +73,8 @@ mod tests {
         )
         .expect("adapter");
         let model: &dyn Model = &model;
-        assert_eq!(model.reference().to_string(), "openai/gpt-5");
+        assert_eq!(model.reference().provider.as_str(), "openai");
+        assert_eq!(model.reference().model.as_str(), "gpt-5");
         assert_eq!(model.capabilities(), &capabilities);
         assert_eq!(norte::openai::WIRE_CHAT, "openai.chat");
     }

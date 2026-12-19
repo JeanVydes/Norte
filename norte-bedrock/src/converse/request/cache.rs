@@ -78,7 +78,10 @@ mod tests {
     use super::*;
 
     fn request(ttl: Value) -> ModelRequest {
-        let model: ModelRef = "bedrock/anthropic.claude".parse().expect("model");
+        let model: ModelRef = ModelRef::new(
+            "bedrock".parse().expect("provider"),
+            "anthropic.claude".parse().expect("model"),
+        );
         let mut request = ModelRequest::new(model, vec![Message::user("x")]);
         let key: VendorExtensionKey = "bedrock.converse:cachePoint.ttl".parse().expect("key");
         request.extensions.insert(key, ttl);
@@ -101,7 +104,10 @@ mod tests {
 
     #[test]
     fn no_extension_is_the_default() {
-        let model: ModelRef = "bedrock/anthropic.claude".parse().expect("model");
+        let model: ModelRef = ModelRef::new(
+            "bedrock".parse().expect("provider"),
+            "anthropic.claude".parse().expect("model"),
+        );
         let request = ModelRequest::new(model, vec![Message::user("x")]);
         assert_eq!(cache_ttl(&request).expect("none"), None);
     }

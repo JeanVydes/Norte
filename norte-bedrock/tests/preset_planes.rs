@@ -22,7 +22,7 @@ fn regions_have_separate_service_planes_and_credentials_are_bound_per_use() -> R
             .iter()
             .all(|r| r.operation == Some(Op::Batch))
     );
-    let model: ModelRef = "bedrock/user-model".parse()?;
+    let model = ModelRef::new("bedrock".parse()?, "user-model".parse()?);
     let user = VendorProfile::builder()
         .preset(runtime)
         .allow_unlisted_auth()

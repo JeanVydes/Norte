@@ -69,7 +69,7 @@ pub enum Error {
     },
 
     /// The model cannot serve something the request needs.
-    #[error("capability mismatch: model {model} does not support {feature}")]
+    #[error("capability mismatch: model {model:?} does not support {feature}")]
     Capability {
         /// The model the request was built for.
         model: ModelRef,

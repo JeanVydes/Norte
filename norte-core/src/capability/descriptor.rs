@@ -42,6 +42,9 @@ pub struct GenerationCapabilities {
     /// The largest answer in tokens, where known.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub(super) max_output: Option<u64>,
+    /// The smallest explicit output allowance the service accepts, where known.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub(super) min_output: Option<u64>,
 }
 
 impl<'de> Deserialize<'de> for GenerationCapabilities {
@@ -72,6 +75,8 @@ impl<'de> Deserialize<'de> for GenerationCapabilities {
             max_context: Option<u64>,
             #[serde(default)]
             max_output: Option<u64>,
+            #[serde(default)]
+            min_output: Option<u64>,
         }
 
         let value = Descriptor::deserialize(deserializer)?;
@@ -86,6 +91,7 @@ impl<'de> Deserialize<'de> for GenerationCapabilities {
             cache: value.cache,
             max_context: value.max_context,
             max_output: value.max_output,
+            min_output: value.min_output,
         };
         capabilities.validate().map_err(serde::de::Error::custom)?;
         Ok(capabilities)
@@ -162,6 +168,32 @@ impl GenerationCapabilities {
         self.max_output
     }
 
+    /// Smallest explicit output allowance accepted, in tokens, where known.
+    #[must_use]
+    pub const fn min_output(&self) -> Option<u64> {
+        self.min_output
+    }
+
+    /// Whether an explicit output allowance satisfies the known minimum.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Capability`] when the request sets an allowance below
+    /// the declared minimum; omitting the allowance asks the service default.
+    pub fn validate_request(&self, request: &crate::ModelRequest) -> Result<()> {
+        if let (Some(minimum), Some(requested)) =
+            (self.min_output, request.params.max_output_tokens)
+        {
+            if requested < minimum {
+                return Err(Error::Capability {
+                    model: request.model.clone(),
+                    feature: format!("an output allowance of at least {minimum} tokens"),
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn validate(&self) -> Result<()> {
         if self.max_context == Some(0) {
             return Err(Error::InvalidInput(
@@ -173,6 +205,61 @@ impl GenerationCapabilities {
                 "max_output must be greater than zero".into(),
             ));
         }
+        if self.min_output == Some(0) {
+            return Err(Error::InvalidInput(
+                "min_output must be greater than zero".into(),
+            ));
+        }
+        if let (Some(minimum), Some(maximum)) = (self.min_output, self.max_output) {
+            if minimum > maximum {
+                return Err(Error::InvalidInput(
+                    "min_output must not exceed max_output".into(),
+                ));
+            }
+        }
         self.reasoning.validate()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn output_minimum_is_validated_and_enforced_per_request() {
+        let capabilities = GenerationCapabilities::builder()
+            .min_output(128)
+            .max_output(1024)
+            .build()
+            .expect("valid limits");
+        let model = crate::ModelRef::new(
+            "openai".parse().expect("provider"),
+            "gpt-5".parse().expect("model"),
+        );
+        let mut request = crate::ModelRequest::new(model, vec![crate::Message::user("hi")]);
+        request.params.max_output_tokens = Some(64);
+        let error = capabilities
+            .validate_request(&request)
+            .expect_err("below minimum");
+        assert!(
+            matches!(error, crate::Error::Capability { .. }),
+            "{error:?}"
+        );
+        request.params.max_output_tokens = Some(128);
+        capabilities.validate_request(&request).expect("at minimum");
+        request.params.max_output_tokens = None;
+        capabilities.validate_request(&request).expect("omitted");
+        assert!(
+            GenerationCapabilities::builder()
+                .min_output(2048)
+                .max_output(1024)
+                .build()
+                .is_err()
+        );
+        assert!(
+            GenerationCapabilities::builder()
+                .min_output(0)
+                .build()
+                .is_err()
+        );
     }
 }

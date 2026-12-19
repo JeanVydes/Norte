@@ -112,6 +112,15 @@ impl OpenAiResponses {
         })
     }
 
+    /// The profile endpoint a generation request addresses.
+    ///
+    /// It is the same association the adapter sends with, exposed so a host can
+    /// configure the route without reconstructing a commercial preset.
+    #[must_use]
+    pub const fn generation_endpoint() -> Endpoint {
+        Endpoint::Responses
+    }
+
     /// Whether the Responses codec implements `quirk`.
     #[must_use]
     pub fn supports(quirk: &Quirk) -> bool {
@@ -175,6 +184,7 @@ impl OpenAiResponses {
         request: ModelRequest,
         options: ResponsesOptions<'_>,
     ) -> Result<ModelStream> {
+        self.capabilities.validate_request(&request)?;
         let body = self.prepare(
             &request,
             self.binding.profile().quirks(),
@@ -183,7 +193,7 @@ impl OpenAiResponses {
         let path = self
             .binding
             .profile()
-            .endpoint_for(self.binding.reference(), Endpoint::Responses)?;
+            .endpoint_for(self.binding.reference(), Self::generation_endpoint())?;
         let sse = norte_http::ported::open_stream(
             self.binding.transport().as_ref(),
             self.binding.profile(),
@@ -232,6 +242,13 @@ impl OpenAiResponses {
             {
                 norte_core::ReasoningRequest::Automatic
             }
+            norte_core::ReasoningRequest::Automatic => self
+                .capabilities
+                .reasoning()
+                .default_effort()
+                .map_or(norte_core::ReasoningRequest::Automatic, |level| {
+                    norte_core::ReasoningRequest::Effort(level)
+                }),
             reasoning => reasoning,
         };
         self.binding.profile().check_wire_params(

@@ -23,7 +23,7 @@ async fn wrong_scope(control: &dyn BatchControl, reference: &JobRef) {
 
 #[tokio::test]
 async fn collection_namespace_is_checked_before_lookup_or_cancellation() -> Result<()> {
-    let model: ModelRef = "one-host/selection".parse()?;
+    let model: ModelRef = ModelRef::new("one-host".parse()?, "selection".parse()?);
     let first = Server::start(vec![Answer::json(
         r#"{"id":"shared-id","status":"completed"}"#,
     )]);

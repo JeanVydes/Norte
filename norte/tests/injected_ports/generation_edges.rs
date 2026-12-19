@@ -30,7 +30,7 @@ async fn neutral_generation_is_truthful_and_native_candidates_remain_available()
         r#"{"modelVersion":"reported","promptFeedback":{"blockReason":"SAFETY"}}"#,
     )));
     let server = Server::start(replies);
-    let model: ModelRef = "host/submission-alias".parse()?;
+    let model: ModelRef = ModelRef::new("host".parse()?, "submission-alias".parse()?);
     let profile = preset_profile(
         gemini_presets::batch()?,
         &model,
@@ -103,7 +103,7 @@ async fn neutral_generation_is_truthful_and_native_candidates_remain_available()
 async fn authorized_gemini_file_projection_uses_exactly_the_job_normalizer() -> Result<()> {
     use futures_util::{StreamExt as _, stream};
     use norte::batch::{BatchDelivery, BatchResults, JsonlResults};
-    let model: ModelRef = "host/never-used-as-provenance".parse()?;
+    let model: ModelRef = ModelRef::new("host".parse()?, "never-used-as-provenance".parse()?);
     let profile = norte::http::VendorProfile::builder()
         .preset(gemini_presets::generate_content()?)
         .auth(norte::http::AuthScheme::header("x-goog-api-key", "fixture"))
@@ -147,8 +147,8 @@ async fn authorized_gemini_file_projection_uses_exactly_the_job_normalizer() -> 
 #[tokio::test]
 async fn reported_batch_signatures_survive_only_in_the_exact_followup_wire() -> Result<()> {
     use norte::{Message, ModelRequest};
-    let alias: ModelRef = "host/batch-reader".parse()?;
-    let reported: ModelRef = "host/actual-revision".parse()?;
+    let alias: ModelRef = ModelRef::new("host".parse()?, "batch-reader".parse()?);
+    let reported: ModelRef = ModelRef::new("host".parse()?, "actual-revision".parse()?);
     let native = r#"{"modelVersion":"actual-revision","candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"fixture summary","thoughtSignature":"fixture-summary"},{"functionCall":{"id":"fixture-id","name":"weather","args":{"city":"test"}},"thoughtSignature":"fixture-call"}]},"finishReason":"STOP"}]}"#;
     let server = Server::start(vec![inline(&row(native))]);
     let profile = preset_profile(
@@ -201,7 +201,10 @@ async fn reported_batch_signatures_survive_only_in_the_exact_followup_wire() -> 
     assert_eq!(parts[0]["thoughtSignature"], "fixture-summary");
     assert_eq!(parts[1]["thoughtSignature"], "fixture-call");
     assert_eq!(parts[1]["functionCall"]["id"], "fixture-id");
-    for foreign in [alias, "other/actual-revision".parse()?] {
+    for foreign in [
+        alias,
+        ModelRef::new("other".parse()?, "actual-revision".parse()?),
+    ] {
         assert!(next(&foreign, message.clone()).is_err());
     }
     let mut altered = message;

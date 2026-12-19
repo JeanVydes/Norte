@@ -101,7 +101,10 @@ fn all_assistant_turns_replays_every_assistant_message() {
 #[test]
 fn a_token_from_another_model_is_not_replayed() {
     // A different model, and a token scoped to the first one.
-    let other: ModelRef = "openai/gpt-5".parse().expect("model");
+    let other = ModelRef::new(
+        "openai".parse().expect("provider"),
+        "gpt-5".parse().expect("model"),
+    );
     let token = ContinuityToken::new(
         WireFamily::new(WIRE_CHAT).expect("family"),
         ContinuityScope::Exact(model().expect("model")),

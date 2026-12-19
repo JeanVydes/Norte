@@ -52,7 +52,10 @@ impl crate::model::Model for FixtureModel {
 #[tokio::test]
 async fn collect_requires_finish_even_for_an_empty_stream() {
     let mut model = FixtureModel {
-        reference: "test/model".parse().expect("model"),
+        reference: crate::id::ModelRef::new(
+            "test".parse().expect("provider"),
+            "model".parse().expect("model"),
+        ),
         capabilities: crate::capability::GenerationCapabilities::default(),
         events: Vec::new(),
     };

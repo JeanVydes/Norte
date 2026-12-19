@@ -19,7 +19,10 @@ use norte::realtime::{
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let model: ModelRef = format!("google/{}", std::env::var("GEMINI_LIVE_MODEL")?).parse()?;
+    let model = ModelRef::new(
+        "google".parse()?,
+        std::env::var("GEMINI_LIVE_MODEL")?.parse()?,
+    );
     let profile = VendorProfile::builder()
         .provider(model.provider.clone())
         .wire("google.gemini.realtime")

@@ -15,7 +15,7 @@ use std::{num::NonZeroU32, time::Duration};
 
 #[test]
 fn public_requests_have_named_construction_and_validated_bounds() -> Result<()> {
-    let model: ModelRef = "example/model".parse()?;
+    let model = ModelRef::new("example".parse()?, "model".parse()?);
 
     let embeddings =
         EmbeddingRequest::text(model.clone(), ["ownership", "borrowing"]).with_dimensions(256);

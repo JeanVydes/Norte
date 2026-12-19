@@ -78,7 +78,7 @@ impl Continuation for Never {
 }
 
 pub(super) fn request() -> Result<ModelRequest> {
-    let model = "openai/gpt-5".parse()?;
+    let model = norte_core::ModelRef::new("openai".parse()?, "gpt-5".parse()?);
     let mut request = ModelRequest::new(model, vec![Message::user("hello")]);
     request.params.max_output_tokens = Some(256);
     request.params.temperature = Some(0.2);

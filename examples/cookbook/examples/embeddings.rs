@@ -77,7 +77,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let answer = model.embed(request).await?;
 
     println!(
-        "{} vector(s) of width {:?} from {}",
+        "{} vector(s) of width {:?} from {:?}",
         answer.embeddings.len(),
         answer.embeddings.first().map(|entry| entry.vector.len()),
         answer.model

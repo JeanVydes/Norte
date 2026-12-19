@@ -112,7 +112,7 @@ where
             let mut answer = Answer::bytes(body.as_bytes());
             answer.headers = vec![("content-type".into(), "text/event-stream".into())];
             let peer = Server::start(vec![answer.split_at(byte)]);
-            let model: ModelRef = "fixture/stream-contract".parse()?;
+            let model: ModelRef = ModelRef::new("fixture".parse()?, "stream-contract".parse()?);
             let profile = VendorProfile::builder()
                 .provider(model.provider.clone())
                 .wire(wire)
@@ -186,7 +186,7 @@ async fn responses_eof_after_text_is_a_terminal_decode_failure() -> Result<()> {
         .auth(AuthScheme::bearer("fixture"))
         .base_url(&peer.base)
         .build()?;
-    let model: ModelRef = "openai/stream-contract".parse()?;
+    let model: ModelRef = ModelRef::new("openai".parse()?, "stream-contract".parse()?);
     let service = ServiceBinding::builder(profile).build()?;
     let adapter = OpenAiResponses::new(
         service.bind_reference(model.clone())?,

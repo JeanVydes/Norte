@@ -1,11 +1,12 @@
-use std::str::FromStr;
-
 use serde_json::json;
 
 use super::*;
 
 fn model() -> ModelRef {
-    ModelRef::from_str("google/gemini-2.5-pro").expect("model")
+    ModelRef::new(
+        "google".parse().expect("provider"),
+        "gemini-2.5-pro".parse().expect("model"),
+    )
 }
 
 #[test]

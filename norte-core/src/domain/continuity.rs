@@ -201,8 +201,6 @@ impl ReplayDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
-
     fn token(scope: ContinuityScope) -> ContinuityToken {
         ContinuityToken::new(
             WireFamily::new("test.wire").expect("family"),
@@ -239,8 +237,14 @@ mod tests {
 
     #[test]
     fn exact_scope_replays_only_for_the_same_model() {
-        let model = ModelRef::from_str("anthropic/claude-sonnet-4-5").expect("model");
-        let other = ModelRef::from_str("anthropic/claude-opus-4-1").expect("model");
+        let model = ModelRef::new(
+            "anthropic".parse().expect("provider"),
+            "claude-sonnet-4-5".parse().expect("model"),
+        );
+        let other = ModelRef::new(
+            "anthropic".parse().expect("provider"),
+            "claude-opus-4-1".parse().expect("model"),
+        );
         let token = token(ContinuityScope::Exact(model.clone()));
         assert_eq!(
             ReplayDecision::default_for(&model, &token),

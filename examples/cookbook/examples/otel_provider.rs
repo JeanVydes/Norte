@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let layer = norte::otel::OtelLayer::new(telemetry);
     let stack = LayerStack::new(vec![Arc::new(layer) as Arc<dyn Layer>]);
 
-    let scripted = ScriptedModel::new(model("cookbook/otel-scripted"))
+    let scripted = ScriptedModel::new(model("cookbook", "otel-scripted"))
         .turn_text("This result is synthetic; telemetry export is real.");
     let request = ModelRequest::new(
         scripted.reference().clone(),

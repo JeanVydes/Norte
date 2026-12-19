@@ -52,6 +52,7 @@ impl Model for OpenAiChat {
     }
 
     async fn stream(&self, request: ModelRequest) -> Result<ModelStream> {
+        self.capabilities.validate_request(&request)?;
         let body = self.prepare(
             &request,
             self.binding.profile().quirks(),
@@ -60,7 +61,7 @@ impl Model for OpenAiChat {
         let path = self
             .binding
             .profile()
-            .endpoint_for(self.binding.reference(), Endpoint::Inference)?;
+            .endpoint_for(self.binding.reference(), Self::generation_endpoint())?;
         let sse = norte_http::ported::open_stream(
             self.binding.transport().as_ref(),
             self.binding.profile(),
@@ -93,6 +94,15 @@ impl OpenAiChat {
             capabilities,
             continuity,
         })
+    }
+
+    /// The profile endpoint a generation request addresses.
+    ///
+    /// It is the same association the adapter sends with, exposed so a host can
+    /// configure the route without reconstructing a commercial preset.
+    #[must_use]
+    pub const fn generation_endpoint() -> Endpoint {
+        Endpoint::Inference
     }
 
     /// Whether the chat codec implements `quirk`.
@@ -219,16 +229,28 @@ impl OpenAiChat {
                 ),
             });
         }
-        // A model without reasoning already satisfies the disabled mode.
-        let mut without_reasoning;
-        let request = if request.reasoning == norte_core::ReasoningRequest::Disabled
-            && !self.capabilities.reasoning().supported()
-        {
-            without_reasoning = request.clone();
-            without_reasoning.reasoning = norte_core::ReasoningRequest::Automatic;
-            &without_reasoning
-        } else {
-            request
+        // An unspecified effort takes the declared default; a model without
+        // reasoning already satisfies the disabled mode.
+        let mut adjusted;
+        let request = match request.reasoning {
+            norte_core::ReasoningRequest::Automatic => {
+                match self.capabilities.reasoning().default_effort() {
+                    Some(level) => {
+                        adjusted = request.clone();
+                        adjusted.reasoning = norte_core::ReasoningRequest::Effort(level);
+                        &adjusted
+                    }
+                    None => request,
+                }
+            }
+            norte_core::ReasoningRequest::Disabled
+                if !self.capabilities.reasoning().supported() =>
+            {
+                adjusted = request.clone();
+                adjusted.reasoning = norte_core::ReasoningRequest::Automatic;
+                &adjusted
+            }
+            _ => request,
         };
         request::prepare(
             self.binding.reference(),

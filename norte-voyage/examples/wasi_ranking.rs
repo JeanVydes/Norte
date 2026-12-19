@@ -25,7 +25,7 @@ fn main() -> norte_core::Result<()> {
     if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") {
         return Err(Error::InvalidInput("test fixture must be local".into()));
     }
-    let reference: ModelRef = "local-fixture/host-chosen".parse()?;
+    let reference: ModelRef = ModelRef::new("local-fixture".parse()?, "host-chosen".parse()?);
     let profile = VendorProfile::builder()
         .provider(reference.provider.clone())
         .wire("indexed")

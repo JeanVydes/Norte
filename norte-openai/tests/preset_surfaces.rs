@@ -30,7 +30,7 @@ fn two_surfaces_offer_generation_without_confusing_routes_with_model_capabilitie
         .allow_unlisted_auth()
         .auth(AuthScheme::None)
         .build()?;
-    let model: ModelRef = "openai/host-supplied".parse()?;
+    let model = ModelRef::new("openai".parse()?, "host-supplied".parse()?);
     assert_eq!(
         profile.endpoint_for(&model, Endpoint::CountTokens)?,
         "responses/input_tokens"
@@ -80,7 +80,7 @@ fn a_custom_deployment_reuses_chat_with_its_own_route_and_quirk() -> Result<()> 
         &routes,
     )?
     .with_quirk(Quirk::NoStreamUsage);
-    let model: ModelRef = "fixture-host/user-choice".parse()?;
+    let model = ModelRef::new("fixture-host".parse()?, "user-choice".parse()?);
     let profile = VendorProfile::builder()
         .preset(custom.clone())
         .auth(AuthScheme::None)

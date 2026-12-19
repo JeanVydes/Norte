@@ -55,6 +55,8 @@ pub struct Reasoning {
     supported: bool,
     can_disable: bool,
     efforts: BTreeSet<ReasoningEffort>,
+    /// Effort applied when a request leaves the choice unspecified.
+    default_effort: Option<ReasoningEffort>,
     supports_budget: bool,
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     max_budget: Option<u32>,
@@ -71,6 +73,12 @@ impl Reasoning {
     #[must_use]
     pub const fn supported(&self) -> bool {
         self.supported
+    }
+
+    /// Effort applied when a request leaves the choice unspecified.
+    #[must_use]
+    pub const fn default_effort(&self) -> Option<ReasoningEffort> {
+        self.default_effort
     }
 
     /// Whether the host can turn reasoning off for a request.
@@ -101,12 +109,20 @@ impl Reasoning {
         if !self.supported
             && (self.can_disable
                 || !self.efforts.is_empty()
+                || self.default_effort.is_some()
                 || self.supports_budget
                 || self.max_budget.is_some())
         {
             return Err(Error::InvalidInput(
                 "reasoning details require reasoning support".into(),
             ));
+        }
+        if let Some(default) = self.default_effort {
+            if !self.efforts.is_empty() && !self.efforts.contains(&default) {
+                return Err(Error::InvalidInput(
+                    "reasoning default effort must be a supported effort".into(),
+                ));
+            }
         }
         if self.max_budget == Some(0) {
             return Err(Error::InvalidInput(
@@ -137,6 +153,8 @@ impl<'de> Deserialize<'de> for Reasoning {
             #[serde(default)]
             efforts: BTreeSet<ReasoningEffort>,
             #[serde(default)]
+            default_effort: Option<ReasoningEffort>,
+            #[serde(default)]
             supports_budget: bool,
             #[serde(default)]
             max_budget: Option<u32>,
@@ -147,6 +165,7 @@ impl<'de> Deserialize<'de> for Reasoning {
             supported: value.supported,
             can_disable: value.can_disable,
             efforts: value.efforts,
+            default_effort: value.default_effort,
             supports_budget: value.supports_budget,
             max_budget: value.max_budget,
         };
@@ -190,6 +209,13 @@ impl ReasoningBuilder {
         self
     }
 
+    /// Sets the effort applied when a request leaves the choice unspecified.
+    #[must_use]
+    pub fn default_effort(mut self, effort: ReasoningEffort) -> Self {
+        self.reasoning.default_effort = Some(effort);
+        self
+    }
+
     /// Sets whether requests may provide an explicit reasoning budget.
     #[must_use]
     pub fn supports_budget(mut self, supports_budget: bool) -> Self {
@@ -213,5 +239,35 @@ impl ReasoningBuilder {
     pub fn build(self) -> Result<Reasoning> {
         self.reasoning.validate()?;
         Ok(self.reasoning)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_default_effort_requires_support_and_membership() {
+        assert!(
+            Reasoning::builder()
+                .default_effort(ReasoningEffort::High)
+                .build()
+                .is_err()
+        );
+        assert!(
+            Reasoning::builder()
+                .supported(true)
+                .efforts([ReasoningEffort::Low])
+                .default_effort(ReasoningEffort::High)
+                .build()
+                .is_err()
+        );
+        let reasoning = Reasoning::builder()
+            .supported(true)
+            .efforts([ReasoningEffort::Low, ReasoningEffort::High])
+            .default_effort(ReasoningEffort::High)
+            .build()
+            .expect("valid default");
+        assert_eq!(reasoning.default_effort(), Some(ReasoningEffort::High));
     }
 }

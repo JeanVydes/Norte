@@ -143,7 +143,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     first_round.extend(tool_call(1, CallId::new(), "Lisbon"));
     first_round.extend(tool_call(2, CallId::new(), "Porto"));
     first_round.push(StreamEvent::Finish(FinishReason::ToolCalls));
-    let model = ScriptedModel::new(norte::testing::model("cookbook/scripted"))
+    let model = ScriptedModel::new(norte::testing::model("cookbook", "scripted"))
         .turn(first_round)
         .turn_text("Lisbon is clear at 22°C; Porto is clear at 22°C.")
         .turn_text("The forecast is unchanged.");

@@ -35,7 +35,7 @@ impl EmbeddingModel for Never {
 }
 
 fn request() -> Result<EmbeddingRequest> {
-    let model = "openai/text-embedding-3-small".parse()?;
+    let model = norte_core::ModelRef::new("openai".parse()?, "text-embedding-3-small".parse()?);
     Ok(EmbeddingRequest::new(
         model,
         vec![vec![Part::Text(TextPart::new("MARKER-ONE"))]],
@@ -45,7 +45,10 @@ fn request() -> Result<EmbeddingRequest> {
 #[tokio::test]
 async fn a_cancelled_embedding_is_measured_once_as_cancelled() -> Result<()> {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
-    let model: Arc<dyn EmbeddingModel> = Arc::new(Never("openai/text-embedding-3-small".parse()?));
+    let model: Arc<dyn EmbeddingModel> = Arc::new(Never(norte_core::ModelRef::new(
+        "openai".parse()?,
+        "text-embedding-3-small".parse()?,
+    )));
     let decorator = norte_otel::OtelEmbeddingModel::new(model, sdk.telemetry.clone());
     let call = decorator.embed(request()?);
     let polled = futures_util::poll!(Box::pin(call));

@@ -127,6 +127,13 @@ impl GenerationCapabilitiesBuilder {
         self
     }
 
+    /// Sets the smallest explicit output allowance accepted, in tokens.
+    #[must_use]
+    pub fn min_output(mut self, tokens: u64) -> Self {
+        self.capabilities.min_output = Some(tokens);
+        self
+    }
+
     /// Finishes the descriptor.
     ///
     /// # Errors

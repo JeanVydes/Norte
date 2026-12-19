@@ -42,13 +42,16 @@ impl EmbeddingModel for Scripted {
 
 fn request() -> Result<EmbeddingRequest> {
     Ok(EmbeddingRequest::new(
-        "openai/text-embedding-3-small".parse()?,
+        norte_core::ModelRef::new("openai".parse()?, "text-embedding-3-small".parse()?),
         vec![vec![Part::Text(TextPart::new("marker"))]],
     ))
 }
 
 fn scripted() -> Result<Arc<dyn EmbeddingModel>> {
-    Ok(Arc::new(Scripted("openai/text-embedding-3-small".parse()?)))
+    Ok(Arc::new(Scripted(norte_core::ModelRef::new(
+        "openai".parse()?,
+        "text-embedding-3-small".parse()?,
+    ))))
 }
 
 fn named<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&'a str> {

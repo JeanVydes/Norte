@@ -65,14 +65,14 @@ impl EmbeddingModel for Scripted {
 
 fn scripted(fail: bool) -> Result<Arc<dyn EmbeddingModel>> {
     Ok(Arc::new(Scripted {
-        reference: "openai/text-embedding-3-small".parse()?,
+        reference: norte_core::ModelRef::new("openai".parse()?, "text-embedding-3-small".parse()?),
         fail,
         widths: vec![2, 2],
     }))
 }
 
 fn request() -> Result<EmbeddingRequest> {
-    let model = "openai/text-embedding-3-small".parse()?;
+    let model = norte_core::ModelRef::new("openai".parse()?, "text-embedding-3-small".parse()?);
     Ok(EmbeddingRequest::new(
         model,
         vec![
@@ -213,7 +213,10 @@ async fn no_vectors_means_no_returned_dimensions() -> Result<()> {
         }
     }
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
-    let model: Arc<dyn EmbeddingModel> = Arc::new(Empty("openai/text-embedding-3-small".parse()?));
+    let model: Arc<dyn EmbeddingModel> = Arc::new(Empty(norte_core::ModelRef::new(
+        "openai".parse()?,
+        "text-embedding-3-small".parse()?,
+    )));
     let decorator = norte_otel::OtelEmbeddingModel::new(model, sdk.telemetry.clone());
     let _ = decorator.embed(request()?).await?;
     assert!(
@@ -230,7 +233,7 @@ async fn no_vectors_means_no_returned_dimensions() -> Result<()> {
 async fn mixed_widths_report_no_dimensions() -> Result<()> {
     let sdk = TestTelemetry::new(norte_otel::OtelConfig::new());
     let model: Arc<dyn EmbeddingModel> = Arc::new(Scripted {
-        reference: "openai/text-embedding-3-small".parse()?,
+        reference: norte_core::ModelRef::new("openai".parse()?, "text-embedding-3-small".parse()?),
         fail: false,
         widths: vec![2, 3],
     });

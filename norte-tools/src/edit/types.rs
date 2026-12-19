@@ -60,7 +60,7 @@ pub struct EditRequest {
     pub path: PathBuf,
     /// Evaluated in order against the text left by the edits that applied.
     #[schemars(
-        description = "Tried in order against the text left by the edits that applied. A failed edit does not stop later edits. The file is written only when the final text differs from the original, even if some edits failed.",
+        description = "Tried in order against the text left by the edits that applied. A failed match does not stop later edits. Exceeding the file byte limit aborts the whole call without writing. Otherwise the file is written only if the final text differs.",
         example = [EditSpec::new("let x = 1;", "let x = 2;")]
     )]
     pub edits: Vec<EditSpec>,
@@ -245,7 +245,8 @@ pub struct EditOutcome {
 /// FR-TOOL-FILE-1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EditLimits {
-    /// Refuse to edit a file larger than this.
+    /// Inclusive UTF-8 byte limit on the input and each edited version.
+    /// If even an intermediate edit exceeds this limit, nothing is written.
     pub max_file_bytes: usize,
     /// How many lines of context a failure shows around a candidate.
     pub context_lines: usize,

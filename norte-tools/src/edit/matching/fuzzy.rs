@@ -3,7 +3,7 @@
 use super::super::engine::{Budget, Candidate, MatchResult};
 use super::super::matching::MAX_ANCHORS;
 use super::super::textual::{
-    line_texts, normalized_block, normalized_source, reindent, splice_lines,
+    line_starts, line_texts, normalized_block, normalized_source, replace,
 };
 use super::super::types::{
     EditFailure, EditFailureReason, EditLimits, EditMatch, EditSpec, MatchKind,
@@ -30,12 +30,12 @@ pub(crate) fn fuzzy_apply(
     let block = normalized_block(&spec.old);
     let floor = threshold(limits);
     if block.is_empty() {
-        return Err(no_match(index, &spec.old, None, Vec::new()));
+        return Err(no_match(index, &spec.old, None, Vec::new()).into());
     }
     let source = normalized_source(content);
     let (found, windows) = candidates(&source, &block, floor, budget);
     let Some(best) = windows.first().copied() else {
-        return Err(no_match(index, &spec.old, None, Vec::new()));
+        return Err(no_match(index, &spec.old, None, Vec::new()).into());
     };
     let near: Vec<Candidate> = windows
         .iter()
@@ -67,11 +67,23 @@ pub(crate) fn fuzzy_apply(
             asked_occurrence: None,
             confidence: Some(best.score),
             candidates,
-        });
+        }
+        .into());
     }
 
-    let replacement = reindent(content, &source, &best, &spec.old, &spec.new);
-    if !splice_lines(content, best.first, best.last, &replacement) {
+    let starts = line_starts(content);
+    let start = starts.get(best.first).copied().unwrap_or(content.len());
+    let end = starts
+        .get(best.last.saturating_add(1))
+        .copied()
+        .unwrap_or(content.len());
+    if !replace(
+        content,
+        start..end,
+        &spec.new,
+        Some(&spec.old),
+        limits.max_file_bytes,
+    )? {
         return Err(unchanged(
             content,
             index,
@@ -79,7 +91,8 @@ pub(crate) fn fuzzy_apply(
             (best.first, best.last),
             Some(best.score),
             limits,
-        ));
+        )
+        .into());
     }
     Ok(EditMatch {
         edit: index,

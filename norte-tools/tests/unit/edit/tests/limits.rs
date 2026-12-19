@@ -19,6 +19,67 @@ async fn a_file_over_the_size_limit_is_refused() {
 }
 
 #[tokio::test]
+async fn an_ordinal_edit_may_reach_the_exact_file_byte_limit() {
+    let (path, mut request) = seeded("ordinal-cap", "n+n\r\n", vec![("n", "µ\nx")]);
+    request.edits.first_mut().expect("the edit").occurrence = Some(2);
+    let expected = "n+µ\r\nx\r\n";
+    let tool = EditTool::new().with_limits(EditLimits {
+        max_file_bytes: expected.len(),
+        ..EditLimits::default()
+    });
+    assert!(!tool.call(request).await.expect("edit").is_error);
+    assert_eq!(read(&path), expected);
+}
+
+#[tokio::test]
+async fn a_later_over_budget_edit_discards_the_whole_batch() {
+    let before = "let a = 1;\nlet b = 2;\n";
+    // The last edit could shrink the file again; crossing the bound at an
+    // intermediate edit is already a hard refusal, not an ordinary Partial.
+    let (path, request) = seeded(
+        "batch-cap",
+        before,
+        vec![("a", "x"), ("2", "20"), ("x", "")],
+    );
+    let tool = EditTool::new().with_limits(EditLimits {
+        max_file_bytes: before.len(),
+        ..EditLimits::default()
+    });
+    assert!(
+        matches!(tool.call(request).await, Err(Error::LimitExceeded { limit, .. }) if limit == before.len())
+    );
+    assert_eq!(read(&path), before);
+}
+
+#[tokio::test]
+async fn a_line_edit_charges_indentation_and_the_retained_crlf() {
+    let before = "    first\r\n    second\r\n";
+    let after = "    go\r\n    on\r\n    up\r\n";
+    let (path, request) = seeded(
+        "reindent-cap",
+        before,
+        vec![("first\nsecond", "go\non\nup")],
+    );
+    let tool = |cap| {
+        EditTool::new().with_limits(EditLimits {
+            max_file_bytes: cap,
+            ..EditLimits::default()
+        })
+    };
+    assert!(matches!(tool(before.len()).call(request.clone()).await,
+        Err(Error::LimitExceeded { limit, .. }) if limit == before.len()));
+    assert_eq!(read(&path), before);
+    assert!(
+        !tool(after.len())
+            .call(request)
+            .await
+            .expect("at limit")
+            .is_error
+    );
+    assert_eq!(read(&path), after);
+}
+
+#[tokio::test]
 async fn a_missing_file_names_the_path() {
     let request = EditRequest {
         path: scratch("missing").join("absent.rs"),

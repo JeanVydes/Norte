@@ -2,9 +2,10 @@
 //! whitespace-tolerant fallback and failures that show the lines that are
 //! actually there (FR-TOOL-EDIT-1 .. FR-TOOL-EDIT-5).
 //!
-//! Edits run in order on a working copy. A failure leaves that copy intact
-//! for the remaining edits. The executor writes once if the final text
-//! differs from the original, even when some edits failed. When there is no
+//! Edits run in order on a working copy. An ordinary match failure leaves
+//! that copy intact for the remaining edits. Crossing the file byte limit
+//! aborts the entire call without writing. Otherwise the executor writes
+//! once if the final text differs from the original. When there is no
 //! exact match, whitespace-tolerant and fuzzy matching can find a close
 //! candidate or report the current text around it.
 
@@ -21,7 +22,7 @@ mod reporting;
 mod textual;
 mod types;
 
-use engine::{Attempt, Budget};
+use engine::{Attempt, Budget, MatchError};
 use matching::apply_one;
 use reporting::{escape_hint, render};
 pub use types::{
@@ -35,7 +36,7 @@ pub use types::{
 /// (FR-POL-1), not the executor's business.
 #[norte_core::tool(
     name = "edit",
-    description = "Change a text file with search and replace. Use old for the text to find and new for its replacement. The replacement has to differ from the matched text. Keep old to the few lines that make it unique. Use occurrence only to select among repeated exact matches, counted from 1 in file order. Without an exact match, a sufficiently close unique block can still apply. Edits run in order. A failed edit does not stop the rest. The file is written once only if the final text differs. Check written in the result to see whether the file changed."
+    description = "Change a text file with search and replace. Use old for the text to find and new for its replacement. The replacement has to differ from the matched text. Keep old to the few lines that make it unique. Use occurrence only to select among repeated exact matches, counted from 1 in file order. Without an exact match, a sufficiently close unique block can still apply. Edits run in order. A failed match does not stop later edits. If an edit exceeds the file byte limit, the whole call is refused without writing. Otherwise the file is written once only if the final text differs. Check written in the result to see whether the file changed."
 )]
 pub struct EditTool {
     limits: EditLimits,
@@ -91,7 +92,7 @@ impl EditTool {
             matches,
             failures,
             hints,
-        } = self.apply(&before, request);
+        } = self.apply(&before, request)?;
         let changed = content != before;
         if changed {
             ensure_unchanged(
@@ -133,7 +134,7 @@ impl EditTool {
 
     /// Tries each edit in order on a working copy, keeping the successful
     /// changes and each failure's evidence for a retry.
-    fn apply(&self, before: &str, request: &EditRequest) -> Attempt {
+    fn apply(&self, before: &str, request: &EditRequest) -> Result<Attempt> {
         let budget = Budget::new();
         let mut content = before.to_owned();
         let mut matches = Vec::with_capacity(request.edits.len());
@@ -142,7 +143,16 @@ impl EditTool {
         for (index, spec) in request.edits.iter().enumerate() {
             match apply_one(&mut content, index, spec, &self.limits, &budget) {
                 Ok(entry) => matches.push(entry),
-                Err(failure) => {
+                Err(MatchError::FileSize(limit)) => {
+                    return Err(Error::LimitExceeded {
+                        what: request.path.display().to_string(),
+                        limit,
+                    });
+                }
+                Err(MatchError::Allocation(error)) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::OutOfMemory, error).into());
+                }
+                Err(MatchError::Match(failure)) => {
                     if failure.reason == EditFailureReason::NoMatch {
                         if let Some(hint) = escape_hint(&spec.old, &content) {
                             hints.push((index, hint));
@@ -152,12 +162,12 @@ impl EditTool {
                 }
             }
         }
-        Attempt {
+        Ok(Attempt {
             content,
             matches,
             failures,
             hints,
-        }
+        })
     }
 }
 

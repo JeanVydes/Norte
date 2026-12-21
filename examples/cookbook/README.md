@@ -56,6 +56,7 @@ that crate separately from the SDK workspace.
 | `embeddings` | Embeddings: turning content into vectors, with no conversation at all. |
 | `embeddings_gemini` | Multi-input native Gemini embeddings; usage is shown only when returned. |
 | `files` | Provider Files through one neutral port, with each service configured by the host. |
+| `filesystem` | Share the same backend across all four file tools without touching disk. |
 | `gemini_generate` | Gemini `generateContent` streaming with explicit service configuration. |
 | `generation_advanced` | OpenAI Responses reasoning, strict structured output, and parallel tools. |
 | `image_in` | A picture in: bytes on the wire, with no engine and no session. |
@@ -79,7 +80,6 @@ that crate separately from the SDK workspace.
 | `token_count` | Count the request input through the bound model's native Responses endpoint. |
 | `tool_loop` | A bounded consumer-owned tool loop over the provider-neutral `Model` port. |
 | `tools` | Declaring tools: three shapes, and the schema the model receives. |
-| `filesystem` | Share one filesystem across Read, Write, Edit and Search. The host selects the search root. |
 | `transport_policy` | A manually selected HTTP client policy on a live OpenAI Responses call. |
 | `turn` | The engine's turn loop, reduced to its bones. |
 | `video` | Cloud Veo submits an asynchronous job whose output remains in host-owned GCS. |

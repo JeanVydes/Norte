@@ -1,20 +1,42 @@
-//! Where a file tool reads and writes, as a trait a host can replace.
+//! Shared storage for Read, Write, Edit and Search.
 //!
-//! The read, write and edit executors own the policy of a call: what is
-//! requested, what is bounded, what a failure says. What they do not own is
-//! *where* the bytes live. A [`crate::files::FileSystem`] does that, and a host that keeps its
-//! files somewhere else — an object store, a container, an in-memory tree for a
-//! simulation or a test — implements the trait and hands it to
-//! [`ReadTool::with_file_system`](crate::ReadTool::with_file_system),
-//! [`WriteTool::with_file_system`](crate::WriteTool::with_file_system) or
-//! [`EditTool::with_file_system`](crate::EditTool::with_file_system).
+//! The separate search provider has been removed. Custom and remote backends
+//! implement [`crate::files::FileSystem::walk`] to return a [`crate::files::FileCursor`] with charged [`crate::files::FileEntry`]
+//! values and pinned [`crate::files::FileHandle`] objects. Unsupported walks fail explicitly.
+//! The host selects the root. Search derives [`crate::files::WalkLimits`] from its own limits
+//! and independently bounds content reads, matches and serialized output.
 //!
-//! [`crate::files::LocalFileSystem`] is the default: the files of this host.
+//! Native traversal resolves the root once and skips descendant links, special
+//! files and unrepresentable labels. Each visited directory must fit the remaining
+//! budgets before any of its entries are disclosed. Pending files retain open
+//! descriptors, so OS descriptor exhaustion is an I/O error. Linux uses procfs
+//! to read pinned descriptors. Changes in place may be visible. A walk supplies
+//! neither a tree snapshot nor a sandbox for other operations. Cancellation is
+//! cooperative between blocking calls and cannot interrupt an active syscall.
+//!
+//! ```
+//! # #[cfg(not(target_arch = "wasm32"))]
+//! # {
+//! use norte_tools::files::{FileSystem, LocalFileSystem};
+//! use norte_tools::{ReadTool, WriteTool, EditTool, SearchTool, SearchLimits};
+//! use std::sync::Arc;
+//! let files: Arc<dyn FileSystem> = Arc::new(LocalFileSystem);
+//! let read = ReadTool::new().with_file_system(files.clone());
+//! let write = WriteTool::new().with_file_system(files.clone());
+//! let edit = EditTool::new().with_file_system(files.clone());
+//! let search = SearchTool::new(files, ".".into(), SearchLimits::default());
+//! # }
+//! ```
 
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use norte_core::Result;
+use norte_core::{Result, ToolContext};
+mod walk;
+pub(crate) use walk::active;
+pub use walk::{FileCursor, FileEntry, FileHandle, WalkLimits};
+#[cfg(not(target_arch = "wasm32"))]
+mod local;
 
 /// What a path holds, as far as a tool cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +103,21 @@ pub trait FileSystem: Send + Sync {
     ///
     /// Returns an I/O error when the path cannot be inspected.
     async fn missing_parents(&self, path: &Path) -> Result<Vec<PathBuf>>;
+    /// Bind the root without enumerating. Charge physical inspections including
+    /// skipped and buffered entries. Fail if a complete sorted listing cannot fit.
+    ///
+    /// # Errors
+    /// Report unsupported traversal, denied access, cancellation and I/O errors.
+    async fn walk(
+        &self,
+        _root: &Path,
+        _context: &ToolContext,
+        _limits: WalkLimits,
+    ) -> Result<Box<dyn FileCursor>> {
+        Err(norte_core::Error::Io(
+            std::io::ErrorKind::Unsupported.into(),
+        ))
+    }
 }
 
 /// The default file system: the files of this host.
@@ -154,5 +191,14 @@ impl FileSystem for LocalFileSystem {
     async fn missing_parents(&self, path: &Path) -> Result<Vec<PathBuf>> {
         let path = path.to_owned();
         blocking(move || Ok(crate::fs::missing_parents(&path))).await
+    }
+
+    async fn walk(
+        &self,
+        root: &Path,
+        context: &ToolContext,
+        limits: WalkLimits,
+    ) -> Result<Box<dyn FileCursor>> {
+        local::walk(root, context, limits).await
     }
 }

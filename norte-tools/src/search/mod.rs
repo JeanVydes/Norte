@@ -4,12 +4,14 @@
 //! deterministic for one stable source snapshot; they do not grant a later
 //! read by name. No local filesystem is implicitly available.
 
+use crate::files::{FileSystem, active};
 use async_trait::async_trait;
 use norte_core::{
     Error, FnExecutor, Result, ToolContext, ToolDeclaration, ToolMetadata, ToolOutput,
 };
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 mod scan;
@@ -45,75 +47,6 @@ impl Default for SearchLimits {
             max_output_bytes: 8192,
         }
     }
-}
-
-/// A host-scoped source, never a model-selected root.
-#[async_trait]
-pub trait SearchSource: Send + Sync {
-    /// Bind the grant only; do not examine entries until the first advance.
-    /// During traversal, charge all physical entry and file inspections against
-    /// the same ceilings, including rejected or buffered entries never yielded.
-    /// The tool independently bounds yielded steps. A source may sort a complete,
-    /// bounded directory listing, but must fail closed rather than present an
-    /// arbitrarily ordered subset from an incomplete listing as deterministic.
-    /// Do not hide examination work in sorting, filtering or remote paging.
-    ///
-    /// # Errors
-    /// Return an error on denied authority, cancellation or traversal failure.
-    async fn start(
-        &self,
-        context: &ToolContext,
-        limits: SearchLimits,
-    ) -> Result<Box<dyn SearchCursor>>;
-}
-
-/// One traversal. The host checks current grants and cancellation at every
-/// advance, including EOF, and yields at most one entry per call.
-#[async_trait]
-pub trait SearchCursor: Send {
-    /// Return one entry in stable order, or None at exhaustion. File names must
-    /// be strictly increasing by UTF-8 path components. Skips must not hide candidates.
-    ///
-    /// # Errors
-    /// Fail on revoked authority, cancellation or inconsistent enumeration.
-    async fn next(&mut self, context: &ToolContext) -> Result<Option<SearchEntry>>;
-
-    /// Revalidate the captured authorization generation for the entire output
-    /// (including every emitted label), even on early limit exits. No additional
-    /// traversal or file reads are permitted. This does not grant subsequent
-    /// disclosure by the consumer, which must check its own authority.
-    ///
-    /// # Errors
-    /// Fail closed if authority has changed or cannot be established.
-    async fn finish(self: Box<Self>, context: &ToolContext) -> Result<()>;
-}
-
-/// A charged traversal step. Never use the label as a read capability.
-pub enum SearchEntry {
-    /// Directory or non-file skipped by the host.
-    SkipNonFile,
-    /// A non-disclosable file candidate. Charged against both ceilings.
-    SkipFile,
-    /// Authorized regular file at the time of enumeration.
-    File {
-        /// Relative slash-separated display name, at most 4096 UTF-8 bytes.
-        path: String,
-        /// Pinned descriptor, snapshot or conditionally versioned object.
-        file: Box<dyn SearchFile>,
-    },
-}
-
-/// A single-use capability bound to the object the cursor examined.
-#[async_trait]
-pub trait SearchFile: Send {
-    /// Return the first min(length, cap) bytes, checking current authority and
-    /// cancellation during access and before disclosure. No uncharged retries,
-    /// extra probes or reopening by display name. An unpinned remote object
-    /// requires a version-conditional read. Short reads must imply EOF.
-    ///
-    /// # Errors
-    /// Abort the search on denied, cancelled, changed or failed access.
-    async fn read(self: Box<Self>, context: &ToolContext, cap: usize) -> Result<Vec<u8>>;
 }
 
 /// Regex filters are conjunctive; content is searched only when requested.
@@ -153,15 +86,20 @@ pub struct SearchOutput {
     description = "Search authorized file names and optional UTF-8 line content with regular expressions. Return relative paths and matching line numbers in bounded JSON text."
 )]
 pub struct SearchTool {
-    source: Arc<dyn SearchSource>,
+    files: Arc<dyn FileSystem>,
+    root: PathBuf,
     limits: SearchLimits,
 }
 
 impl SearchTool {
     /// Bind the host's source and non-overridable limits.
     #[must_use]
-    pub fn new(source: Arc<dyn SearchSource>, limits: SearchLimits) -> Self {
-        Self { source, limits }
+    pub fn new(files: Arc<dyn FileSystem>, root: PathBuf, limits: SearchLimits) -> Self {
+        Self {
+            files,
+            root,
+            limits,
+        }
     }
 
     /// Register using the native typed SDK executor.
@@ -187,14 +125,6 @@ impl FnExecutor<SearchRequest, ToolOutput> for SearchTool {
         cursor.finish(context).await?;
         active(context)?;
         Ok(ToolOutput::text(text))
-    }
-}
-
-fn active(context: &ToolContext) -> Result<()> {
-    if context.is_cancelled() {
-        Err(Error::Cancelled)
-    } else {
-        Ok(())
     }
 }
 

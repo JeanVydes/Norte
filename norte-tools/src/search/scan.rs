@@ -1,8 +1,9 @@
 //! Hard traversal, read and serialized result budgets.
 use super::{
-    Error, Regex, Result, SearchEntry, SearchFile, SearchMatch, SearchOutput, SearchRequest,
-    SearchTool, ToolContext, active, compile,
+    Error, Regex, Result, SearchMatch, SearchOutput, SearchRequest, SearchTool, ToolContext,
+    active, compile,
 };
+use crate::files::{FileCursor, FileEntry, FileHandle, WalkLimits};
 
 struct Scan {
     name: Option<Regex>,
@@ -37,7 +38,7 @@ impl SearchTool {
         &self,
         context: &ToolContext,
         request: SearchRequest,
-    ) -> Result<(SearchOutput, Box<dyn super::SearchCursor>)> {
+    ) -> Result<(SearchOutput, Box<dyn FileCursor>)> {
         active(context)?;
         let limits = self.limits;
         let output = SearchOutput {
@@ -62,7 +63,18 @@ impl SearchTool {
             room,
             output,
         };
-        let mut cursor = self.source.start(context, limits).await?;
+        let mut cursor = self
+            .files
+            .walk(
+                &self.root,
+                context,
+                WalkLimits {
+                    max_depth: limits.max_depth,
+                    max_entries: limits.max_entries,
+                    max_files: limits.max_files,
+                },
+            )
+            .await?;
         let mut entries = limits.max_entries;
         loop {
             active(context)?;
@@ -80,9 +92,9 @@ impl SearchTool {
             active(context)?;
             match entry {
                 None => break,
-                Some(SearchEntry::SkipNonFile) => (),
-                Some(SearchEntry::SkipFile) => scan.files = scan.files.saturating_sub(1),
-                Some(SearchEntry::File { path, file }) => {
+                Some(FileEntry::SkipNonFile) => (),
+                Some(FileEntry::SkipFile) => scan.files = scan.files.saturating_sub(1),
+                Some(FileEntry::File { path, file }) => {
                     scan.files = scan.files.saturating_sub(1);
                     if scan.accepts(&path, limits.max_depth)? {
                         scan.visit(context, &path, file, limits.max_file_bytes)
@@ -124,7 +136,7 @@ impl Scan {
         &mut self,
         context: &ToolContext,
         path: &str,
-        file: Box<dyn SearchFile>,
+        file: Box<dyn FileHandle>,
         max: usize,
     ) -> Result<()> {
         let Some(pattern) = self.content.clone() else {

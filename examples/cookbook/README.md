@@ -56,6 +56,7 @@ that crate separately from the SDK workspace.
 | `embeddings` | Embeddings: turning content into vectors, with no conversation at all. |
 | `embeddings_gemini` | Multi-input native Gemini embeddings; usage is shown only when returned. |
 | `files` | Provider Files through one neutral port, with each service configured by the host. |
+| `filesystem` | Share the same backend across all four file tools without touching disk. |
 | `gemini_generate` | Gemini `generateContent` streaming with explicit service configuration. |
 | `generation_advanced` | OpenAI Responses reasoning, strict structured output, and parallel tools. |
 | `image_in` | A picture in: bytes on the wire, with no engine and no session. |

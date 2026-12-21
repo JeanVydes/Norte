@@ -2,9 +2,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 use async_trait::async_trait;
 use norte_core::{Error, Result, ToolContext, ToolName, ToolRegistry};
-use norte_tools::{
-    SearchCursor, SearchEntry, SearchFile, SearchLimits, SearchRequest, SearchSource, SearchTool,
-};
+use norte_tools::files::{FileCursor, FileEntry, FileHandle, FileKind, FileSystem, WalkLimits};
+use norte_tools::{SearchLimits, SearchRequest, SearchTool};
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -20,10 +20,36 @@ struct Source {
 }
 struct Cursor(Source, std::vec::IntoIter<&'static str>);
 struct File(Source);
+fn unsupported<T>() -> Result<T> {
+    Err(Error::Io(std::io::ErrorKind::Unsupported.into()))
+}
 
 #[async_trait]
-impl SearchSource for Source {
-    async fn start(&self, _: &ToolContext, _: SearchLimits) -> Result<Box<dyn SearchCursor>> {
+impl FileSystem for Source {
+    async fn kind(&self, _: &Path) -> Result<FileKind> {
+        unsupported()
+    }
+    async fn read(&self, _: &Path, _: usize) -> Result<Vec<u8>> {
+        unsupported()
+    }
+    async fn write(&self, _: &Path, _: &[u8]) -> Result<()> {
+        unsupported()
+    }
+    async fn create(&self, _: &Path, _: &[u8]) -> Result<bool> {
+        unsupported()
+    }
+    async fn missing_parents(&self, _: &Path) -> Result<Vec<PathBuf>> {
+        unsupported()
+    }
+    async fn walk(
+        &self,
+        root: &Path,
+        _: &ToolContext,
+        _: WalkLimits,
+    ) -> Result<Box<dyn FileCursor>> {
+        if root != Path::new(".") {
+            return unsupported();
+        }
         Ok(Box::new(Cursor(
             self.clone(),
             vec!["", "dir/a.rs", "dir/b.rs", "dir-file"].into_iter(),
@@ -31,7 +57,7 @@ impl SearchSource for Source {
     }
 }
 #[async_trait]
-impl SearchCursor for Cursor {
+impl FileCursor for Cursor {
     async fn finish(self: Box<Self>, _: &ToolContext) -> Result<()> {
         if self.0.revoked {
             return Err(Error::Io(std::io::ErrorKind::PermissionDenied.into()));
@@ -39,15 +65,15 @@ impl SearchCursor for Cursor {
         Ok(())
     }
 
-    async fn next(&mut self, _: &ToolContext) -> Result<Option<SearchEntry>> {
+    async fn next(&mut self, _: &ToolContext) -> Result<Option<FileEntry>> {
         Ok(self.1.next().map(|path| {
             self.0.entries.fetch_add(1, Ordering::Relaxed);
             if path.is_empty() {
-                SearchEntry::SkipNonFile
+                FileEntry::SkipNonFile
             } else if self.0.denied_files {
-                SearchEntry::SkipFile
+                FileEntry::SkipFile
             } else {
-                SearchEntry::File {
+                FileEntry::File {
                     path: path.to_owned(),
                     file: Box::new(File(self.0.clone())),
                 }
@@ -56,7 +82,7 @@ impl SearchCursor for Cursor {
     }
 }
 #[async_trait]
-impl SearchFile for File {
+impl FileHandle for File {
     async fn read(self: Box<Self>, context: &ToolContext, cap: usize) -> Result<Vec<u8>> {
         let bytes: Vec<_> = b"hello\nhello".iter().copied().take(cap).collect();
         self.0.size.fetch_add(bytes.len(), Ordering::Relaxed);
@@ -84,7 +110,7 @@ async fn budgets_include_discards_probes_and_skips() -> Result<()> {
         max_entries: 3,
         ..SearchLimits::default()
     };
-    let tool = SearchTool::new(Arc::new(source.clone()), limits);
+    let tool = SearchTool::new(Arc::new(source.clone()), ".".into(), limits);
     let result = tool.search(&ToolContext::new(), request()).await?;
     assert!(result.truncated && result.matches.is_empty());
     assert_eq!(source.size.load(Ordering::Relaxed), 7);
@@ -99,7 +125,7 @@ async fn registry_correlates_bounded_content_matches() -> Result<()> {
         max_output_bytes: 180,
         ..SearchLimits::default()
     };
-    let tool = SearchTool::new(Arc::new(Source::default()), limits);
+    let tool = SearchTool::new(Arc::new(Source::default()), ".".into(), limits);
     let mut registry = ToolRegistry::new();
     registry.register_tool_declaration(tool.into_declaration())?;
     let output = registry
@@ -137,7 +163,11 @@ async fn names_do_not_read_and_cancellation_suppresses_output() -> Result<()> {
         cancel: true,
         ..Source::default()
     };
-    let tool = SearchTool::new(Arc::new(source.clone()), SearchLimits::default());
+    let tool = SearchTool::new(
+        Arc::new(source.clone()),
+        ".".into(),
+        SearchLimits::default(),
+    );
     let names = SearchRequest {
         content: None,
         ..request()
@@ -159,7 +189,7 @@ async fn serialized_envelope_is_charged_before_a_hit_is_added() -> Result<()> {
         ..SearchLimits::default()
     };
     let source = Source::default();
-    let tool = SearchTool::new(Arc::new(source.clone()), limits);
+    let tool = SearchTool::new(Arc::new(source.clone()), ".".into(), limits);
     let output = tool.search(&ToolContext::new(), request()).await?;
     assert!(output.truncated && output.matches.is_empty());
     assert!(serde_json::to_vec(&output)?.len() <= limits.max_output_bytes);
@@ -174,7 +204,7 @@ async fn invalid_depth_is_refused_before_a_read() {
         ..SearchLimits::default()
     };
     let source = Source::default();
-    let tool = SearchTool::new(Arc::new(source.clone()), limits);
+    let tool = SearchTool::new(Arc::new(source.clone()), ".".into(), limits);
     assert!(matches!(
         tool.search(&ToolContext::new(), request()).await,
         Err(Error::InvalidInput(_))
@@ -192,7 +222,7 @@ async fn early_name_limit_still_checks_disclosure() {
         max_matches: 1,
         ..SearchLimits::default()
     };
-    let tool = SearchTool::new(Arc::new(source.clone()), limits);
+    let tool = SearchTool::new(Arc::new(source.clone()), ".".into(), limits);
     let names = SearchRequest {
         content: None,
         ..request()
@@ -214,10 +244,22 @@ async fn denied_candidates_count_against_file_limit() -> Result<()> {
         max_files: 2,
         ..SearchLimits::default()
     };
-    let tool = SearchTool::new(Arc::new(source.clone()), limits);
+    let tool = SearchTool::new(Arc::new(source.clone()), ".".into(), limits);
     let result = tool.search(&ToolContext::new(), request()).await?;
     assert!(result.truncated && result.matches.is_empty());
     assert_eq!(source.entries.load(Ordering::Relaxed), 3);
     assert_eq!(source.size.load(Ordering::Relaxed), 0);
     Ok(())
+}
+
+#[tokio::test]
+async fn unsupported_root_is_not_an_empty_search() {
+    let tool = SearchTool::new(
+        Arc::new(Source::default()),
+        "unsupported".into(),
+        SearchLimits::default(),
+    );
+    assert!(
+        matches!(tool.search(&ToolContext::new(),request()).await,Err(Error::Io(error)) if error.kind()==std::io::ErrorKind::Unsupported)
+    );
 }

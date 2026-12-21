@@ -4,6 +4,8 @@
 //! somewhere else entirely: an object store, a container, or a tree in memory
 //! for a simulation. These cases observe writes and edits through the port.
 
+#[path = "file_system/shared.rs"]
+mod shared;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,6 +33,14 @@ impl InMemory {
 
 #[async_trait]
 impl FileSystem for InMemory {
+    async fn walk(
+        &self,
+        root: &Path,
+        ctx: &norte_core::ToolContext,
+        limits: norte_tools::files::WalkLimits,
+    ) -> Result<Box<dyn norte_tools::files::FileCursor>> {
+        shared::walk(self, root, ctx, limits)
+    }
     async fn kind(&self, path: &Path) -> Result<FileKind> {
         let files = self
             .files

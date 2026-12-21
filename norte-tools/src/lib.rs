@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-#![doc = "Default `Norte` tool suite: a shell executor and the three file executors."]
+#![doc = "Default `Norte` tool suite: a shell executor and the file executors."]
 
 // The on-disk, process and socket tools need a native target: wasm32 has no
 // filesystem, no process and no TCP socket. The text handling and the
@@ -48,10 +48,5 @@ pub use shell::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use write::{WriteCode, WriteOutput, WriteRequest, WriteTool, write_tool};
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod search;
-#[cfg(not(target_arch = "wasm32"))]
-pub use search::{
-    SearchCursor, SearchEntry, SearchFile, SearchLimits, SearchMatch, SearchOutput, SearchRequest,
-    SearchSource, SearchTool,
-};
+pub use search::{SearchLimits, SearchMatch, SearchOutput, SearchRequest, SearchTool};

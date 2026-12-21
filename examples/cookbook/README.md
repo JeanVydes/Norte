@@ -79,6 +79,7 @@ that crate separately from the SDK workspace.
 | `token_count` | Count the request input through the bound model's native Responses endpoint. |
 | `tool_loop` | A bounded consumer-owned tool loop over the provider-neutral `Model` port. |
 | `tools` | Declaring tools: three shapes, and the schema the model receives. |
+| `filesystem` | Share one filesystem across Read, Write, Edit and Search. The host selects the search root. |
 | `transport_policy` | A manually selected HTTP client policy on a live OpenAI Responses call. |
 | `turn` | The engine's turn loop, reduced to its bones. |
 | `video` | Cloud Veo submits an asynchronous job whose output remains in host-owned GCS. |

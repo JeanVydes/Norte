@@ -43,6 +43,41 @@ pub enum ShellStart {
     Failed(ShellOutput),
 }
 
+/// Cheap cloneable handle for reading redacted, bounded output snapshots while
+/// a [`ShellHandle`] is being waited on by another task.
+#[derive(Clone)]
+pub struct ShellSnapshotReader {
+    snapshot: (Arc<Mutex<Captured>>, Arc<Mutex<Captured>>),
+    request: ShellRequest,
+    limits: ShellLimits,
+    clock: Clock,
+    cap: usize,
+}
+
+impl ShellSnapshotReader {
+    /// Reads the bounded, redacted output captured so far without waiting for exit.
+    #[must_use]
+    pub fn snapshot(&self) -> ShellSnapshot {
+        let stdout = lock_or_recover(&self.snapshot.0).clone();
+        let stderr = lock_or_recover(&self.snapshot.1).clone();
+        let decoded = decode(&Decode {
+            request: &self.request,
+            stdout: &stdout,
+            stderr: &stderr,
+            merged: None,
+            cap: self.cap,
+            budget: self.limits.max_model_bytes,
+        });
+        ShellSnapshot {
+            stdout: decoded.stdout,
+            stderr: decoded.stderr,
+            duration_ms: self.clock.elapsed_ms(),
+            bytes_read: decoded.bytes_read,
+            truncated: decoded.truncated,
+        }
+    }
+}
+
 /// Owned handle to one running shell process, its pipe readers, and its stdin writer.
 ///
 /// Unlike detached background spawns, the caller owns every task associated with
@@ -84,26 +119,23 @@ impl ShellHandle {
         self.pid
     }
 
+    /// Returns a cloneable reader that can observe live output snapshots while
+    /// another task awaits [`Self::wait`].
+    #[must_use]
+    pub fn snapshot_reader(&self) -> ShellSnapshotReader {
+        ShellSnapshotReader {
+            snapshot: (Arc::clone(&self.snapshot.0), Arc::clone(&self.snapshot.1)),
+            request: self.request.clone(),
+            limits: self.limits,
+            clock: self.clock,
+            cap: self.cap,
+        }
+    }
+
     /// Reads the bounded, redacted output captured so far without waiting for exit.
     #[must_use]
     pub fn snapshot(&self) -> ShellSnapshot {
-        let stdout = lock_or_recover(&self.snapshot.0).clone();
-        let stderr = lock_or_recover(&self.snapshot.1).clone();
-        let decoded = decode(&Decode {
-            request: &self.request,
-            stdout: &stdout,
-            stderr: &stderr,
-            merged: None,
-            cap: self.cap,
-            budget: self.limits.max_model_bytes,
-        });
-        ShellSnapshot {
-            stdout: decoded.stdout,
-            stderr: decoded.stderr,
-            duration_ms: self.clock.elapsed_ms(),
-            bytes_read: decoded.bytes_read,
-            truncated: decoded.truncated,
-        }
+        self.snapshot_reader().snapshot()
     }
 
     /// Builds a [`ShellOutput`] reporting [`ShellCode::Detached`] with the output

@@ -56,7 +56,7 @@ mod limits;
 mod renderer;
 mod types;
 
-pub use handle::{ShellHandle, ShellSnapshot, ShellStart};
+pub use handle::{ShellHandle, ShellSnapshot, ShellSnapshotReader, ShellStart};
 pub use limits::ShellLimits;
 pub use renderer::{PlainShellRenderer, ShellRenderer};
 pub use types::{DEFAULT_SHELL, ShellCode, ShellOutput, ShellRequest};

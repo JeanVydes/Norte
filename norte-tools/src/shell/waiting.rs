@@ -1,5 +1,6 @@
 //! How a call stops waiting and drains its stream readers.
 
+use super::process::ProcessFd;
 use super::{
     Arc, Captured, Duration, ExitStatus, Mutex, SharedCapture, Signal, Terminator, ToolContext,
     kill_group, lock_or_recover, redact::close_abandoned, with_timeout,
@@ -60,6 +61,7 @@ impl Streams {
         context: &ToolContext,
         merge: bool,
         pid: Option<u32>,
+        pidfd: Option<&ProcessFd>,
         how: Wait,
         child: &mut tokio::process::Child,
         terminator: &mut Box<dyn Terminator>,
@@ -86,7 +88,8 @@ impl Streams {
         };
 
         if !complete {
-            kill_group(pid, Signal::Kill, child);
+            // Only signals if `child` is still unreaped (never reuses a freed PGID).
+            kill_group(pid, pidfd, Signal::Kill, child);
             if !out_done {
                 self.stdout_task.abort();
             }
@@ -107,11 +110,11 @@ impl Streams {
             .await;
             close_abandoned(context, merge, &self.stdout, &self.stderr);
         } else if matches!(how, Wait::Exited) {
-            // Leader exited and pipes reached EOF, yet descendants with
-            // redirected stdio may still be running in the process group.
-            // Signal the group before disarming (subject to the standard
-            // POSIX PGID-reuse caveat after wait).
-            kill_group(pid, Signal::Kill, child);
+            // On Linux with `pidfd`, the leader is still an unreaped zombie here,
+            // so signalling its PGID kills surviving descendants with zero reuse
+            // risk. On platforms without `pidfd`, `child.id()` is already `None`
+            // and `kill_group` is a safe no-op.
+            kill_group(pid, pidfd, Signal::Kill, child);
         }
         terminator.disarm();
 

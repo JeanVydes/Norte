@@ -44,6 +44,7 @@ mod capture;
 mod decode;
 mod exec;
 mod handle;
+mod handle_pty;
 mod redact;
 mod snapshot;
 mod waiting;

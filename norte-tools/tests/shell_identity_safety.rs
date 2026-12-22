@@ -56,14 +56,10 @@ async fn group_terminator_handles_sigterm_exit_without_post_reap_signalling() {
     tokio::time::sleep(Duration::from_millis(80)).await;
 
     let mut terminator = GroupTerminator::new(Some(pid));
-    let status = terminator
+    let _status = terminator
         .terminate(&mut child, Duration::from_secs(2))
         .await
         .expect("terminate should settle cleanly");
-    assert!(
-        status.success() || !status.success(),
-        "status settled: {status}"
-    );
     assert!(child.id().is_none(), "child must be reaped after terminate");
 
     // Calling terminate a second time must be a complete no-op even with a live victim PID.

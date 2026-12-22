@@ -5,7 +5,7 @@
 //!   been reaped (`child.id().is_none()`).
 //! - Never scans `/proc` inside async executors or `Drop`.
 //! - On **Linux 5.3+**, opens a `pidfd` while the newly spawned leader is
-//!   unreaped and awaits exit via `AsyncFd<pidfd>` (non-reaping). Because the
+//!   unreaped and awaits exit via `rustix::event::poll` (non-reaping). Because the
 //!   leader stays a zombie until [`reap_child`] runs, the kernel guarantees its
 //!   PID and PGID cannot be reused while `killpg` targets the process group.
 //!   If `killpg` fails, `pidfd_send_signal` targets the pinned leader directly.

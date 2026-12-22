@@ -11,16 +11,11 @@
 //!   host's environment and cannot override a variable the host set, and the
 //!   secrets the host declares are redacted from output, from the live stream
 //!   and from the audit record whether the request likes it or not.
-//! * **The process group does not outlive the call.** On timeout, on
-//!   cancellation, when a pipe will not close and when the future is dropped,
-//!   the whole group is killed. A call a host allowed to run unbounded is the
-//!   one exception, and it is not really one: nothing bounds *it*, but the same
-//!   guard, the same cancellation token and the same drop still kill its group.
-//!   A detached call is the other exception, and this one is by request: the
-//!   group outlives the call because that is what detaching asks for. What it
-//!   does not escape is the host: the bound the request asked for still ends it,
-//!   and the cancellation token still kills the group, so a detach is never a
-//!   process nothing can reach.
+//! * **The process group does not outlive its owner.** On timeout, on
+//!   cancellation, when a pipe will not close, and when the owning handle or
+//!   future is dropped, the whole group is killed. Callers that want a process
+//!   to outlive a turn call [`ShellTool::start`] and retain the returned
+//!   [`ShellHandle`]; there are no detached background spawns inside the SDK.
 //! * **Authorization is not the executor's business.** A request can name any
 //!   program, so deciding which commands may run belongs to the host's approval
 //!   ledger and policies (FR-APPR-1, FR-POL-1). A sandbox is a lower-level

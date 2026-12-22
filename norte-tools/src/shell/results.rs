@@ -36,8 +36,8 @@ pub(super) fn outcome(
     let code = match how {
         Wait::Cancelled => ShellCode::Cancelled,
         Wait::TimedOut => ShellCode::Timeout,
-        Wait::Exited | Wait::Detached if read_failed => ShellCode::IoError,
-        Wait::Exited | Wait::Detached => match status {
+        Wait::Exited if read_failed => ShellCode::IoError,
+        Wait::Exited => match status {
             Ok(status) if status.success() => ShellCode::Success,
             Ok(_) if signal.is_some() => ShellCode::Signaled,
             Ok(_) => ShellCode::NonZeroExit,

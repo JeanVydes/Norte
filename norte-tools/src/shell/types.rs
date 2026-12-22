@@ -55,16 +55,14 @@ pub struct ShellRequest {
         description = "How long the process may run, in milliseconds. Above the host's ceiling it is clamped to it. Zero asks for no bound, which the host grants by default. A host may refuse it and apply its configured default timeout instead."
     )]
     pub timeout_ms: Option<u64>,
-    /// Whether to answer without waiting for the process.
+    /// Whether the caller requests immediate return with a running process.
     ///
-    /// A detached call returns at once with what has arrived — usually nothing —
-    /// and the process keeps running. It is the same answer a host gives when it
-    /// detaches a call from outside, so the host that reports the one can report
-    /// the other: what the process writes from here on is the host's to hand on,
-    /// and its bound and cancellation token still reach it.
+    /// Supported by hosts that call [`crate::ShellTool::start`] and retain the
+    /// returned [`crate::ShellHandle`]. Direct [`crate::FnExecutor`] calls
+    /// return [`ShellCode::InvalidInput`] instead of spawning an unowned task.
     #[serde(default)]
     #[schemars(
-        description = "Answer as soon as the process starts, instead of waiting for it to end. The process keeps running, and the host reports what it writes afterwards. Use it to start something long-lived and carry on; for anything you need the result of before continuing, leave it out."
+        description = "Answer as soon as the process starts, instead of waiting for it to end. The host retains ownership of the running process and reports its outcome later."
     )]
     pub detach: bool,
     /// How many bytes of each stream the executor keeps. A value above the

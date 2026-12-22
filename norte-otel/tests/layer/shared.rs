@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use norte_core::{
-    Continuation, Layer, LayerContext, Message, ModelRequest, ModelStream, Result, SessionId,
+    Continuation, CorrelationId, Layer, LayerContext, Message, ModelRequest, ModelStream, Result,
     StreamEvent, Usage,
 };
 
@@ -87,7 +87,7 @@ pub(super) fn request() -> Result<ModelRequest> {
 
 pub(super) fn context() -> LayerContext {
     LayerContext {
-        session: SessionId::new(),
+        correlation: CorrelationId::new(),
         turn: 3,
     }
 }

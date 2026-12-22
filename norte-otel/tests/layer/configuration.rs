@@ -56,7 +56,10 @@ async fn the_session_id_is_opt_in() -> Result<()> {
             .map(|kv| kv.value.to_string());
         assert_eq!(id.is_some(), enabled, "session id is the host's choice");
         if enabled {
-            assert_eq!(id.as_deref(), Some(context.session.to_string().as_str()));
+            assert_eq!(
+                id.as_deref(),
+                Some(context.correlation.to_string().as_str())
+            );
         }
     }
     Ok(())

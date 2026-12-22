@@ -74,7 +74,7 @@ macro_rules! entity_id {
 }
 
 entity_id!(NodeId);
-entity_id!(SessionId);
+entity_id!(CorrelationId);
 entity_id!(CallId);
 entity_id!(GenerationId);
 

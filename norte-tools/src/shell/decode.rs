@@ -8,6 +8,7 @@ use super::{
 
 /// Where a request's start time and identity came from, so a failure that
 /// happens before anything runs still reports an auditable record.
+#[derive(Clone, Copy)]
 pub(super) struct Clock {
     pub(super) started: Instant,
     pub(super) started_at: Timestamp,

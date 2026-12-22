@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::error::Result;
-use crate::id::SessionId;
+use crate::id::CorrelationId;
 use crate::model::{ModelRequest, ModelStream};
 use crate::stream::StreamEvent;
 
@@ -12,8 +12,8 @@ use crate::stream::StreamEvent;
 /// [`ModelStream`] it returns, and a stream that never reaches the model is a
 /// short circuit by construction.
 pub struct LayerContext {
-    /// The session the turn belongs to.
-    pub session: SessionId,
+    /// An opaque host-assigned correlation identifier.
+    pub correlation: CorrelationId,
     /// The turn number.
     pub turn: u64,
 }
@@ -237,7 +237,7 @@ mod tests {
                 short_circuit: false,
             };
             let context = LayerContext {
-                session: SessionId::new(),
+                correlation: CorrelationId::new(),
                 turn: 1,
             };
             let model = crate::ModelRef::new(

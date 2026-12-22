@@ -42,8 +42,9 @@ pub use read::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use shell::{
-    CommandRunner, LocalRunner, PlainShellRenderer, ShellCode, ShellLimits, ShellOutput,
-    ShellRenderer, ShellRequest, ShellTool, Spawned, Terminator, shell_tool,
+    CommandRunner, LocalRunner, PlainShellRenderer, ShellCode, ShellHandle, ShellLimits,
+    ShellOutput, ShellRenderer, ShellRequest, ShellSnapshot, ShellSnapshotReader, ShellStart,
+    ShellTool, Spawned, Terminator, shell_tool,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use write::{WriteCode, WriteOutput, WriteRequest, WriteTool, write_tool};

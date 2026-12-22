@@ -43,7 +43,7 @@ async fn the_metadata_provider_is_awaited() {
         })
     });
     let info = ToolCallInfo {
-        session: SessionId::new(),
+        correlation: CorrelationId::new(),
         turn: 1,
         call_id: CallId::new(),
         tool: ToolName::new("read_file").expect("a valid tool name"),

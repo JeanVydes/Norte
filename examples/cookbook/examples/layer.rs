@@ -156,7 +156,7 @@ async fn main() -> std::result::Result<(), Box<dyn Error>> {
     for turn in 1..=2 {
         println!("turn {turn}");
         let context = LayerContext {
-            session: norte::id::SessionId::new(),
+            correlation: norte::id::CorrelationId::new(),
             turn,
         };
         let mut stream = layers.run(&context, request.clone(), &adapter).await?;

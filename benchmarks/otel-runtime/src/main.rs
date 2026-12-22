@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use norte_core::{
     Continuation, FinishReason, LayerContext, Message, ModelId, ModelRef, ModelRequest,
-    ModelStream, ProviderId, Result, SessionId, StreamEvent, Usage,
+    ModelStream, ProviderId, Result, CorrelationId, StreamEvent, Usage,
 };
 
 mod providers;
@@ -49,7 +49,7 @@ async fn measure(case: &BenchmarkCase, runs: usize) -> Result<Summary> {
         let request =
             ModelRequest::new(model, vec![Message::user("synthetic OTel pipeline sample")]);
         let context = LayerContext {
-            session: SessionId::new(),
+            correlation: CorrelationId::new(),
             turn: u64::try_from(turn).unwrap_or(u64::MAX),
         };
         let started = Instant::now();

@@ -1,7 +1,8 @@
 //! The context a tool call runs with: cancellation, signals and progress.
 
 use super::{
-    Arc, BTreeMap, CallId, CancellationToken, Debug, SessionId, ToolName, ToolProgress, Value, mpsc,
+    Arc, BTreeMap, CallId, CancellationToken, CorrelationId, Debug, ToolName, ToolProgress, Value,
+    mpsc,
 };
 
 /// A cooperative cancellation signal, owned by the core (NFR-4).
@@ -98,8 +99,8 @@ impl Default for ToolSignals {
 /// signature keeps compiling unchanged.
 #[derive(Clone)]
 pub struct ToolContext {
-    /// The session the call belongs to, when the engine runs it.
-    pub session: Option<SessionId>,
+    /// An opaque host-assigned correlation identifier for the call.
+    pub correlation: Option<CorrelationId>,
     /// The call.
     pub call_id: Option<CallId>,
     /// Free-form data the host attached to the call.
@@ -114,11 +115,11 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
-    /// A context with no session, call, metadata or progress sink.
+    /// A context with no correlation, call, metadata or progress sink.
     #[must_use]
     pub fn new() -> Self {
         Self {
-            session: None,
+            correlation: None,
             call_id: None,
             metadata: BTreeMap::new(),
             signals: ToolSignals::new(),
@@ -126,10 +127,10 @@ impl ToolContext {
         }
     }
 
-    /// Sets the session the call belongs to.
+    /// Sets the opaque correlation ID for the call.
     #[must_use]
-    pub fn with_session(mut self, session: SessionId) -> Self {
-        self.session = Some(session);
+    pub fn with_correlation(mut self, correlation: CorrelationId) -> Self {
+        self.correlation = Some(correlation);
         self
     }
 
@@ -230,7 +231,7 @@ impl Default for ToolContext {
 impl Debug for ToolContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolContext")
-            .field("session", &self.session)
+            .field("correlation", &self.correlation)
             .field("call_id", &self.call_id)
             .field("cancelled", &self.is_cancelled())
             .finish_non_exhaustive()
@@ -245,8 +246,8 @@ impl Debug for ToolContext {
 /// inline.
 #[derive(Clone, Debug)]
 pub struct ToolCallInfo {
-    /// The session the call belongs to.
-    pub session: SessionId,
+    /// An opaque host-assigned correlation identifier.
+    pub correlation: CorrelationId,
     /// The turn the call belongs to.
     pub turn: u64,
     /// The call.

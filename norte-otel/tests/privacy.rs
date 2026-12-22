@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use futures_util::StreamExt;
 use norte_core::{
-    Continuation, Layer, LayerContext, Message, ModelRequest, ModelStream, Result, SessionId,
+    Continuation, CorrelationId, Layer, LayerContext, Message, ModelRequest, ModelStream, Result,
     StreamEvent,
 };
 
@@ -95,7 +95,7 @@ async fn no_marker_reaches_a_span_or_a_metric() -> Result<()> {
     let model = norte_core::ModelRef::new("openai".parse()?, "gpt-5".parse()?);
     let request = ModelRequest::new(model, vec![Message::user(PROMPT)]);
     let context = LayerContext {
-        session: SessionId::new(),
+        correlation: CorrelationId::new(),
         turn: 1,
     };
     let stream = stack.run(&context, request, &Sensitive).await?;
@@ -172,7 +172,7 @@ async fn a_provider_error_body_is_not_an_attribute() -> Result<()> {
     let model = norte_core::ModelRef::new("openai".parse()?, "gpt-5".parse()?);
     let request = ModelRequest::new(model, vec![Message::user(PROMPT)]);
     let context = LayerContext {
-        session: SessionId::new(),
+        correlation: CorrelationId::new(),
         turn: 1,
     };
     let Err(error) = stack.run(&context, request, &Failing).await else {

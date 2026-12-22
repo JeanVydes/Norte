@@ -124,7 +124,7 @@ pub(super) fn start_pty(
     ShellStart::Started(ShellHandle {
         child: Some(child),
         pid,
-        pty_session: pid,
+        pidfd: super::process::ProcessFd::open(pid),
         terminator: Some(Box::new(GroupTerminator::new(pid))),
         stdin_task: Some(writer_task),
         streams: Some(streams),

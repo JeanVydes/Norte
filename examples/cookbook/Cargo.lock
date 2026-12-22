@@ -1077,6 +1077,7 @@ dependencies = [
  "norte-http",
  "pty-process",
  "regex",
+ "rustix",
  "schemars",
  "serde",
  "serde_json",

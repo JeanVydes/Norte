@@ -53,7 +53,6 @@ mod output;
 mod pty;
 mod pty_control;
 mod pty_io;
-mod pty_session;
 mod pty_types;
 mod renderer;
 mod terminal;

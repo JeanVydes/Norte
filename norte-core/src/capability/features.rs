@@ -56,6 +56,10 @@ pub enum Feature {
     ForcedToolChoice,
     /// Token-level log probabilities (`top_logprobs`) for a turn.
     Logprobs,
+    /// The model accepts a stable prompt-cache routing key (`cache_key`).
+    PromptCacheKey,
+    /// Reasoning tokens count toward `max_output` rather than a separate budget.
+    OutputIncludesReasoning,
 }
 
 /// The kinds of structured output a model can produce.

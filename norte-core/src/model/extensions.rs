@@ -2,9 +2,9 @@
 
 use super::{
     BTreeMap, ContinuityFragment, ContinuityToken, Error, GenerationCapabilities, Message,
-    ModelRef, ModelRequest, ModelStream, ReplayDecision, Result, Value, VendorExtensionKey,
-    WireFamily,
+    ModelRef, ModelRequest, ModelStream, ReplayDecision, Result, Value,
 };
+use crate::id::VendorExtensionKey;
 
 /// Splices host-declared vendor request extras into a wire body (Section 12).
 ///
@@ -27,13 +27,10 @@ pub fn splice_vendor_extensions(
     body: &mut serde_json::Map<String, Value>,
 ) -> Result<()> {
     for (key, value) in extensions {
-        if key.family().map(WireFamily::as_str) != Some(family) {
+        if key.family().as_str() != family {
             continue;
         }
-        let Some(path) = key.path() else {
-            continue;
-        };
-        let segments: Vec<&str> = path.split('.').collect();
+        let segments: Vec<&str> = key.path().split('.').collect();
         insert_extension(model, key, &segments, value.clone(), body)?;
     }
     Ok(())

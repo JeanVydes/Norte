@@ -79,7 +79,9 @@ pub(crate) fn system_blocks(
                 });
             }
         }
-        if boundary_at(boundaries, position) {
+        if boundary_at(boundaries, position)
+            && blocks.last().is_some_and(|block| block.text.is_some())
+        {
             blocks.push(SystemContent {
                 text: None,
                 cache_point: Some(CachePoint::new(ttl.map(ToOwned::to_owned))),
@@ -100,6 +102,7 @@ pub(crate) fn build_messages(
     model: &ModelRef,
     continuity: &BedrockContinuity,
     calls: &CallIndex,
+    history: &[Message],
     messages: &[Message],
     boundaries: &Boundaries<'_>,
     quirks: &Quirks,
@@ -110,7 +113,9 @@ pub(crate) fn build_messages(
         let mark = mark.then_some(Mark {
             ttl: boundaries.ttl,
         });
-        push_message(model, continuity, calls, message, mark, quirks, &mut out)?;
+        push_message(
+            model, continuity, calls, history, message, mark, quirks, &mut out,
+        )?;
     }
     Ok(out)
 }
@@ -133,10 +138,15 @@ pub(crate) struct Mark<'a> {
     ttl: Option<&'a str>,
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire-message encoder passes explicit borrowed request context"
+)]
 fn push_message(
     model: &ModelRef,
     continuity: &BedrockContinuity,
     calls: &CallIndex,
+    history: &[Message],
     message: &Message,
     mark: Option<Mark<'_>>,
     quirks: &Quirks,
@@ -146,7 +156,7 @@ fn push_message(
     match message.role {
         Role::Assistant => {
             for part in &message.parts {
-                push_assistant_part(model, continuity, calls, part, &mut blocks)?;
+                push_assistant_part(model, continuity, calls, history, part, &mut blocks)?;
             }
         }
         // `Tool` is the result turn, written as user content; `System` and
@@ -230,12 +240,13 @@ fn push_assistant_part(
     model: &ModelRef,
     continuity: &BedrockContinuity,
     calls: &CallIndex,
+    history: &[Message],
     part: &Part,
     blocks: &mut Vec<ContentBlock>,
 ) -> Result<()> {
     match part {
         Part::Reasoning(reasoning) => {
-            if let Some(block) = replay(model, continuity, reasoning)? {
+            if let Some(block) = replay(model, continuity, history, reasoning)? {
                 blocks.push(block);
             }
         }

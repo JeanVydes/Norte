@@ -95,8 +95,8 @@ pub use files::{
     reported_digest,
 };
 pub use id::{
-    BlobId, CallId, CorrelationId, Digest, GenerationId, ModelId, ModelRef, NodeId, ProviderId,
-    ToolName, VendorExtensionKey, WireFamily,
+    BlobId, CacheKey, CallId, CorrelationId, Digest, GenerationId, MAX_CACHE_KEY_LEN, ModelId,
+    ModelRef, NodeId, ProviderId, ToolName, VendorExtensionKey, WireFamily,
 };
 pub use layer::{
     Continuation, Layer, LayerContext, LayerStack, ModelContinuation, ShortCircuitReason,
@@ -107,7 +107,7 @@ pub use media_adapter::MediaAdapter;
 pub use media_image::{ImageOutput, ImagePreprocessor};
 pub use model::{
     ContinuityAdapter, GenerationParams, MAX_TOP_LOGPROBS, Model, ModelRequest, ModelStream,
-    PARTIAL_TOOLS_KEY, SESSION_EXTENSION, StreamLimits, TURN_OPTIONS_KEY, ToolChoice, TurnOptions,
+    PARTIAL_TOOLS_KEY, StreamLimits, TURN_OPTIONS_KEY, ToolChoice, TurnOptions,
     splice_vendor_extensions,
 };
 pub use norte_macros::tool;

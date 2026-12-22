@@ -7,10 +7,12 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 
+mod cache_key;
 mod extension_key;
 #[macro_use]
 mod hex;
 
+pub use cache_key::*;
 pub use extension_key::*;
 use hex::{decode_hex, encode_hex};
 

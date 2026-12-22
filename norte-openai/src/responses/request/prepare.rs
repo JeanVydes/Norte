@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use norte_core::{
-    Error, ModelRef, ModelRequest, Result, VendorExtensionKey, WireFamily, splice_vendor_extensions,
+    Error, ModelRef, ModelRequest, Result, VendorExtensionKey, splice_vendor_extensions,
 };
 use norte_http::{Quirk, Quirks};
 use serde::Serialize;
@@ -54,16 +54,14 @@ pub(super) fn finish<'a>(
     let keys = request
         .extensions
         .iter()
-        .filter(|(k, _)| k.family().map(WireFamily::as_str) == Some(WIRE_RESPONSES));
+        .filter(|(k, _)| k.family().as_str() == WIRE_RESPONSES);
     let has_extras = keys.clone().next().is_some();
     if mode.continuation().is_some()
         && keys.clone().any(|(key, _)| {
-            key.path().is_some_and(|path| {
-                matches!(
-                    path.split('.').next(),
-                    Some("previous_response_id" | "conversation")
-                )
-            })
+            matches!(
+                key.path().split('.').next(),
+                Some("previous_response_id" | "conversation")
+            )
         })
     {
         return Err(Error::InvalidInput(
@@ -109,9 +107,7 @@ pub(super) fn finish<'a>(
 // Filter only host-defined extension roots. Ordinary fields come directly
 // from the typed ResponsesPrompt, never by editing a generation request.
 fn count_extension(key: &VendorExtensionKey, value: &Value) -> Result<bool> {
-    let Some(path) = key.path() else {
-        return Ok(false);
-    };
+    let path = key.path();
     let (root, suffix) = path
         .split_once('.')
         .map_or((path, None), |(root, rest)| (root, Some(rest)));

@@ -15,7 +15,7 @@ use serde_json::Value;
 /// The requests a recording model has seen, in call order.
 pub type Captured = Arc<Mutex<Vec<RequestRecord>>>;
 
-/// One recorded request: what was sent, when, and its digest.
+/// One recorded request: what was sent, when, and its structural & raw-byte digests.
 #[derive(Debug, Clone, Serialize)]
 pub struct RequestRecord {
     /// One-based position in the call order.
@@ -24,11 +24,14 @@ pub struct RequestRecord {
     pub at: Timestamp,
     /// The messages the request carried.
     pub messages: usize,
-    /// The size of the projection, in bytes.
+    /// The size of the serialized wire body, in bytes.
     pub bytes: usize,
-    /// The digest of the projection, for cache attribution.
+    /// The digest of the serialized wire bytes, for cache attribution.
     pub digest: String,
-    /// The exact body the adapter would `POST`.
+    /// Exact serialized JSON bytes emitted for the request body.
+    #[serde(skip)]
+    pub raw_bytes: Vec<u8>,
+    /// The parsed body the adapter would `POST`.
     pub body: Value,
 }
 
@@ -84,6 +87,7 @@ impl Model for RecordingOpenAi {
             tokio::time::sleep(self.pause).await;
         }
         let body = norte_http::GenerationWire::request_body(&self.inner, &request)?;
+        let raw_bytes = serde_json::to_vec(&body)?;
         {
             let mut captured = self
                 .captured
@@ -97,8 +101,9 @@ impl Model for RecordingOpenAi {
                     .get("messages")
                     .and_then(Value::as_array)
                     .map_or(0, Vec::len),
-                bytes: body.to_string().len(),
-                digest: Digest::of_json(&body).to_string(),
+                bytes: raw_bytes.len(),
+                digest: Digest::of(&raw_bytes).to_string(),
+                raw_bytes,
                 body,
             });
         }

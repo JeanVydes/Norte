@@ -120,6 +120,13 @@ impl GenerationCapabilitiesBuilder {
         self
     }
 
+    /// Sets the maximum input prompt length in tokens.
+    #[must_use]
+    pub fn max_input(mut self, tokens: u64) -> Self {
+        self.capabilities.max_input = Some(tokens);
+        self
+    }
+
     /// Sets the maximum output in tokens.
     #[must_use]
     pub fn max_output(mut self, tokens: u64) -> Self {
@@ -131,6 +138,13 @@ impl GenerationCapabilitiesBuilder {
     #[must_use]
     pub fn min_output(mut self, tokens: u64) -> Self {
         self.capabilities.min_output = Some(tokens);
+        self
+    }
+
+    /// Sets the maximum explicit prompt-cache breakpoints supported per request.
+    #[must_use]
+    pub fn max_cache_breakpoints(mut self, count: u8) -> Self {
+        self.capabilities.max_cache_breakpoints = Some(count);
         self
     }
 

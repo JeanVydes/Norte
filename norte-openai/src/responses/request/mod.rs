@@ -1,9 +1,8 @@
 use norte_core::{
-    Error, Message, ModelRef, ModelRequest, ReasoningRequest, Result, SESSION_EXTENSION,
-    ToolChoice, ToolKind, ToolSpec,
+    Error, Message, ModelRef, ModelRequest, ReasoningRequest, Result, ToolChoice, ToolKind,
+    ToolSpec,
 };
 use norte_http::{Quirk, Quirks};
-use serde_json::Value;
 
 use crate::continuity::OpenAiContinuity;
 
@@ -31,7 +30,7 @@ pub(super) fn prepare<'a>(
     mode: Mode<'a>,
 ) -> Result<Prepared<'a>> {
     request.params.validate()?;
-    let (instructions, conversation) = split_instructions(&request.messages);
+    let (instructions, conversation, instruction_count) = split_instructions(&request.messages);
     let options = mode.options();
     if let Some(reference) = options.continuation {
         reference.validate()?;
@@ -58,7 +57,13 @@ pub(super) fn prepare<'a>(
     } else {
         request.cache_boundaries.as_slice()
     };
-    let input = build_input(continuity, &calls, conversation, boundaries)?;
+    let input = build_input(
+        continuity,
+        &calls,
+        conversation,
+        instruction_count,
+        boundaries,
+    )?;
 
     let mut include: Vec<Include> = Vec::new();
     let reasoning = build_reasoning(reasoning_request);
@@ -96,10 +101,9 @@ pub(super) fn prepare<'a>(
             None
         } else {
             request
-                .extensions
-                .get(&SESSION_EXTENSION)
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
+                .cache_key
+                .as_ref()
+                .map(|key| key.as_str().to_owned())
         },
     };
     prepare::finish(
@@ -111,13 +115,13 @@ pub(super) fn prepare<'a>(
     )
 }
 
-fn split_instructions(messages: &[Message]) -> (Option<String>, &[Message]) {
+fn split_instructions(messages: &[Message]) -> (Option<String>, &[Message], usize) {
     let count = messages
         .iter()
         .take_while(|message| message.role.is_instruction())
         .count();
     if count == 0 {
-        return (None, messages);
+        return (None, messages, 0);
     }
     let (leading, rest) = messages.split_at(count.min(messages.len()));
     let joined: Vec<String> = leading
@@ -130,7 +134,7 @@ fn split_instructions(messages: &[Message]) -> (Option<String>, &[Message]) {
     } else {
         Some(joined.join("\n\n"))
     };
-    (instructions, rest)
+    (instructions, rest, count)
 }
 
 fn build_reasoning(request: ReasoningRequest) -> Option<Reasoning> {

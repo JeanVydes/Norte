@@ -10,7 +10,7 @@
 //! writes `{"additionalModelRequestFields": {"top_k": …}}`. Two extensions that
 //! would write the same leaf are a typed error, never a last-one-wins.
 
-use norte_core::{Error, ModelRef, ModelRequest, Result, WireFamily, splice_vendor_extensions};
+use norte_core::{Error, ModelRef, ModelRequest, Result, splice_vendor_extensions};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -34,19 +34,17 @@ pub(super) fn read(model: &ModelRef, request: &ModelRequest) -> Result<Fields> {
     for key in request
         .extensions
         .keys()
-        .filter(|key| key.family().map(WireFamily::as_str) == Some(WIRE_CONVERSE))
+        .filter(|key| key.family().as_str() == WIRE_CONVERSE)
     {
         match key.path() {
-            Some(CACHE_TTL) => continue,
-            Some(
-                "guardrailConfig"
-                | "performanceConfig"
-                | "requestMetadata"
-                | "serviceTier"
-                | "additionalModelResponseFieldPaths"
-                | "additionalModelRequestFields",
-            ) => {}
-            Some(path) if path.starts_with("additionalModelRequestFields.") => {}
+            CACHE_TTL => continue,
+            "guardrailConfig"
+            | "performanceConfig"
+            | "requestMetadata"
+            | "serviceTier"
+            | "additionalModelResponseFieldPaths"
+            | "additionalModelRequestFields" => {}
+            path if path.starts_with("additionalModelRequestFields.") => {}
             _ => {
                 return Err(Error::Capability {
                     model: model.clone(),

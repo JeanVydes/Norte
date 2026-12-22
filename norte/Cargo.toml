@@ -102,3 +102,7 @@ required-features = ["mistral","systemone","gemini","openai","testing"]
 [[test]]
 name = "stream_contract"
 required-features = ["anthropic", "openai", "testing"]
+
+[[test]]
+name = "wire_prefix_matrix"
+required-features = ["anthropic", "bedrock", "gemini", "openai"]

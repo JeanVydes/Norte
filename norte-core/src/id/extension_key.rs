@@ -2,21 +2,14 @@
 
 use super::*;
 
-/// A typed key for a model request extension.
-///
-/// `Session` is Norte's internal cache identity. `Vendor` carries a
-/// provider-specific request field scoped to one wire family.
+/// A typed key for a provider-specific model request extension, encoded as
+/// `family:path` in configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum VendorExtensionKey {
-    /// Internal session identity used by adapters for stable prompt caching.
-    Session,
-    /// A provider request field, encoded as `family:path` in configuration.
-    Vendor {
-        /// Wire family this extension applies to.
-        family: WireFamily,
-        /// Dotted request-body path.
-        path: String,
-    },
+pub struct VendorExtensionKey {
+    /// Wire family this extension applies to.
+    family: WireFamily,
+    /// Dotted request-body path.
+    path: String,
 }
 
 impl VendorExtensionKey {
@@ -33,34 +26,25 @@ impl VendorExtensionKey {
                 "vendor extension path must have non-empty segments: {path}"
             )));
         }
-        Ok(Self::Vendor { family, path })
+        Ok(Self { family, path })
     }
 
     /// The wire family this field applies to.
     #[must_use]
-    pub fn family(&self) -> Option<&WireFamily> {
-        match self {
-            Self::Session => None,
-            Self::Vendor { family, .. } => Some(family),
-        }
+    pub fn family(&self) -> &WireFamily {
+        &self.family
     }
 
     /// The dotted field path inside the provider request.
     #[must_use]
-    pub fn path(&self) -> Option<&str> {
-        match self {
-            Self::Session => None,
-            Self::Vendor { path, .. } => Some(path),
-        }
+    pub fn path(&self) -> &str {
+        &self.path
     }
 }
 
 impl Display for VendorExtensionKey {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Session => f.write_str("session"),
-            Self::Vendor { family, path } => write!(f, "{family}:{path}"),
-        }
+        write!(f, "{}:{}", self.family, self.path)
     }
 }
 
@@ -68,9 +52,6 @@ impl FromStr for VendorExtensionKey {
     type Err = Error;
 
     fn from_str(value: &str) -> Result<Self> {
-        if value == "session" {
-            return Ok(Self::Session);
-        }
         let (family, path) = value.split_once(':').ok_or_else(|| {
             Error::InvalidInput("vendor extension key needs family:path".to_owned())
         })?;

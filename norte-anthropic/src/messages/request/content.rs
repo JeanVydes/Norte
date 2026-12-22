@@ -12,12 +12,16 @@ pub(super) fn system_blocks(messages: &[Message], boundaries: &[u32], ttl: Cache
     messages
         .iter()
         .enumerate()
-        .map(|(position, message)| {
-            Block::Text(TextBlock {
+        .filter_map(|(position, message)| {
+            let text = message.text();
+            if text.is_empty() {
+                return None;
+            }
+            Some(Block::Text(TextBlock {
                 kind: TextKind::Text,
-                text: message.text(),
+                text,
                 cache_control: boundary_at(boundaries, position).then(|| cache_control(ttl)),
-            })
+            }))
         })
         .collect()
 }

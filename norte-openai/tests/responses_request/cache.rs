@@ -1,31 +1,26 @@
 use super::shared::*;
 use norte_core::{
-    ExtensionPart, Message, ModelRequest, Part, Role, SESSION_EXTENSION, ToolKind, ToolName,
-    ToolSpec,
+    CacheKey, ExtensionPart, Message, ModelRequest, Part, Role, ToolKind, ToolName, ToolSpec,
 };
 use norte_http::{Quirk, Quirks};
 
 #[test]
-fn session_becomes_the_prompt_cache_key() {
-    let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
-    request
-        .extensions
-        .insert(SESSION_EXTENSION, serde_json::json!("ses_1"));
+fn cache_key_becomes_the_prompt_cache_key() {
+    let request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")])
+        .with_cache_key(CacheKey::new("conv_1").expect("cache key"));
     let body = build(
         &model().expect("model"),
         &continuity().expect("continuity"),
         &request,
     )
     .expect("build");
-    assert_eq!(body["prompt_cache_key"], "ses_1");
+    assert_eq!(body["prompt_cache_key"], "conv_1");
 }
 
 #[test]
 fn no_prompt_cache_key_quirk_omits_the_key() {
-    let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
-    request
-        .extensions
-        .insert(SESSION_EXTENSION, serde_json::json!("ses_1"));
+    let request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")])
+        .with_cache_key(CacheKey::new("conv_1").expect("cache key"));
     let quirks: Quirks = [Quirk::NoPromptCacheKey].into_iter().collect();
     let body = quirked(&quirks, &request).expect("build");
     assert!(body.get("prompt_cache_key").is_none());

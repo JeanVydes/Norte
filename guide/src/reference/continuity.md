@@ -14,7 +14,7 @@ to send and decides which returned state to retain.
 | Provider conversation ID | A remote conversation resource whose items may persist across responses. | Provider; the host is responsible for continuation and authorized cleanup. |
 | `ContinuityToken` | A Norte typed container for wire-owned state that must be replayed or merged with later events. It is scoped to its wire and model. | The adapter interprets it; the host decides whether to persist or replay it. |
 | `SessionId` | A host-supplied correlation identity attached to layer and tool-call context. It is not a provider response or conversation ID. | Host; Norte does not persist the session. OpenTelemetry records it as `gen_ai.conversation.id` only when `OtelConfig::with_session_id(true)` is enabled. |
-| `SESSION_EXTENSION` | A reserved model-request extension whose string value OpenAI Chat and Responses may send as `prompt_cache_key`. It is not continuity state or a provider conversation ID. | Host populates the extension explicitly; the adapter interprets the cache-key behavior. It is not automatically derived from `SessionId`. |
+| `ModelRequest::cache_key` | An optional validated [`CacheKey`] on [`ModelRequest`] that OpenAI Chat and Responses send as `prompt_cache_key` unless `Quirk::NoPromptCacheKey` is set. It is not continuity state or a provider conversation ID. | Host populates `cache_key` explicitly; the adapter interprets the cache-key behavior. |
 | Reasoning signature or opaque block | Native state with provider-specific replay rules. Equal-looking values from different wires are not interchangeable. | The wire that produced it. |
 
 The neutral response metadata exposes provider response and conversation IDs
@@ -70,7 +70,7 @@ still unanswered, replaying without its required native state may be rejected
 by the provider.
 
 Prompt caching is also distinct from remote conversation history. OpenAI Chat
-and Responses may derive a cache key from the `SESSION_EXTENSION` value. The
+and Responses may send `ModelRequest::cache_key` as `prompt_cache_key`. The
 cache itself remains a provider behavior. Cache hits, cache writes and usage
 counters appear only when the provider reports them. The host still chooses
 what history or prefix to send, and should not infer that a response ID,

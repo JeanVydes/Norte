@@ -282,5 +282,7 @@ impl From<String> for Message {
     }
 }
 
+mod continuity;
+
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use norte_types::GenerationSupport;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::{
     CacheMechanism, Feature, GenerationCapabilitiesBuilder, ModalityCapabilities, Reasoning,
@@ -12,6 +12,7 @@ use super::{
 use crate::error::{Error, Result};
 
 mod checks;
+mod deserialize;
 
 /// What a model can do. The host fills this in from whatever source it trusts
 /// (a JSON file, an endpoint, provider docs); the engine only asks.
@@ -39,63 +40,20 @@ pub struct GenerationCapabilities {
     /// The context window in tokens, where known.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub(super) max_context: Option<u64>,
+    /// The maximum input prompt tokens, when distinct from `max_context`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub(super) max_input: Option<u64>,
     /// The largest answer in tokens, where known.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub(super) max_output: Option<u64>,
     /// The smallest explicit output allowance the service accepts, where known.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub(super) min_output: Option<u64>,
-}
-
-impl<'de> Deserialize<'de> for GenerationCapabilities {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Descriptor {
-            #[serde(default)]
-            modalities: ModalityCapabilities,
-            #[serde(default)]
-            generation: GenerationSupport,
-            #[serde(default)]
-            reasoning: Reasoning,
-            #[serde(default)]
-            tool_kinds: BTreeSet<ToolKind>,
-            #[serde(default)]
-            features: BTreeSet<Feature>,
-            #[serde(default)]
-            streaming: Option<StreamingGranularity>,
-            #[serde(default)]
-            structured_output: BTreeSet<StructuredOutputMode>,
-            #[serde(default)]
-            cache: BTreeSet<CacheMechanism>,
-            #[serde(default)]
-            max_context: Option<u64>,
-            #[serde(default)]
-            max_output: Option<u64>,
-            #[serde(default)]
-            min_output: Option<u64>,
-        }
-
-        let value = Descriptor::deserialize(deserializer)?;
-        let capabilities = Self {
-            modalities: value.modalities,
-            generation: value.generation,
-            reasoning: value.reasoning,
-            tool_kinds: value.tool_kinds,
-            features: value.features,
-            streaming: value.streaming,
-            structured_output: value.structured_output,
-            cache: value.cache,
-            max_context: value.max_context,
-            max_output: value.max_output,
-            min_output: value.min_output,
-        };
-        capabilities.validate().map_err(serde::de::Error::custom)?;
-        Ok(capabilities)
-    }
+    /// Maximum explicit prompt-cache breakpoints supported per request, where known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub(super) max_cache_breakpoints: Option<u8>,
 }
 
 impl GenerationCapabilities {
@@ -162,6 +120,12 @@ impl GenerationCapabilities {
         self.max_context
     }
 
+    /// Maximum input prompt length, in tokens, when distinct from `max_context`.
+    #[must_use]
+    pub const fn max_input(&self) -> Option<u64> {
+        self.max_input
+    }
+
     /// Maximum output length, in tokens, when known.
     #[must_use]
     pub const fn max_output(&self) -> Option<u64> {
@@ -172,6 +136,26 @@ impl GenerationCapabilities {
     #[must_use]
     pub const fn min_output(&self) -> Option<u64> {
         self.min_output
+    }
+
+    /// Maximum explicit prompt-cache breakpoints supported per request, where known.
+    #[must_use]
+    pub const fn max_cache_breakpoints(&self) -> Option<u8> {
+        self.max_cache_breakpoints
+    }
+
+    /// Returns a copy with `mechanism` removed from declared cache support.
+    #[must_use]
+    pub fn without_cache_mechanism(mut self, mechanism: CacheMechanism) -> Self {
+        self.cache.remove(&mechanism);
+        self
+    }
+
+    /// Returns a copy with `feature` removed from declared feature support.
+    #[must_use]
+    pub fn without_feature(mut self, feature: Feature) -> Self {
+        self.features.remove(&feature);
+        self
     }
 
     /// Whether an explicit output allowance satisfies the known minimum.
@@ -200,6 +184,18 @@ impl GenerationCapabilities {
                 "max_context must be greater than zero".into(),
             ));
         }
+        if self.max_input == Some(0) {
+            return Err(Error::InvalidInput(
+                "max_input must be greater than zero".into(),
+            ));
+        }
+        if let (Some(input), Some(context)) = (self.max_input, self.max_context) {
+            if input > context {
+                return Err(Error::InvalidInput(
+                    "max_input must not exceed max_context".into(),
+                ));
+            }
+        }
         if self.max_output == Some(0) {
             return Err(Error::InvalidInput(
                 "max_output must be greater than zero".into(),
@@ -208,6 +204,11 @@ impl GenerationCapabilities {
         if self.min_output == Some(0) {
             return Err(Error::InvalidInput(
                 "min_output must be greater than zero".into(),
+            ));
+        }
+        if self.max_cache_breakpoints == Some(0) {
+            return Err(Error::InvalidInput(
+                "max_cache_breakpoints must be greater than zero".into(),
             ));
         }
         if let (Some(minimum), Some(maximum)) = (self.min_output, self.max_output) {

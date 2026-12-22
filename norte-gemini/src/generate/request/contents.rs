@@ -142,21 +142,19 @@ pub(super) fn call_names(continuity: &GeminiContinuity, messages: &[Message]) ->
             let Part::ToolCall(call) = part else {
                 continue;
             };
-            let Some(token) = &call.continuity else {
-                continue;
-            };
-            let Ok(value) = continuity.decode(token) else {
-                continue;
-            };
-            let name = opt_str(&value, "name")
-                .map(ToOwned::to_owned)
-                .or_else(|| {
-                    value
-                        .get("functionCall")
-                        .and_then(|call| opt_str(call, "name"))
-                        .map(ToOwned::to_owned)
-                })
-                .unwrap_or_else(|| call.name.as_str().to_owned());
+            let decoded_name = call
+                .continuity
+                .as_ref()
+                .and_then(|token| continuity.decode(token).ok())
+                .and_then(|value| {
+                    opt_str(&value, "name").map(ToOwned::to_owned).or_else(|| {
+                        value
+                            .get("functionCall")
+                            .and_then(|fc| opt_str(fc, "name"))
+                            .map(ToOwned::to_owned)
+                    })
+                });
+            let name = decoded_name.unwrap_or_else(|| call.name.as_str().to_owned());
             names.insert(call.call_id, name);
         }
     }

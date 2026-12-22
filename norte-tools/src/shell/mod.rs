@@ -53,9 +53,11 @@ mod output;
 mod pty;
 mod pty_control;
 mod pty_io;
+mod pty_session;
 mod pty_types;
 mod renderer;
 mod terminal;
+mod terminal_ring;
 mod types;
 
 pub use handle::{ShellHandle, ShellSnapshot, ShellSnapshotReader, ShellStart};

@@ -174,6 +174,10 @@ pub enum TerminalView {
 #[serde(tag = "view", rename_all = "snake_case")]
 pub enum ShellProjection {
     /// Redacted raw byte slice from the canonical output stream.
+    ///
+    /// Note: JSON serialization expands each byte up to 4 bytes (`255,`), so
+    /// reads cap returned byte count at `max_bytes / 4` (minimum 1 when
+    /// `max_bytes > 0`) to keep serialized payloads bounded.
     Raw {
         /// Bytes returned starting at the requested cursor (or `base` on gap).
         bytes: Vec<u8>,
@@ -183,6 +187,9 @@ pub enum ShellProjection {
         gap: bool,
         /// Whether the output stream reached EOF.
         eof: bool,
+        /// Whether the reader was aborted/interrupted before clean EOF.
+        #[serde(default)]
+        interrupted: bool,
     },
     /// Lossy UTF-8 text slice from the canonical output stream.
     Text {
@@ -194,10 +201,13 @@ pub enum ShellProjection {
         gap: bool,
         /// Whether the output stream reached EOF.
         eof: bool,
+        /// Whether the reader was aborted/interrupted before clean EOF.
+        #[serde(default)]
+        interrupted: bool,
     },
     /// Interpreted virtual terminal screen grid state.
     Screen {
-        /// Plain-text rendering of the visible terminal grid.
+        /// Plain-text rendering of the visible terminal grid (capped to `max_bytes`).
         contents: String,
         /// Visible row count.
         rows: u16,
@@ -209,12 +219,18 @@ pub enum ShellProjection {
         cursor_col: u16,
         /// Whether the alternate screen buffer is active.
         alternate_screen: bool,
+        /// Whether `contents` was truncated to fit `max_bytes`.
+        #[serde(default)]
+        truncated: bool,
         /// Current total stream cursor.
         next_cursor: u64,
         /// Whether bytes before the requested cursor had already been evicted.
         gap: bool,
         /// Whether the output stream reached EOF.
         eof: bool,
+        /// Whether the reader was aborted/interrupted before clean EOF.
+        #[serde(default)]
+        interrupted: bool,
     },
 }
 

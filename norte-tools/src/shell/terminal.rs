@@ -1,6 +1,5 @@
 //! Canonical bounded cursor ring buffer and virtual `vt100` screen state.
 
-use std::collections::VecDeque;
 use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,74 +10,18 @@ use tokio::sync::Notify;
 
 use super::pty_types::{PtySize, ShellProjection, TerminalView};
 use super::redact::lossy;
+use super::terminal_ring::{CursorRing, FrozenScreen};
 
-/// Bounded byte buffer tracking absolute byte offsets for gap-detecting reads.
-struct CursorRing {
-    bytes: VecDeque<u8>,
-    cap: usize,
-    base_offset: u64,
-    total_bytes: u64,
-}
-
-impl CursorRing {
-    fn new(cap: usize) -> Self {
-        Self {
-            bytes: VecDeque::new(),
-            cap,
-            base_offset: 0,
-            total_bytes: 0,
-        }
-    }
-
-    fn push(&mut self, chunk: &[u8]) {
-        if self.cap == 0 {
-            self.total_bytes = self.total_bytes.saturating_add(chunk.len() as u64);
-            self.base_offset = self.total_bytes;
-            return;
-        }
-        let overflow = self
-            .bytes
-            .len()
-            .saturating_add(chunk.len())
-            .saturating_sub(self.cap);
-        if overflow > 0 {
-            let drop_from_ring = overflow.min(self.bytes.len());
-            self.bytes.drain(..drop_from_ring);
-            self.base_offset = self.base_offset.saturating_add(drop_from_ring as u64);
-        }
-        if chunk.len() >= self.cap {
-            let skip = chunk.len().saturating_sub(self.cap);
-            self.bytes.clear();
-            if let Some(kept) = chunk.get(skip..) {
-                self.bytes.extend(kept.iter().copied());
-            }
-            self.total_bytes = self.total_bytes.saturating_add(chunk.len() as u64);
-            self.base_offset = self.total_bytes.saturating_sub(self.bytes.len() as u64);
-            return;
-        }
-        self.bytes.extend(chunk.iter().copied());
-        self.total_bytes = self.total_bytes.saturating_add(chunk.len() as u64);
-    }
-
-    fn read_from(&self, cursor: u64, max_bytes: usize) -> (Vec<u8>, u64, bool) {
-        let gap = cursor < self.base_offset;
-        let start_abs = if gap { self.base_offset } else { cursor };
-        if start_abs >= self.total_bytes || max_bytes == 0 {
-            return (Vec::new(), self.total_bytes, gap);
-        }
-        let rel = usize::try_from(start_abs.saturating_sub(self.base_offset)).unwrap_or(usize::MAX);
-        let available = self.bytes.len().saturating_sub(rel);
-        let take = available.min(max_bytes);
-        let data: Vec<u8> = self.bytes.iter().skip(rel).take(take).copied().collect();
-        let next = start_abs.saturating_add(data.len() as u64);
-        (data, next, gap)
-    }
-}
+/// Conservative per-cell memory estimate covering `vt100` attributes and storage.
+const CELL_BYTES_ESTIMATE: usize = 16;
 
 struct TerminalInner {
     ring: CursorRing,
     parser: Option<vt100::Parser>,
+    frozen: Option<FrozenScreen>,
+    max_scrollback: usize,
     eof: bool,
+    interrupted: bool,
 }
 
 /// Shared canonical state updated strictly from the redacted output stream.
@@ -94,16 +37,22 @@ impl TerminalState {
         max_read_chunk: usize,
         pty_screen: Option<(PtySize, usize)>,
     ) -> Arc<Self> {
-        let parser = pty_screen.map(|(size, scrollback)| {
-            let rows = NonZeroU16::new(size.rows.max(1)).unwrap_or(NonZeroU16::MIN);
-            let cols = NonZeroU16::new(size.cols.max(1)).unwrap_or(NonZeroU16::MIN);
-            vt100::Parser::new(rows, cols, scrollback)
-        });
+        let (parser, max_scrollback) = match pty_screen {
+            Some((size, scrollback)) => {
+                let rows = NonZeroU16::new(size.rows.max(1)).unwrap_or(NonZeroU16::MIN);
+                let cols = NonZeroU16::new(size.cols.max(1)).unwrap_or(NonZeroU16::MIN);
+                (Some(vt100::Parser::new(rows, cols, scrollback)), scrollback)
+            }
+            None => (None, 0),
+        };
         Arc::new(Self {
             inner: Mutex::new(TerminalInner {
                 ring: CursorRing::new(cap),
                 parser,
+                frozen: None,
+                max_scrollback,
                 eof: false,
+                interrupted: false,
             }),
             updated: Notify::new(),
             max_read_chunk,
@@ -133,19 +82,38 @@ impl TerminalState {
         }
     }
 
-    pub(super) fn mark_eof(&self) {
-        lock_or_recover(&self.inner).eof = true;
+    /// Marks the stream closed (distinguishing clean EOF from abort/drop).
+    pub(super) fn mark_eof(&self, interrupted: bool) {
+        {
+            let mut inner = lock_or_recover(&self.inner);
+            if !inner.eof {
+                inner.eof = true;
+                inner.interrupted = interrupted;
+            }
+        }
         self.updated.notify_waiters();
+    }
+
+    /// Releases `vt100` scrollback memory on process exit while keeping the
+    /// last visible screen snapshot readable (`C8.1-R03`).
+    pub(super) fn freeze(&self) {
+        let mut inner = lock_or_recover(&self.inner);
+        if let Some(parser) = inner.parser.take() {
+            inner.frozen = Some(FrozenScreen::from_parser(&parser));
+        }
     }
 
     pub(super) fn retained_bytes(&self) -> usize {
         let inner = lock_or_recover(&self.inner);
-        let screen_bytes = inner.parser.as_ref().map_or(0, |parser| {
+        let screen_bytes = if let Some(parser) = inner.parser.as_ref() {
             let (rows, cols) = parser.screen().size();
             usize::from(rows.get())
+                .saturating_add(inner.max_scrollback)
                 .saturating_mul(usize::from(cols.get()))
-                .saturating_mul(4)
-        });
+                .saturating_mul(CELL_BYTES_ESTIMATE)
+        } else {
+            inner.frozen.as_ref().map_or(0, |f| f.contents.len())
+        };
         inner.ring.bytes.len().saturating_add(screen_bytes)
     }
 
@@ -163,15 +131,18 @@ impl TerminalState {
             .unwrap_or(self.max_read_chunk)
             .min(self.max_read_chunk);
         let inner = lock_or_recover(&self.inner);
-        let eof = inner.eof;
+        let (eof, interrupted) = (inner.eof, inner.interrupted);
         match view {
             TerminalView::Raw => {
-                let (bytes, next_cursor, gap) = inner.ring.read_from(cursor, limit);
+                // Account for JSON array expansion (`255,` = 4 bytes/raw byte).
+                let raw_limit = if limit == 0 { 0 } else { (limit / 4).max(1) };
+                let (bytes, next_cursor, gap) = inner.ring.read_from(cursor, raw_limit);
                 ShellProjection::Raw {
                     bytes,
                     next_cursor,
                     gap,
                     eof,
+                    interrupted,
                 }
             }
             TerminalView::Text => {
@@ -181,33 +152,30 @@ impl TerminalState {
                     next_cursor,
                     gap,
                     eof,
+                    interrupted,
                 }
             }
             TerminalView::Screen => {
                 let gap = cursor < inner.ring.base_offset;
                 let next_cursor = inner.ring.total_bytes;
                 if let Some(parser) = inner.parser.as_ref() {
-                    let screen = parser.screen();
-                    let (rows, cols) = screen.size();
-                    let (cursor_row, cursor_col) = screen.cursor_position();
-                    ShellProjection::Screen {
-                        contents: screen.contents(),
-                        rows: rows.get(),
-                        cols: cols.get(),
-                        cursor_row,
-                        cursor_col,
-                        alternate_screen: screen.alternate_screen(),
+                    FrozenScreen::from_parser(parser).to_projection(
+                        limit,
                         next_cursor,
                         gap,
                         eof,
-                    }
+                        interrupted,
+                    )
+                } else if let Some(frozen) = inner.frozen.as_ref() {
+                    frozen.to_projection(limit, next_cursor, gap, eof, interrupted)
                 } else {
-                    let (bytes, _, _) = inner.ring.read_from(cursor, limit);
+                    let (bytes, next, _) = inner.ring.read_from(cursor, limit);
                     ShellProjection::Text {
                         text: lossy(&bytes),
-                        next_cursor,
+                        next_cursor: next,
                         gap,
                         eof,
+                        interrupted,
                     }
                 }
             }
@@ -254,7 +222,18 @@ impl TerminalReader {
         Self(state)
     }
 
-    /// Returns an approximate byte footprint for retained ring and screen state.
+    /// Marks EOF on the underlying terminal state (clean or interrupted).
+    pub(super) fn mark_eof(&self, interrupted: bool) {
+        self.0.mark_eof(interrupted);
+    }
+
+    /// Freezes the visible screen and drops `vt100` scrollback memory.
+    pub(super) fn freeze(&self) {
+        self.0.freeze();
+    }
+
+    /// Returns a conservative byte footprint for retained ring and screen state
+    /// (includes configured scrollback while running; exact snapshot once finished).
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
         self.0.retained_bytes()

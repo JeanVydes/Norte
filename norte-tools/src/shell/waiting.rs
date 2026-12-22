@@ -133,6 +133,7 @@ pub(super) async fn wait_owned(
     deadline: Option<Duration>,
     grace: Duration,
     cancellation: &super::Cancellation,
+    pty_session: Option<u32>,
 ) -> Waited {
     let bounded = async move {
         match deadline {
@@ -142,8 +143,18 @@ pub(super) async fn wait_owned(
     };
     let (status, how) = tokio::select! {
         status = child.wait() => (status, Wait::Exited),
-        () = bounded => (terminator.terminate(child, grace).await, Wait::TimedOut),
-        () = cancellation.cancelled() => (terminator.terminate(child, grace).await, Wait::Cancelled),
+        () = bounded => {
+            if let Some(sid) = pty_session {
+                super::pty_session::kill_session_members(sid);
+            }
+            (terminator.terminate(child, grace).await, Wait::TimedOut)
+        }
+        () = cancellation.cancelled() => {
+            if let Some(sid) = pty_session {
+                super::pty_session::kill_session_members(sid);
+            }
+            (terminator.terminate(child, grace).await, Wait::Cancelled)
+        }
     };
     Waited { status, how }
 }

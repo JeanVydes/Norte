@@ -121,6 +121,10 @@ impl PtyController {
 
 /// Public cloneable control handle for interacting with a running PTY while
 /// another task owns [`super::ShellHandle::wait`].
+///
+/// Operations return `Ok(())` once **accepted into the bounded ordered PTY
+/// queue**; they do not guarantee the OS write or resize completed if the
+/// process exits or closes before the writer task drains the command.
 #[derive(Clone)]
 pub struct TerminalControl(PtyController);
 

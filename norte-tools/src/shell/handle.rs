@@ -28,6 +28,7 @@ use super::{
 pub struct ShellHandle {
     pub(super) child: Option<Child>,
     pub(super) pid: Option<u32>,
+    pub(super) pty_session: Option<u32>,
     pub(super) terminator: Option<Box<dyn Terminator>>,
     pub(super) stdin_task: Option<JoinHandle<()>>,
     pub(super) streams: Option<Streams>,
@@ -221,6 +222,12 @@ impl ShellHandle {
             }
         };
         // Process group cleanup, reader draining, and disarm have completed.
+        if let Some(terminal) = self.terminal.as_ref() {
+            if !drained.complete {
+                terminal.mark_eof(true);
+            }
+            terminal.freeze();
+        }
         self.child = None;
         self.terminator = None;
         self.stdin_task = None;
@@ -247,6 +254,7 @@ impl ShellHandle {
             remaining,
             self.limits.grace,
             &self.cancellation,
+            self.pty_session,
         )
         .await
     }
@@ -266,8 +274,15 @@ impl ShellHandle {
 
 impl Drop for ShellHandle {
     fn drop(&mut self) {
+        if let Some(terminal) = self.terminal.as_ref() {
+            terminal.mark_eof(true);
+            terminal.freeze();
+        }
         if let Some(pty) = self.pty.take() {
             pty.close();
+        }
+        if let Some(sid) = self.pty_session {
+            super::pty_session::kill_session_members(sid);
         }
         if let Some(mut child) = self.child.take() {
             kill_group(self.pid, Signal::Kill, &mut child);

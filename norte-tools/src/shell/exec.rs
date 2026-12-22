@@ -87,6 +87,7 @@ impl ShellTool {
         Ok(ShellStart::Started(ShellHandle {
             child: Some(spawned.child),
             pid: spawned.pid,
+            pty_session: None,
             terminator: Some(spawned.terminator),
             stdin_task,
             streams: Some(streams),

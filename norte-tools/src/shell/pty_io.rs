@@ -17,6 +17,26 @@ use super::terminal::TerminalState;
 
 const READ_BUFFER: usize = 8192;
 
+/// Guarantees `TerminalState` always reaches EOF even if the reader task is
+/// aborted on drain timeout, handle drop, or dropped `wait()` future.
+struct EofGuard(Option<Arc<TerminalState>>);
+
+impl EofGuard {
+    fn finish_normal(mut self) {
+        if let Some(terminal) = self.0.take() {
+            terminal.mark_eof(false);
+        }
+    }
+}
+
+impl Drop for EofGuard {
+    fn drop(&mut self) {
+        if let Some(terminal) = self.0.take() {
+            terminal.mark_eof(true);
+        }
+    }
+}
+
 pub(super) fn spawn_writer(
     mut writer: pty_process::OwnedWritePty,
     mut rx: mpsc::Receiver<WriterCommand>,
@@ -52,11 +72,15 @@ pub(super) fn spawn_writer(
                     let _ = writer.flush().await;
                 }
                 WriterCommand::Resize(size) => {
-                    if writer
-                        .resize(pty_process::Size::new(size.rows, size.cols))
-                        .is_ok()
-                    {
-                        terminal.set_size(size);
+                    match writer.resize(pty_process::Size::new(size.rows, size.cols)) {
+                        Ok(()) => terminal.set_size(size),
+                        Err(pty_process::Error::Io(err))
+                            if err.raw_os_error() == Some(nix::errno::Errno::EIO as i32)
+                                || err.kind() == std::io::ErrorKind::BrokenPipe =>
+                        {
+                            break;
+                        }
+                        Err(_) => {}
                     }
                 }
             }
@@ -73,9 +97,11 @@ pub(super) fn spawn_reader(
     terminal: Arc<TerminalState>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        let eof_guard = EofGuard(Some(Arc::clone(&terminal)));
         let mut redactor = Redactor::new(secrets);
         let mut buffer = vec![0u8; READ_BUFFER];
         let mut sent = 0usize;
+        let mut io_failed = false;
         loop {
             match reader.read(&mut buffer).await {
                 Ok(0) => break,
@@ -93,13 +119,18 @@ pub(super) fn spawn_reader(
                 Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => break,
                 Err(error) => {
                     lock_or_recover(&capture).error = Some(error.to_string());
+                    io_failed = true;
                     break;
                 }
             }
         }
         let rest = redactor.finish();
         emit_pty(&context, &capture, &terminal, cap, &rest, &mut sent);
-        terminal.mark_eof();
+        if io_failed {
+            drop(eof_guard);
+        } else {
+            eof_guard.finish_normal();
+        }
         lock_or_recover(&capture).finished = true;
         context.emit(ToolProgress {
             stream: ToolStream::Stdout,

@@ -64,25 +64,45 @@ impl Streams {
         child: &mut tokio::process::Child,
         terminator: &mut Box<dyn Terminator>,
     ) -> Drained {
-        let stdout_task = &mut self.stdout_task;
-        let stderr_task = &mut self.stderr_task;
-        let complete = with_timeout(deadline, async {
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
-        })
-        .await
-        .is_ok();
+        let mut out_done = false;
+        let mut err_done = false;
+        let complete = {
+            let stdout_task = &mut self.stdout_task;
+            let stderr_task = &mut self.stderr_task;
+            with_timeout(deadline, async {
+                tokio::join!(
+                    async {
+                        let _ = stdout_task.await;
+                        out_done = true;
+                    },
+                    async {
+                        let _ = stderr_task.await;
+                        err_done = true;
+                    },
+                );
+            })
+            .await
+            .is_ok()
+        };
 
         if !complete {
             kill_group(pid, Signal::Kill, child);
-            self.stdout_task.abort();
-            self.stderr_task.abort();
+            if !out_done {
+                self.stdout_task.abort();
+            }
+            if !err_done {
+                self.stderr_task.abort();
+            }
             let join_bound = deadline.min(Duration::from_millis(200));
             let stdout_task = &mut self.stdout_task;
             let stderr_task = &mut self.stderr_task;
             let _ = with_timeout(join_bound, async {
-                let _ = stdout_task.await;
-                let _ = stderr_task.await;
+                if !out_done {
+                    let _ = stdout_task.await;
+                }
+                if !err_done {
+                    let _ = stderr_task.await;
+                }
             })
             .await;
             close_abandoned(context, merge, &self.stdout, &self.stderr);

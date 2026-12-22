@@ -4,7 +4,22 @@ use std::sync::{Arc, Mutex};
 
 use norte_core::sync::lock_or_recover;
 
-use super::{Captured, Clock, Decode, Decoded, SharedCapture, ShellLimits, ShellRequest, decode};
+use super::{
+    Captured, Clock, Decode, Decoded, SharedCapture, ShellHandle, ShellLimits, ShellOutput,
+    ShellRequest, decode,
+};
+
+/// Result of attempting to start a shell process via [`super::ShellTool::start`].
+#[allow(
+    clippy::large_enum_variant,
+    reason = "start returns either the owned handle or the complete failed ShellOutput without extra boxing"
+)]
+pub enum ShellStart {
+    /// The process and its supervised helper tasks started and belong to this handle.
+    Started(ShellHandle),
+    /// The process could not start (cancelled before spawn, bad stdin, disabled, or spawn error).
+    Failed(ShellOutput),
+}
 
 pub(super) type SnapshotSources = (
     Arc<Mutex<Captured>>,

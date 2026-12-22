@@ -1,8 +1,7 @@
 //! The request, the result and the limits a shell call is expressed with.
 
-use super::{
-    BTreeMap, BlobId, Deserialize, Digest, Duration, JsonSchema, PathBuf, Serialize, Timestamp,
-};
+use super::pty_types::{PtyOptions, ShellMode};
+use super::{BTreeMap, BlobId, Deserialize, Duration, JsonSchema, PathBuf, Serialize};
 
 /// The shell [`ShellRequest::shell`] runs with unless it names another one.
 pub const DEFAULT_SHELL: &str = "sh";
@@ -59,7 +58,7 @@ pub struct ShellRequest {
     ///
     /// Supported by hosts that call [`crate::ShellTool::start`] and retain the
     /// returned [`crate::ShellHandle`]. Direct [`norte_core::FnExecutor`] calls
-    /// return [`ShellCode::InvalidInput`] instead of spawning an unowned task.
+    /// return [`super::ShellCode::InvalidInput`] instead of spawning an unowned task.
     #[serde(default)]
     #[schemars(
         description = "Answer as soon as the process starts, instead of waiting for it to end. The host retains ownership of the running process and reports its outcome later."
@@ -94,6 +93,12 @@ pub struct ShellRequest {
     /// The last N lines of the output to include in the structured summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_lines: Option<usize>,
+    /// Process I/O backend (`pipes` by default, or `pty` when opted in).
+    #[serde(default)]
+    pub mode: ShellMode,
+    /// Optional PTY configuration (initial size and `TERM`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pty: Option<PtyOptions>,
 }
 
 impl ShellRequest {
@@ -113,7 +118,17 @@ impl ShellRequest {
             merge_stderr: false,
             summary_patterns: Vec::new(),
             summary_lines: None,
+            mode: ShellMode::Pipes,
+            pty: None,
         }
+    }
+
+    /// Requests interactive PTY mode with optional initial size and `TERM`.
+    #[must_use]
+    pub fn with_pty(mut self, options: PtyOptions) -> Self {
+        self.mode = ShellMode::Pty;
+        self.pty = Some(options);
+        self
     }
 
     /// Runs the script through another shell.
@@ -194,105 +209,5 @@ impl ShellRequest {
     pub fn with_summary_pattern(mut self, pattern: impl Into<String>) -> Self {
         self.summary_patterns.push(pattern.into());
         self
-    }
-}
-
-/// How an invocation ended. The distinction is what tells a model whether to
-/// retry, to change the command, or to give up (FR-TOOL-BASH-4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ShellCode {
-    /// The process exited zero and its output was read whole.
-    Success,
-    /// The process exited non-zero, of its own accord.
-    NonZeroExit,
-    /// The process died from a signal the executor did not send.
-    Signaled,
-    /// The host's time bound was reached and the process group was killed.
-    Timeout,
-    /// The caller cancelled and the process group was killed.
-    Cancelled,
-    /// The caller stopped waiting and the process was left running.
-    Detached,
-    /// The request itself could not be served (an unresolvable stdin blob).
-    InvalidInput,
-    /// The process never started.
-    SpawnFailed,
-    /// The executor could not spawn, wait for, or read the process.
-    IoError,
-}
-
-/// The structured outcome of one invocation (FR-TOOL-BASH-3): what the process
-/// wrote, how it ended, and the digests that make it auditable
-/// (FR-TOOL-BASH-8).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShellOutput {
-    /// How the invocation ended.
-    pub code: ShellCode,
-    /// The process's exit code, when it exited on its own.
-    pub exit_code: Option<i32>,
-    /// The signal that ended the process, when one did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signal: Option<i32>,
-    /// Standard output, redacted and bounded. When the executor had to cut
-    /// something, this text carries a marker saying so.
-    pub stdout: String,
-    /// Standard error, redacted and bounded; empty when the request merged it.
-    pub stderr: String,
-    /// How long the process ran, in milliseconds.
-    pub duration_ms: u64,
-    /// Bytes the process wrote in total, across both streams, whether or not
-    /// they were kept.
-    pub bytes_read: usize,
-    /// Whether any of what the process wrote was left out of this result.
-    pub truncated: bool,
-    /// The directory the process ran in, when the request named one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<PathBuf>,
-    /// The optional machine-readable summary (FR-TOOL-BASH-3).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// Why the *executor* failed, when it did: a spawn that did not happen, a
-    /// wait that errored, a pipe that broke. The process's own diagnostics are
-    /// in `stderr`, never here.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Digest of the request as the executor judged it, with any declared
-    /// secret already redacted.
-    pub request_digest: Digest,
-    /// Digest of the text this result carries.
-    pub output_hash: Digest,
-    /// When the process was started.
-    pub started_at: Timestamp,
-    /// When the invocation stopped.
-    pub ended_at: Timestamp,
-}
-
-impl ShellOutput {
-    pub(super) fn failed(
-        code: ShellCode,
-        reason: impl Into<String>,
-        duration: Duration,
-        request_digest: Digest,
-        started_at: Timestamp,
-    ) -> Self {
-        Self {
-            code,
-            exit_code: None,
-            signal: None,
-            stdout: String::new(),
-            stderr: String::new(),
-            duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
-            bytes_read: 0,
-            truncated: false,
-            cwd: None,
-            summary: None,
-            reason: Some(reason.into()),
-            request_digest,
-            output_hash: Digest::of(&[]),
-            started_at,
-            ended_at: Timestamp::now(),
-        }
     }
 }

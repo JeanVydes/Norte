@@ -32,6 +32,7 @@ jiff = { workspace = true }
 futures-util = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
+vt100 = "0.18.1"
 # The browser's control calls are HTTP like any other; only its WebSocket is
 # this crate's own.
 norte-http = { workspace = true }
@@ -40,6 +41,7 @@ tokio-tungstenite = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["signal", "process"] }
+pty-process = { version = "0.5.4", features = ["async"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

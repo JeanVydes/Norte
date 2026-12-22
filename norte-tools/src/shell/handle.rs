@@ -9,25 +9,16 @@ use tokio::process::Child;
 use tokio::task::JoinHandle;
 use tokio::time::timeout as with_timeout;
 
-pub use super::snapshot::{ShellSnapshot, ShellSnapshotReader};
+use super::pty_control::{PtyController, TerminalControl};
+pub use super::pty_types::{PtySize, ShellControlKey, TerminalControlError};
+pub use super::snapshot::{ShellSnapshot, ShellSnapshotReader, ShellStart};
 use super::snapshot::{SnapshotSources, decode_snapshot};
-use super::waiting::{Streams, Wait, Waited};
+use super::terminal::TerminalReader;
+use super::waiting::{Streams, Wait, Waited, wait_owned};
 use super::{
     Clock, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest, Signal, Terminator,
     audit, kill_group, render,
 };
-
-/// Result of attempting to start a shell process via [`super::ShellTool::start`].
-#[allow(
-    clippy::large_enum_variant,
-    reason = "start returns either the owned handle or the complete failed ShellOutput without extra boxing"
-)]
-pub enum ShellStart {
-    /// The process and its supervised helper tasks started and belong to this handle.
-    Started(ShellHandle),
-    /// The process could not start (cancelled before spawn, bad stdin, or spawn failure).
-    Failed(ShellOutput),
-}
 
 /// Owned handle to one running shell process, its pipe readers, and its stdin writer.
 ///
@@ -41,6 +32,8 @@ pub struct ShellHandle {
     pub(super) stdin_task: Option<JoinHandle<()>>,
     pub(super) streams: Option<Streams>,
     pub(super) snapshot: SnapshotSources,
+    pub(super) pty: Option<PtyController>,
+    pub(super) terminal: Option<TerminalReader>,
     pub(super) request: ShellRequest,
     pub(super) limits: ShellLimits,
     pub(super) renderer: Arc<dyn ShellRenderer>,
@@ -85,6 +78,58 @@ impl ShellHandle {
             clock: self.clock,
             cap: self.cap,
         }
+    }
+
+    /// Returns a cloneable cursor/screen reader for PTY handles.
+    #[must_use]
+    pub fn terminal_reader(&self) -> Option<TerminalReader> {
+        self.terminal.clone()
+    }
+
+    /// Returns a cloneable control handle for interacting while `wait()` runs elsewhere.
+    #[must_use]
+    pub fn terminal_control(&self) -> Option<TerminalControl> {
+        self.pty.clone().map(TerminalControl::new)
+    }
+    /// Sends bytes to a PTY through its bounded ordered queue.
+    ///
+    /// # Errors
+    /// Returns [`TerminalControlError`] on pipe mode, oversize, backpressure, or close.
+    pub fn write_input(&self, bytes: Vec<u8>) -> std::result::Result<(), TerminalControlError> {
+        self.pty
+            .as_ref()
+            .ok_or(TerminalControlError::NotPty)?
+            .write_bytes(bytes)
+    }
+
+    /// Sends a typed control key to a PTY.
+    ///
+    /// # Errors
+    /// Returns [`TerminalControlError`] on pipe mode, backpressure, or close.
+    pub fn send_key(&self, key: ShellControlKey) -> std::result::Result<(), TerminalControlError> {
+        self.pty
+            .as_ref()
+            .ok_or(TerminalControlError::NotPty)?
+            .send_key(key)
+    }
+
+    /// Sends `Ctrl+C` (`\x03`) without cancelling the shell handle.
+    ///
+    /// # Errors
+    /// Returns [`TerminalControlError`] on pipe mode, backpressure, or close.
+    pub fn interrupt(&self) -> std::result::Result<(), TerminalControlError> {
+        self.send_key(ShellControlKey::CtrlC)
+    }
+
+    /// Resizes a PTY session and its virtual screen projection.
+    ///
+    /// # Errors
+    /// Returns [`TerminalControlError`] on pipe mode, backpressure, or close.
+    pub fn resize(&self, size: PtySize) -> std::result::Result<(), TerminalControlError> {
+        self.pty
+            .as_ref()
+            .ok_or(TerminalControlError::NotPty)?
+            .resize(size)
     }
 
     /// Reads the bounded, redacted output captured so far without waiting for exit.
@@ -146,6 +191,9 @@ impl ShellHandle {
     /// all helper tasks.
     pub async fn wait(mut self) -> ShellOutput {
         let waited = self.wait_process().await;
+        if let Some(pty) = self.pty.take() {
+            pty.close();
+        }
         self.drain_stdin().await;
         let drained = match (
             self.streams.as_mut(),
@@ -208,46 +256,28 @@ impl ShellHandle {
             Some(task) => with_timeout(self.limits.drain, task).await.is_err(),
             None => false,
         };
-        if let Some(task) = self.stdin_task.take() {
-            if timed_out {
-                task.abort();
-            }
+        if let Some(task) = self.stdin_task.take()
+            && timed_out
+        {
+            task.abort();
         }
     }
 }
 
 impl Drop for ShellHandle {
     fn drop(&mut self) {
+        if let Some(pty) = self.pty.take() {
+            pty.close();
+        }
         if let Some(mut child) = self.child.take() {
             kill_group(self.pid, Signal::Kill, &mut child);
         }
-        if let Some(stdin_task) = self.stdin_task.take() {
-            stdin_task.abort();
+        if let Some(t) = self.stdin_task.take() {
+            t.abort();
         }
-        if let Some(streams) = self.streams.take() {
-            streams.stdout_task.abort();
-            streams.stderr_task.abort();
+        if let Some(s) = self.streams.take() {
+            s.stdout_task.abort();
+            s.stderr_task.abort();
         }
     }
-}
-
-async fn wait_owned(
-    child: &mut Child,
-    terminator: &mut Box<dyn Terminator>,
-    deadline: Option<Duration>,
-    grace: Duration,
-    cancellation: &Cancellation,
-) -> Waited {
-    let bounded = async move {
-        match deadline {
-            Some(bound) => tokio::time::sleep(bound).await,
-            None => std::future::pending::<()>().await,
-        }
-    };
-    let (status, how) = tokio::select! {
-        status = child.wait() => (status, Wait::Exited),
-        () = bounded => (terminator.terminate(child, grace).await, Wait::TimedOut),
-        () = cancellation.cancelled() => (terminator.terminate(child, grace).await, Wait::Cancelled),
-    };
-    Waited { status, how }
 }

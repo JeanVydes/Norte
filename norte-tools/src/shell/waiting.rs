@@ -98,3 +98,24 @@ impl Streams {
         }
     }
 }
+
+pub(super) async fn wait_owned(
+    child: &mut tokio::process::Child,
+    terminator: &mut Box<dyn Terminator>,
+    deadline: Option<Duration>,
+    grace: Duration,
+    cancellation: &super::Cancellation,
+) -> Waited {
+    let bounded = async move {
+        match deadline {
+            Some(bound) => tokio::time::sleep(bound).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    let (status, how) = tokio::select! {
+        status = child.wait() => (status, Wait::Exited),
+        () = bounded => (terminator.terminate(child, grace).await, Wait::TimedOut),
+        () = cancellation.cancelled() => (terminator.terminate(child, grace).await, Wait::Cancelled),
+    };
+    Waited { status, how }
+}

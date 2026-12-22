@@ -88,7 +88,7 @@ impl Layer for OtelLayer {
         if self.telemetry.config().session_id {
             attributes.push(KeyValue::new(
                 gen_ai::CONVERSATION_ID,
-                context.session.to_string(),
+                context.correlation.to_string(),
             ));
         }
         if let Some(level) = reasoning_attributes(&request) {

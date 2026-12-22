@@ -95,7 +95,7 @@ pub use files::{
     reported_digest,
 };
 pub use id::{
-    BlobId, CallId, Digest, GenerationId, ModelId, ModelRef, NodeId, ProviderId, SessionId,
+    BlobId, CallId, CorrelationId, Digest, GenerationId, ModelId, ModelRef, NodeId, ProviderId,
     ToolName, VendorExtensionKey, WireFamily,
 };
 pub use layer::{

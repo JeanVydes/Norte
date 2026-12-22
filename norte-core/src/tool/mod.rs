@@ -15,7 +15,7 @@ use crate::capability::ToolKind;
 use crate::domain::media::MediaPart;
 use crate::domain::part::{Part, TextPart};
 use crate::error::{Error, Result};
-use crate::id::{CallId, ModelRef, SessionId, ToolName};
+use crate::id::{CallId, CorrelationId, ModelRef, ToolName};
 
 mod context;
 #[cfg(feature = "schema")]

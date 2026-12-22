@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         vec![Message::user("Run one deterministic telemetry sample.")],
     );
     let context = LayerContext {
-        session: norte::id::SessionId::new(),
+        correlation: norte::id::CorrelationId::new(),
         turn: 1,
     };
     let mut stream = stack

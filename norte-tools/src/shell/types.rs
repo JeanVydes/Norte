@@ -93,10 +93,10 @@ pub struct ShellRequest {
     /// The last N lines of the output to include in the structured summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_lines: Option<usize>,
-    /// Process I/O backend (`pipes` by default, or `pty` when opted in).
+    /// Process I/O backend (pipes by default, or pty when opted in).
     #[serde(default)]
     pub mode: ShellMode,
-    /// Optional PTY configuration (initial size and `TERM`).
+    /// Optional PTY configuration (initial size and TERM).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pty: Option<PtyOptions>,
 }

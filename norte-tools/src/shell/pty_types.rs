@@ -39,14 +39,14 @@ impl PtySize {
     }
 }
 
-/// Optional per-request PTY settings applied only when `mode == ShellMode::Pty`.
+/// Optional per-request PTY settings applied only when mode is pty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PtyOptions {
-    /// Initial terminal dimensions; defaults to host `PtyLimits::default_size`.
+    /// Initial terminal dimensions; defaults to the host default size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<PtySize>,
-    /// Requested `TERM` environment value when not overridden by host env.
+    /// Requested TERM environment value when not overridden by host env.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub term: Option<String>,
 }

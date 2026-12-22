@@ -264,10 +264,10 @@ impl ShellHandle {
             Some(task) => with_timeout(self.limits.drain, task).await.is_err(),
             None => false,
         };
-        if let Some(task) = self.stdin_task.take()
-            && timed_out
-        {
-            task.abort();
+        if let Some(task) = self.stdin_task.take() {
+            if timed_out {
+                task.abort();
+            }
         }
     }
 }

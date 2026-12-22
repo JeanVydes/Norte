@@ -86,13 +86,13 @@ pub(super) fn start_pty(
         stop_writer.clone(),
         pty_limits,
     );
-    if !initial_stdin.is_empty()
-        && let Err(error) = controller.write_bytes(initial_stdin)
-    {
-        return ShellStart::Failed(clock.failed(
-            ShellCode::InvalidInput,
-            format!("could not enqueue initial PTY stdin: {error}"),
-        ));
+    if !initial_stdin.is_empty() {
+        if let Err(error) = controller.write_bytes(initial_stdin) {
+            return ShellStart::Failed(clock.failed(
+                ShellCode::InvalidInput,
+                format!("could not enqueue initial PTY stdin: {error}"),
+            ));
+        }
     }
     let writer_task = spawn_writer(
         write_half,

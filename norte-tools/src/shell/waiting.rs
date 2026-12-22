@@ -77,6 +77,14 @@ impl Streams {
             kill_group(pid, Signal::Kill, child);
             self.stdout_task.abort();
             self.stderr_task.abort();
+            let join_bound = deadline.min(Duration::from_millis(200));
+            let stdout_task = &mut self.stdout_task;
+            let stderr_task = &mut self.stderr_task;
+            let _ = with_timeout(join_bound, async {
+                let _ = stdout_task.await;
+                let _ = stderr_task.await;
+            })
+            .await;
             close_abandoned(context, merge, &self.stdout, &self.stderr);
         } else if matches!(how, Wait::Exited) {
             // Leader exited and pipes reached EOF, yet descendants with

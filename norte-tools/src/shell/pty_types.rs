@@ -15,6 +15,7 @@ pub enum ShellMode {
 
 /// Terminal dimensions in character cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PtySize {
     /// Number of visible terminal rows (clamped to host ceiling, minimum 1).
     pub rows: u16,

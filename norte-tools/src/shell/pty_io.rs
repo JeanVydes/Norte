@@ -90,7 +90,7 @@ pub(super) fn spawn_reader(
                     emit_pty(&context, &capture, &terminal, cap, &clean, &mut sent);
                 }
                 // Linux reports EIO when the PTY slave side closes.
-                Err(error) if error.raw_os_error() == Some(5) => break,
+                Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EIO as i32) => break,
                 Err(error) => {
                     lock_or_recover(&capture).error = Some(error.to_string());
                     break;

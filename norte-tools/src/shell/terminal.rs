@@ -223,6 +223,10 @@ impl TerminalState {
         let work = async {
             loop {
                 let notified = self.updated.notified();
+                // Register waiter before locking inner so push()/mark_eof()
+                // cannot race between dropping the mutex and awaiting notify.
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 {
                     let inner = lock_or_recover(&self.inner);
                     if inner.ring.total_bytes > cursor || inner.eof {

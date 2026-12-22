@@ -58,7 +58,7 @@ pub struct ShellRequest {
     /// Whether the caller requests immediate return with a running process.
     ///
     /// Supported by hosts that call [`crate::ShellTool::start`] and retain the
-    /// returned [`crate::ShellHandle`]. Direct [`crate::FnExecutor`] calls
+    /// returned [`crate::ShellHandle`]. Direct [`norte_core::FnExecutor`] calls
     /// return [`ShellCode::InvalidInput`] instead of spawning an unowned task.
     #[serde(default)]
     #[schemars(

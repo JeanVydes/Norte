@@ -152,6 +152,25 @@ async fn dropping_wait_future_during_grace_period_kills_descendant() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn c8_1_r01_stdout_finishes_while_stderr_times_out_never_panics() {
+    // Stdout closes immediately while a grandchild keeps stderr open past drain.
+    // Re-polling an already-consumed stdout JoinHandle would panic.
+    let script = "echo out-done; (exec >/dev/null; sleep 5) & exec 1>&-; exit 0";
+    let handle = start(&tool(400, 120), &ShellRequest::shell(script))
+        .await
+        .expect("start");
+    let output = tokio::time::timeout(Duration::from_secs(5), handle.wait())
+        .await
+        .expect("wait must settle without panic or hang");
+    assert!(
+        output.stdout.contains("out-done"),
+        "stdout: {:?}",
+        output.stdout
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn dropping_wait_future_during_stream_drain_kills_pipe_holder() {
     let dir = TempDir::new("drop-during-drain").expect("tempdir");
     let ready = dir.path().join("ready");

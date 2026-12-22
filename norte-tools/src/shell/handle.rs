@@ -1,35 +1,22 @@
 //! Owned handle for one started shell process and all of its helper tasks.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use norte_core::sync::lock_or_recover;
 use norte_core::{Cancellation, Digest, Result, ToolContext, ToolOutput};
 use tokio::process::Child;
 use tokio::task::JoinHandle;
 use tokio::time::timeout as with_timeout;
 
-use super::waiting::{Streams, Wait, Waited};
+use super::process::{ProcessFd, reap_child};
+pub use super::snapshot::{ShellSnapshot, ShellSnapshotReader};
+use super::snapshot::{SnapshotSources, decode_snapshot};
+use super::waiting::{Streams, Wait, Waited, wait_owned};
 use super::{
-    Captured, Clock, Decode, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest,
-    Signal, Terminator, audit, decode, kill_group, render,
+    Clock, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest, Signal, Terminator,
+    audit, kill_group, render,
 };
-
-/// Redacted, bounded output snapshot read while a shell process is still alive.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShellSnapshot {
-    /// Standard output captured so far, redacted and bounded.
-    pub stdout: String,
-    /// Standard error captured so far, redacted and bounded.
-    pub stderr: String,
-    /// Elapsed milliseconds since process start.
-    pub duration_ms: u64,
-    /// Total bytes observed across both streams so far.
-    pub bytes_read: usize,
-    /// Whether any output was truncated to stay within configured caps.
-    pub truncated: bool,
-}
 
 /// Result of attempting to start a shell process via [`super::ShellTool::start`].
 #[allow(
@@ -43,53 +30,19 @@ pub enum ShellStart {
     Failed(ShellOutput),
 }
 
-/// Cheap cloneable handle for reading redacted, bounded output snapshots while
-/// a [`ShellHandle`] is being waited on by another task.
-#[derive(Clone)]
-pub struct ShellSnapshotReader {
-    snapshot: (Arc<Mutex<Captured>>, Arc<Mutex<Captured>>),
-    request: ShellRequest,
-    limits: ShellLimits,
-    clock: Clock,
-    cap: usize,
-}
-
-impl ShellSnapshotReader {
-    /// Reads the bounded, redacted output captured so far without waiting for exit.
-    #[must_use]
-    pub fn snapshot(&self) -> ShellSnapshot {
-        let stdout = lock_or_recover(&self.snapshot.0).clone();
-        let stderr = lock_or_recover(&self.snapshot.1).clone();
-        let decoded = decode(&Decode {
-            request: &self.request,
-            stdout: &stdout,
-            stderr: &stderr,
-            merged: None,
-            cap: self.cap,
-            budget: self.limits.max_model_bytes,
-        });
-        ShellSnapshot {
-            stdout: decoded.stdout,
-            stderr: decoded.stderr,
-            duration_ms: self.clock.elapsed_ms(),
-            bytes_read: decoded.bytes_read,
-            truncated: decoded.truncated,
-        }
-    }
-}
-
 /// Owned handle to one running shell process, its pipe readers, and its stdin writer.
 ///
 /// Unlike detached background spawns, the caller owns every task associated with
-/// the process. Dropping a `ShellHandle` without awaiting [`Self::wait`] signals
-/// termination of the process group and aborts its helper tasks so nothing leaks.
+/// the process. Dropping a `ShellHandle` — or dropping an in-flight [`Self::wait`]
+/// future — signals termination of the process group and aborts its helper tasks.
 pub struct ShellHandle {
     pub(super) child: Option<Child>,
     pub(super) pid: Option<u32>,
+    pub(super) pidfd: Option<ProcessFd>,
     pub(super) terminator: Option<Box<dyn Terminator>>,
     pub(super) stdin_task: Option<JoinHandle<()>>,
     pub(super) streams: Option<Streams>,
-    pub(super) snapshot: (Arc<Mutex<Captured>>, Arc<Mutex<Captured>>),
+    pub(super) snapshot: SnapshotSources,
     pub(super) request: ShellRequest,
     pub(super) limits: ShellLimits,
     pub(super) renderer: Arc<dyn ShellRenderer>,
@@ -124,7 +77,11 @@ impl ShellHandle {
     #[must_use]
     pub fn snapshot_reader(&self) -> ShellSnapshotReader {
         ShellSnapshotReader {
-            snapshot: (Arc::clone(&self.snapshot.0), Arc::clone(&self.snapshot.1)),
+            snapshot: (
+                Arc::clone(&self.snapshot.0),
+                Arc::clone(&self.snapshot.1),
+                self.snapshot.2.clone(),
+            ),
             request: self.request.clone(),
             limits: self.limits,
             clock: self.clock,
@@ -142,16 +99,12 @@ impl ShellHandle {
     /// captured so far, without stopping or consuming the running process.
     #[must_use]
     pub fn detached_output(&self) -> ShellOutput {
-        let stdout = lock_or_recover(&self.snapshot.0).clone();
-        let stderr = lock_or_recover(&self.snapshot.1).clone();
-        let decoded = decode(&Decode {
-            request: &self.request,
-            stdout: &stdout,
-            stderr: &stderr,
-            merged: None,
-            cap: self.cap,
-            budget: self.limits.max_model_bytes,
-        });
+        let decoded = decode_snapshot(
+            &self.snapshot,
+            &self.request,
+            self.cap,
+            self.limits.max_model_bytes,
+        );
         let mut output_hash = decoded.stdout.as_bytes().to_vec();
         output_hash.extend_from_slice(decoded.stderr.as_bytes());
         ShellOutput {
@@ -187,74 +140,105 @@ impl ShellHandle {
     }
 
     /// Waits for exit, timeout, or handle cancellation, terminates the process
-    /// group when stopped, drains stdin/stdout/stderr tasks within configured
+    /// group before returning, drains stdin/stdout/stderr tasks within configured
     /// bounds, audits, and returns the settled [`ShellOutput`].
+    ///
+    /// Every owned handle stays inside `self` across all suspension points so
+    /// dropping the returned future still kills the process group and aborts
+    /// all helper tasks.
     pub async fn wait(mut self) -> ShellOutput {
-        let Some(mut child) = self.child.take() else {
-            return ShellOutput::failed(
-                ShellCode::IoError,
-                "process handle was already consumed",
-                self.clock.started.elapsed(),
-                self.clock.digest,
-                self.clock.started_at,
-            );
+        let mut waited = self.wait_process().await;
+        self.drain_stdin().await;
+        let drained = match (
+            self.streams.as_mut(),
+            self.child.as_mut(),
+            self.terminator.as_mut(),
+        ) {
+            (Some(streams), Some(child), Some(terminator)) => {
+                streams
+                    .drain(
+                        self.limits.drain,
+                        &self.context,
+                        self.request.merge_stderr,
+                        self.pid,
+                        self.pidfd.as_ref(),
+                        waited.how,
+                        child,
+                        terminator,
+                    )
+                    .await
+            }
+            _ => {
+                return self.clock.failed(
+                    ShellCode::IoError,
+                    "process handle resources were already consumed",
+                );
+            }
         };
-        let Some(mut terminator) = self.terminator.take() else {
-            return ShellOutput::failed(
-                ShellCode::IoError,
-                "process terminator was already consumed",
-                self.clock.started.elapsed(),
-                self.clock.digest,
-                self.clock.started_at,
-            );
+        // Reap the leader strictly after group cleanup and stream draining so
+        // its PID/PGID stayed pinned for every signal issued above.
+        if let Some(child) = self.child.as_mut() {
+            if child.id().is_some() {
+                waited.status = reap_child(child, self.limits.grace).await;
+            }
+        }
+        self.child = None;
+        self.pid = None;
+        self.pidfd = None;
+        self.terminator = None;
+        self.stdin_task = None;
+        self.streams = None;
+        let output = super::results::finish_output(&self, &waited, &drained);
+        audit(&output, &self.command_line);
+        output
+    }
+
+    async fn wait_process(&mut self) -> Waited {
+        let (Some(child), Some(terminator)) = (self.child.as_mut(), self.terminator.as_mut())
+        else {
+            return Waited {
+                status: Err(std::io::Error::other("process handle was already consumed")),
+                how: Wait::Exited,
+            };
         };
         let remaining = self
             .timeout
             .map(|bound| bound.saturating_sub(self.clock.started.elapsed()));
-        let waited = wait_owned(
-            &mut child,
-            &mut terminator,
+        wait_owned(
+            child,
+            self.pid,
+            self.pidfd.as_ref(),
+            terminator,
             remaining,
             self.limits.grace,
             &self.cancellation,
         )
-        .await;
-        if let Some(stdin_task) = self.stdin_task.take() {
-            let abort = stdin_task.abort_handle();
-            if with_timeout(self.limits.drain, stdin_task).await.is_err() {
-                abort.abort();
+        .await
+    }
+
+    async fn drain_stdin(&mut self) {
+        let timed_out = match self.stdin_task.as_mut() {
+            Some(task) => with_timeout(self.limits.drain, task).await.is_err(),
+            None => false,
+        };
+        if let Some(task) = self.stdin_task.take() {
+            if timed_out {
+                task.abort();
             }
         }
-        let Some(streams) = self.streams.take() else {
-            return ShellOutput::failed(
-                ShellCode::IoError,
-                "process streams were already consumed",
-                self.clock.started.elapsed(),
-                self.clock.digest,
-                self.clock.started_at,
-            );
-        };
-        let drained = streams
-            .drain(
-                self.limits.drain,
-                &self.context,
-                self.request.merge_stderr,
-                self.pid,
-                &mut child,
-                &mut terminator,
-            )
-            .await;
-        let output = super::results::finish_output(&self, &waited, &drained);
-        audit(&output, &self.command_line);
-        output
     }
 }
 
 impl Drop for ShellHandle {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
-            kill_group(self.pid, Signal::Kill, &mut child);
+            if child.id().is_some() {
+                kill_group(self.pid, self.pidfd.as_ref(), Signal::Kill, &mut child);
+            }
         }
+        self.pid = None;
+        self.pidfd = None;
+        self.terminator = None;
         if let Some(stdin_task) = self.stdin_task.take() {
             stdin_task.abort();
         }
@@ -263,25 +247,4 @@ impl Drop for ShellHandle {
             streams.stderr_task.abort();
         }
     }
-}
-
-async fn wait_owned(
-    child: &mut Child,
-    terminator: &mut Box<dyn Terminator>,
-    deadline: Option<Duration>,
-    grace: Duration,
-    cancellation: &Cancellation,
-) -> Waited {
-    let bounded = async move {
-        match deadline {
-            Some(bound) => tokio::time::sleep(bound).await,
-            None => std::future::pending::<()>().await,
-        }
-    };
-    let (status, how) = tokio::select! {
-        status = child.wait() => (status, Wait::Exited),
-        () = bounded => (terminator.terminate(child, grace).await, Wait::TimedOut),
-        () = cancellation.cancelled() => (terminator.terminate(child, grace).await, Wait::Cancelled),
-    };
-    Waited { status, how }
 }

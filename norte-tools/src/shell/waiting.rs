@@ -1,5 +1,6 @@
 //! How a call stops waiting and drains its stream readers.
 
+use super::process::ProcessFd;
 use super::{
     Arc, Captured, Duration, ExitStatus, Mutex, SharedCapture, Signal, Terminator, ToolContext,
     kill_group, lock_or_recover, redact::close_abandoned, with_timeout,
@@ -48,39 +49,147 @@ pub(super) struct Drained {
 impl Streams {
     /// Waits for the readers, but not forever: a process that hands its pipes
     /// to a child and exits would otherwise stall the call for as long as that
-    /// child lives. Past the deadline the group is killed and whatever arrived
-    /// is taken.
+    /// child lives. Borrows `self` so dropping an in-flight wait leaves the
+    /// reader handles owned by [`super::handle::ShellHandle::drop`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal drain helper keeps explicit ownership parameters without a wrapper struct"
+    )]
     pub(super) async fn drain(
-        self,
+        &mut self,
         deadline: Duration,
         context: &ToolContext,
         merge: bool,
         pid: Option<u32>,
+        pidfd: Option<&ProcessFd>,
+        how: Wait,
         child: &mut tokio::process::Child,
         terminator: &mut Box<dyn Terminator>,
     ) -> Drained {
-        let stdout_abort = self.stdout_task.abort_handle();
-        let stderr_abort = self.stderr_task.abort_handle();
-        let complete = with_timeout(deadline, async {
-            let _ = self.stdout_task.await;
-            let _ = self.stderr_task.await;
-        })
-        .await
-        .is_ok();
+        let mut out_done = false;
+        let mut err_done = false;
+        let complete = {
+            let stdout_task = &mut self.stdout_task;
+            let stderr_task = &mut self.stderr_task;
+            with_timeout(deadline, async {
+                tokio::join!(
+                    async {
+                        let _ = stdout_task.await;
+                        out_done = true;
+                    },
+                    async {
+                        let _ = stderr_task.await;
+                        err_done = true;
+                    },
+                );
+            })
+            .await
+            .is_ok()
+        };
 
         if !complete {
-            kill_group(pid, Signal::Kill, child);
-            stdout_abort.abort();
-            stderr_abort.abort();
+            // Only signals if `child` is still unreaped (never reuses a freed PGID).
+            kill_group(pid, pidfd, Signal::Kill, child);
+            if !out_done {
+                self.stdout_task.abort();
+            }
+            if !err_done {
+                self.stderr_task.abort();
+            }
+            let join_bound = deadline.min(Duration::from_millis(200));
+            let stdout_task = &mut self.stdout_task;
+            let stderr_task = &mut self.stderr_task;
+            let _ = with_timeout(join_bound, async {
+                if !out_done {
+                    let _ = stdout_task.await;
+                }
+                if !err_done {
+                    let _ = stderr_task.await;
+                }
+            })
+            .await;
             close_abandoned(context, merge, &self.stdout, &self.stderr);
+        } else if matches!(how, Wait::Exited) {
+            // On Linux with `pidfd`, the leader is still an unreaped zombie here,
+            // so signalling its PGID kills surviving descendants with zero reuse
+            // risk. On platforms without `pidfd`, `child.id()` is already `None`
+            // and `kill_group` is a safe no-op.
+            kill_group(pid, pidfd, Signal::Kill, child);
         }
         terminator.disarm();
 
         Drained {
             stdout: lock_or_recover(&self.stdout).clone(),
             stderr: lock_or_recover(&self.stderr).clone(),
-            merged: self.merged.map(|shared| lock_or_recover(&shared).clone()),
+            merged: self
+                .merged
+                .as_ref()
+                .map(|shared| lock_or_recover(shared).clone()),
             complete,
         }
     }
+}
+
+/// Awaits exit of `child`, timeout, or `cancellation` without reaping the
+/// leader on Linux `pidfd` targets so subsequent group cleanup and stream
+/// draining never race against PID/PGID reuse.
+pub(super) async fn wait_owned(
+    child: &mut tokio::process::Child,
+    pid: Option<u32>,
+    pidfd: Option<&ProcessFd>,
+    terminator: &mut Box<dyn Terminator>,
+    deadline: Option<Duration>,
+    grace: Duration,
+    cancellation: &super::Cancellation,
+) -> Waited {
+    let bounded = async move {
+        match deadline {
+            Some(bound) => tokio::time::sleep(bound).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if terminator.is_local_group() {
+        if let Some(fd) = pidfd {
+            let how = tokio::select! {
+                exited = fd.wait_exit_unreaped() => {
+                    if exited {
+                        return Waited {
+                            // Reaped strictly after `Streams::drain`.
+                            status: Err(std::io::Error::other("pending leader reap")),
+                            how: Wait::Exited,
+                        };
+                    }
+                    return Waited {
+                        status: child.wait().await,
+                        how: Wait::Exited,
+                    };
+                }
+                () = bounded => {
+                    kill_group(pid, Some(fd), Signal::Terminate, child);
+                    let _ = with_timeout(grace, fd.wait_exit_unreaped()).await;
+                    kill_group(pid, Some(fd), Signal::Kill, child);
+                    Wait::TimedOut
+                }
+                () = cancellation.cancelled() => {
+                    kill_group(pid, Some(fd), Signal::Terminate, child);
+                    let _ = with_timeout(grace, fd.wait_exit_unreaped()).await;
+                    kill_group(pid, Some(fd), Signal::Kill, child);
+                    Wait::Cancelled
+                }
+            };
+            return Waited {
+                // Reaped strictly after `Streams::drain` so PID/PGID stay pinned.
+                status: Err(std::io::Error::other("pending leader reap")),
+                how,
+            };
+        }
+    }
+    let _ = (pid, pidfd);
+    let (status, how) = tokio::select! {
+        status = child.wait() => (status, Wait::Exited),
+        () = bounded => (terminator.terminate(child, grace).await, Wait::TimedOut),
+        () = cancellation.cancelled() => (terminator.terminate(child, grace).await, Wait::Cancelled),
+    };
+    Waited { status, how }
 }

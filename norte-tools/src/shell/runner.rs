@@ -55,6 +55,13 @@ pub trait Terminator: Send {
     /// Lets the process outlive the call: nothing is killed when this is
     /// dropped.
     fn disarm(&mut self);
+
+    /// Reports whether this terminator operates on a local process group whose
+    /// leader identity can be pinned without reaping (e.g. Linux `pidfd`).
+    #[doc(hidden)]
+    fn is_local_group(&self) -> bool {
+        false
+    }
 }
 
 /// Starts a command and ends it.
@@ -105,17 +112,22 @@ impl CommandRunner for LocalRunner {
 /// Ends a process group: the polite signal first, the kill after the grace.
 #[cfg(unix)]
 #[derive(Debug)]
-pub struct GroupTerminator(Option<nix::unistd::Pid>);
+pub struct GroupTerminator {
+    group: Option<nix::unistd::Pid>,
+    pidfd: Option<crate::shell::process::ProcessFd>,
+}
 
 #[cfg(unix)]
 impl GroupTerminator {
     /// A terminator for the group of `pid`.
     #[must_use]
     pub fn new(pid: Option<u32>) -> Self {
-        Self(
-            pid.and_then(|pid| i32::try_from(pid).ok())
+        Self {
+            group: pid
+                .and_then(|pid| i32::try_from(pid).ok())
                 .map(nix::unistd::Pid::from_raw),
-        )
+            pidfd: crate::shell::process::ProcessFd::open(pid),
+        }
     }
 }
 
@@ -127,33 +139,41 @@ impl Terminator for GroupTerminator {
         child: &mut tokio::process::Child,
         grace: std::time::Duration,
     ) -> std::io::Result<std::process::ExitStatus> {
-        let Some(pid) = self.0 else {
+        // Never signal a historical PGID once the leader has already been reaped.
+        if child.id().is_none() {
+            self.disarm();
+            return child.wait().await;
+        }
+        let Some(pid) = self.group else {
             return child.wait().await;
         };
-        let raw = u32::try_from(pid.as_raw()).unwrap_or_default();
-        kill_group(Some(raw), Signal::Terminate, child);
+        let raw = u32::try_from(pid.as_raw()).ok();
+        kill_group(raw, self.pidfd.as_ref(), Signal::Terminate, child);
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = self.pidfd.as_ref() {
+            let _ = tokio::time::timeout(grace, fd.wait_exit_unreaped()).await;
+            // Leader is still unreaped here, so its PGID cannot be reused.
+            kill_group(raw, self.pidfd.as_ref(), Signal::Kill, child);
+            self.disarm();
+            return crate::shell::process::reap_child(child, grace).await;
+        }
         if let Ok(status) = tokio::time::timeout(grace, child.wait()).await {
-            // The group leader exited on SIGTERM, but descendants that ignore
-            // SIGTERM may still be running. Signal the group before clearing it
-            // (subject to the standard POSIX PGID-reuse caveat after wait).
-            kill_group(Some(raw), Signal::Kill, child);
-            self.0 = None;
+            // Leader is already reaped; never signal a historical PGID afterward.
+            self.disarm();
             return status;
         }
-        kill_group(Some(raw), Signal::Kill, child);
-        self.0 = None;
-        tokio::time::timeout(grace, child.wait())
-            .await
-            .unwrap_or_else(|_| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the process did not die after SIGKILL",
-                ))
-            })
+        kill_group(raw, self.pidfd.as_ref(), Signal::Kill, child);
+        self.disarm();
+        crate::shell::process::reap_child(child, grace).await
     }
 
     fn disarm(&mut self) {
-        self.0 = None;
+        self.group = None;
+        self.pidfd = None;
+    }
+
+    fn is_local_group(&self) -> bool {
+        true
     }
 }
 

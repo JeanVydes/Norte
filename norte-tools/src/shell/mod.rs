@@ -45,6 +45,7 @@ mod decode;
 mod exec;
 mod handle;
 mod redact;
+mod snapshot;
 mod waiting;
 
 mod limits;

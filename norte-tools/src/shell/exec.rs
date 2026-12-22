@@ -62,7 +62,11 @@ impl ShellTool {
             })
         });
         let (streams, cap) = self.start_readers(context, request, &mut spawned.child);
-        let snapshot = (Arc::clone(&streams.stdout), Arc::clone(&streams.stderr));
+        let snapshot = (
+            Arc::clone(&streams.stdout),
+            Arc::clone(&streams.stderr),
+            streams.merged.clone(),
+        );
         Ok(ShellStart::Started(ShellHandle {
             child: Some(spawned.child),
             pid: spawned.pid,

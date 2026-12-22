@@ -48,38 +48,52 @@ pub(super) struct Drained {
 impl Streams {
     /// Waits for the readers, but not forever: a process that hands its pipes
     /// to a child and exits would otherwise stall the call for as long as that
-    /// child lives. Past the deadline the group is killed and whatever arrived
-    /// is taken.
+    /// child lives. Borrows `self` so dropping an in-flight wait leaves the
+    /// reader handles owned by [`super::handle::ShellHandle::drop`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal drain helper keeps explicit ownership parameters without a wrapper struct"
+    )]
     pub(super) async fn drain(
-        self,
+        &mut self,
         deadline: Duration,
         context: &ToolContext,
         merge: bool,
         pid: Option<u32>,
+        how: Wait,
         child: &mut tokio::process::Child,
         terminator: &mut Box<dyn Terminator>,
     ) -> Drained {
-        let stdout_abort = self.stdout_task.abort_handle();
-        let stderr_abort = self.stderr_task.abort_handle();
+        let stdout_task = &mut self.stdout_task;
+        let stderr_task = &mut self.stderr_task;
         let complete = with_timeout(deadline, async {
-            let _ = self.stdout_task.await;
-            let _ = self.stderr_task.await;
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
         })
         .await
         .is_ok();
 
         if !complete {
             kill_group(pid, Signal::Kill, child);
-            stdout_abort.abort();
-            stderr_abort.abort();
+            self.stdout_task.abort();
+            self.stderr_task.abort();
             close_abandoned(context, merge, &self.stdout, &self.stderr);
+        } else if matches!(how, Wait::Exited) {
+            // Leader exited and pipes reached EOF, yet descendants with
+            // redirected stdio may still be running in the process group.
+            // Signal the group before disarming (subject to the standard
+            // POSIX PGID-reuse caveat after wait).
+            kill_group(pid, Signal::Kill, child);
         }
         terminator.disarm();
 
         Drained {
             stdout: lock_or_recover(&self.stdout).clone(),
             stderr: lock_or_recover(&self.stderr).clone(),
-            merged: self.merged.map(|shared| lock_or_recover(&shared).clone()),
+            merged: self
+                .merged
+                .as_ref()
+                .map(|shared| lock_or_recover(shared).clone()),
             complete,
         }
     }

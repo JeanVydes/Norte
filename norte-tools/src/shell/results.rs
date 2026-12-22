@@ -79,3 +79,56 @@ pub(super) fn decompose_status(status: ExitStatus) -> (Option<i32>, Option<i32>)
         (status.code(), None)
     }
 }
+
+pub(super) fn finish_output(
+    handle: &super::handle::ShellHandle,
+    waited: &super::waiting::Waited,
+    drained: &super::waiting::Drained,
+) -> ShellOutput {
+    let read_error = drained
+        .stdout
+        .error
+        .clone()
+        .or_else(|| drained.stderr.error.clone());
+    let (code, exit_code, signal) = outcome(&waited.status, waited.how, read_error.is_some());
+    let mut reason = wait_reason(&waited.status);
+    if let Some(error) = read_error {
+        reason = Some(append(
+            reason,
+            &format!("reading the output failed: {error}"),
+        ));
+    }
+    if !drained.complete {
+        reason = Some(append(
+            reason,
+            "the output pipes were still open after the drain deadline; output may be incomplete",
+        ));
+    }
+    let decoded = super::decode(&super::Decode {
+        request: &handle.request,
+        stdout: &drained.stdout,
+        stderr: &drained.stderr,
+        merged: drained.merged.as_ref(),
+        cap: handle.cap,
+        budget: handle.limits.max_model_bytes,
+    });
+    let mut output_hash = decoded.stdout.as_bytes().to_vec();
+    output_hash.extend_from_slice(decoded.stderr.as_bytes());
+    ShellOutput {
+        code,
+        exit_code,
+        signal,
+        stdout: decoded.stdout,
+        stderr: decoded.stderr,
+        duration_ms: handle.clock.elapsed_ms(),
+        bytes_read: decoded.bytes_read,
+        truncated: decoded.truncated,
+        cwd: handle.request.cwd.clone(),
+        summary: decoded.summary,
+        reason,
+        request_digest: handle.clock.digest,
+        output_hash: super::Digest::of(&output_hash),
+        started_at: handle.clock.started_at,
+        ended_at: super::Timestamp::now(),
+    }
+}

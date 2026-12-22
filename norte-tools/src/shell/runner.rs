@@ -133,6 +133,11 @@ impl Terminator for GroupTerminator {
         let raw = u32::try_from(pid.as_raw()).unwrap_or_default();
         kill_group(Some(raw), Signal::Terminate, child);
         if let Ok(status) = tokio::time::timeout(grace, child.wait()).await {
+            // The group leader exited on SIGTERM, but descendants that ignore
+            // SIGTERM may still be running. Signal the group before clearing it
+            // (subject to the standard POSIX PGID-reuse caveat after wait).
+            kill_group(Some(raw), Signal::Kill, child);
+            self.0 = None;
             return status;
         }
         kill_group(Some(raw), Signal::Kill, child);

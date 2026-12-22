@@ -1,40 +1,48 @@
 //! Running a command: the process, its readers, its exit and its termination.
 
+use super::handle::{ShellHandle, ShellStart};
 use super::waiting::{Detached, Streams, Wait, Waited};
 use super::{
-    Arc, AsyncWriteExt, Captured, Clock, Decode, Digest, Mutex, Result, SharedCapture, ShellCode,
-    ShellOutput, ShellRequest, ShellTool, Spawned, StreamReader, StreamRole, Terminator, Timestamp,
-    ToolContext, ToolOutput, append, decode, describe_command, outcome, redact, stdin_code,
-    wait_reason,
+    Arc, AsyncWriteExt, Captured, Clock, Mutex, Result, SharedCapture, ShellCode, ShellOutput,
+    ShellRequest, ShellTool, StreamReader, StreamRole, Terminator, ToolContext, ToolOutput,
+    describe_command, redact, stdin_code,
 };
 
 impl ShellTool {
-    pub(super) async fn run(
+    /// Starts a shell process and returns an owned [`ShellHandle`] whose lifetime
+    /// is governed exclusively by `cancellation`, its request timeout, and handle
+    /// drop — never detached from ownership.
+    ///
+    /// Returns [`ShellStart::Failed`] when cancelled before spawn, when stdin
+    /// resolution fails, or when the runner fails to spawn the process.
+    ///
+    /// # Errors
+    /// Returns an error if serializing the redacted request digest fails.
+    pub async fn start(
         &self,
-        context: &ToolContext,
         request: &ShellRequest,
-    ) -> Result<ToolOutput> {
+        context: &ToolContext,
+        cancellation: super::Cancellation,
+    ) -> Result<ShellStart> {
         let clock = Clock::start(self.digest(request)?);
         let command_line = redact(
             &describe_command(&request.shell, &request.script),
             &self.secrets,
         );
-
-        if context.is_cancelled() {
-            let output = clock.failed(ShellCode::Cancelled, "cancelled before the process started");
-            return self.report(&output, &command_line);
+        if cancellation.is_cancelled() {
+            return Ok(ShellStart::Failed(clock.failed(
+                ShellCode::Cancelled,
+                "cancelled before the process started",
+            )));
         }
-
         let stdin = match self.stdin(request).await {
             Ok(bytes) => bytes,
             Err(error) => {
                 let code = stdin_code(&error);
-                let output = clock.failed(code, error.to_string());
-                return self.report(&output, &command_line);
+                return Ok(ShellStart::Failed(clock.failed(code, error.to_string())));
             }
         };
-
-        let mut child = match self
+        let mut spawned = match self
             .runner
             .spawn(request, self.build_command(request))
             .await
@@ -42,144 +50,111 @@ impl ShellTool {
             Ok(spawned) => spawned,
             Err(error) => {
                 let reason = format!("could not start `{command_line}`: {error}");
-                let output = clock.failed(ShellCode::SpawnFailed, reason);
-                return self.report(&output, &command_line);
+                return Ok(ShellStart::Failed(
+                    clock.failed(ShellCode::SpawnFailed, reason),
+                ));
             }
         };
-
-        if let Some(mut pipe) = child.child.stdin.take() {
+        let stdin_task = spawned.child.stdin.take().map(|mut pipe| {
             tokio::spawn(async move {
                 let _ = pipe.write_all(&stdin).await;
                 let _ = pipe.shutdown().await;
-            });
-        }
-
-        self.execute(context, request, child, &clock, &command_line)
-            .await
+            })
+        });
+        let (streams, cap) = self.start_readers(context, request, &mut spawned.child);
+        let snapshot = (Arc::clone(&streams.stdout), Arc::clone(&streams.stderr));
+        Ok(ShellStart::Started(ShellHandle {
+            child: Some(spawned.child),
+            pid: spawned.pid,
+            terminator: Some(spawned.terminator),
+            stdin_task,
+            streams: Some(streams),
+            snapshot,
+            request: request.clone(),
+            limits: self.limits,
+            renderer: Arc::clone(&self.renderer),
+            context: context.clone(),
+            clock,
+            command_line,
+            cap,
+            timeout: self.timeout(request),
+            cancellation,
+        }))
     }
 
-    async fn execute(
+    pub(super) async fn run(
         &self,
         context: &ToolContext,
         request: &ShellRequest,
-        mut spawned: Spawned,
-        clock: &Clock,
-        command_line: &str,
     ) -> Result<ToolOutput> {
-        let child = &mut spawned.child;
-        let pid = spawned.pid;
-        let mut terminator = spawned.terminator;
-        let (streams, cap) = self.start_readers(context, request, child);
-        // Kept beside `streams` for the detached path, which reads what has
-        // arrived without waiting for the readers to finish.
-        let snapshot = (Arc::clone(&streams.stdout), Arc::clone(&streams.stderr));
-
-        // A request may ask to be left alone before it is even waited for. It is
-        // the same path as a detach from outside — the process is handed on
-        // either way — so the only difference is that nobody had to ask twice.
-        let waited = if request.detach {
-            Waited {
-                status: Err(std::io::Error::other("the process was not waited for")),
-                how: Wait::Detached,
+        let mut handle = match self.start(request, context, context.cancellation()).await? {
+            ShellStart::Failed(output) => {
+                let command_line = redact(
+                    &describe_command(&request.shell, &request.script),
+                    &self.secrets,
+                );
+                return self.report(&output, &command_line);
             }
-        } else {
-            self.wait_for_exit(context, request, child, &mut terminator)
-                .await
+            ShellStart::Started(handle) => handle,
         };
-        let status = waited.status;
-        let how = waited.how;
-        let detached = matches!(how, Wait::Detached);
-
-        // A detached call reports what has arrived so far and returns without
-        // draining: the readers belong to a process that is still running, and
-        // waiting for them would defeat the point of detaching.
-        //
-        // The `Child` and the readers have to outlive this function for that to
-        // be true. `kill_on_drop` is set on the command, so letting the `Child`
-        // fall out of scope would kill the very process the caller just asked to
-        // leave alone. A task holds them instead, and ends when the process does.
-        if detached {
-            // The terminator is not disarmed here: it is handed to the task
-            // that holds the process, which ends the group when the host does.
-            // What is left of the bound, not a fresh one: the request's timeout
-            // is the whole call's, and a process that is handed on halfway
-            // through it does not get to start over.
-            let deadline = self
-                .timeout(request)
-                .map(|bound| bound.saturating_sub(clock.started.elapsed()));
-            let detector = Detached {
-                child: spawned.child,
-                stdout_task: streams.stdout_task,
-                stderr_task: streams.stderr_task,
-                deadline,
-                cancellation: context.cancellation(),
-                grace: self.limits.grace,
-                terminator,
-            };
-            tokio::spawn(detector.hold());
-            return self.detached_output(request, &snapshot, cap, clock, command_line);
+        if request.detach {
+            let output = handle.detached_output();
+            let rendered = handle.render_output(&output)?;
+            detach_legacy(handle);
+            return Ok(rendered);
         }
-
+        let child = handle.child.take();
+        let terminator = handle.terminator.take();
+        let (Some(mut child), Some(mut terminator)) = (child, terminator) else {
+            return handle.render_output(&ShellOutput::failed(
+                ShellCode::IoError,
+                "process handle was already consumed",
+                handle.clock.started.elapsed(),
+                handle.clock.digest,
+                handle.clock.started_at,
+            ));
+        };
+        let waited = self
+            .wait_for_exit(context, request, &mut child, &mut terminator)
+            .await;
+        if matches!(waited.how, Wait::Detached) {
+            handle.child = Some(child);
+            handle.terminator = Some(terminator);
+            let output = handle.detached_output();
+            let rendered = handle.render_output(&output)?;
+            detach_legacy(handle);
+            return Ok(rendered);
+        }
+        if let Some(stdin_task) = handle.stdin_task.take() {
+            let abort = stdin_task.abort_handle();
+            if tokio::time::timeout(self.limits.drain, stdin_task)
+                .await
+                .is_err()
+            {
+                abort.abort();
+            }
+        }
+        let Some(streams) = handle.streams.take() else {
+            return handle.render_output(&ShellOutput::failed(
+                ShellCode::IoError,
+                "process streams were already consumed",
+                handle.clock.started.elapsed(),
+                handle.clock.digest,
+                handle.clock.started_at,
+            ));
+        };
         let drained = streams
             .drain(
                 self.limits.drain,
                 context,
                 request.merge_stderr,
-                pid,
-                child,
+                handle.pid,
+                &mut child,
                 &mut terminator,
             )
             .await;
-
-        let read_error = drained
-            .stdout
-            .error
-            .clone()
-            .or_else(|| drained.stderr.error.clone());
-        let (code, exit_code, signal) = outcome(&status, how, read_error.is_some());
-        let mut reason = wait_reason(&status);
-        if let Some(error) = read_error {
-            reason = Some(append(
-                reason,
-                &format!("reading the output failed: {error}"),
-            ));
-        }
-        if !drained.complete {
-            reason = Some(append(
-                reason,
-                "the output pipes were still open after the drain deadline; output may be incomplete",
-            ));
-        }
-
-        let decoded = decode(&Decode {
-            request,
-            stdout: &drained.stdout,
-            stderr: &drained.stderr,
-            merged: drained.merged.as_ref(),
-            cap,
-            budget: self.limits.max_model_bytes,
-        });
-        let mut output_hash = decoded.stdout.as_bytes().to_vec();
-        output_hash.extend_from_slice(decoded.stderr.as_bytes());
-
-        let output = ShellOutput {
-            code,
-            exit_code,
-            signal,
-            stdout: decoded.stdout,
-            stderr: decoded.stderr,
-            duration_ms: clock.elapsed_ms(),
-            bytes_read: decoded.bytes_read,
-            truncated: decoded.truncated,
-            cwd: request.cwd.clone(),
-            summary: decoded.summary,
-            reason,
-            request_digest: clock.digest,
-            output_hash: Digest::of(&output_hash),
-            started_at: clock.started_at,
-            ended_at: Timestamp::now(),
-        };
-        self.report(&output, command_line)
+        let output = super::results::finish_output(&handle, &waited, &drained);
+        handle.render_output(&output)
     }
 
     /// Starts one reader per pipe. Each redacts before it keeps anything, so no
@@ -275,4 +250,27 @@ impl ShellTool {
         };
         Waited { status, how }
     }
+}
+
+fn detach_legacy(mut handle: ShellHandle) {
+    let (Some(child), Some(terminator), Some(streams)) = (
+        handle.child.take(),
+        handle.terminator.take(),
+        handle.streams.take(),
+    ) else {
+        return;
+    };
+    let deadline = handle
+        .timeout
+        .map(|bound| bound.saturating_sub(handle.clock.started.elapsed()));
+    let detector = Detached {
+        child,
+        stdout_task: streams.stdout_task,
+        stderr_task: streams.stderr_task,
+        deadline,
+        cancellation: handle.cancellation.clone(),
+        grace: handle.limits.grace,
+        terminator,
+    };
+    tokio::spawn(detector.hold());
 }

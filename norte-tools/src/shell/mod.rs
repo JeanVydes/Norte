@@ -47,8 +47,8 @@ use tokio::time::timeout as with_timeout;
 
 mod capture;
 mod decode;
-mod detached;
 mod exec;
+mod handle;
 mod redact;
 mod waiting;
 
@@ -56,6 +56,7 @@ mod limits;
 mod renderer;
 mod types;
 
+pub use handle::{ShellHandle, ShellSnapshot, ShellStart};
 pub use limits::ShellLimits;
 pub use renderer::{PlainShellRenderer, ShellRenderer};
 pub use types::{DEFAULT_SHELL, ShellCode, ShellOutput, ShellRequest};
@@ -67,7 +68,7 @@ mod runner;
 use audit::audit;
 pub use audit::shell_tool;
 use process::{Signal, kill_group};
-use results::{append, describe_command, outcome, render, stdin_code, wait_reason};
+use results::{describe_command, render, stdin_code};
 pub use runner::{CommandRunner, GroupTerminator, LocalRunner, Spawned, Terminator};
 
 use capture::{Captured, Decode, Decoded, SharedCapture, StreamReader, StreamRole};

@@ -12,7 +12,7 @@ use tokio::time::timeout as with_timeout;
 use super::process::{ProcessFd, reap_child};
 pub use super::snapshot::{ShellSnapshot, ShellSnapshotReader};
 use super::snapshot::{SnapshotSources, decode_snapshot};
-use super::waiting::{Streams, Wait, Waited};
+use super::waiting::{Streams, Wait, Waited, wait_owned};
 use super::{
     Clock, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest, Signal, Terminator,
     audit, kill_group, render,
@@ -247,65 +247,4 @@ impl Drop for ShellHandle {
             streams.stderr_task.abort();
         }
     }
-}
-
-async fn wait_owned(
-    child: &mut Child,
-    pid: Option<u32>,
-    pidfd: Option<&ProcessFd>,
-    terminator: &mut Box<dyn Terminator>,
-    deadline: Option<Duration>,
-    grace: Duration,
-    cancellation: &Cancellation,
-) -> Waited {
-    let bounded = async move {
-        match deadline {
-            Some(bound) => tokio::time::sleep(bound).await,
-            None => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(target_os = "linux")]
-    if terminator.is_local_group() {
-        if let Some(fd) = pidfd {
-            let how = tokio::select! {
-                exited = fd.wait_exit_unreaped() => {
-                    if exited {
-                        return Waited {
-                            // Reaped strictly after `Streams::drain`.
-                            status: Err(std::io::Error::other("pending leader reap")),
-                            how: Wait::Exited,
-                        };
-                    }
-                    return Waited {
-                        status: child.wait().await,
-                        how: Wait::Exited,
-                    };
-                }
-                () = bounded => {
-                    kill_group(pid, Some(fd), Signal::Terminate, child);
-                    let _ = with_timeout(grace, fd.wait_exit_unreaped()).await;
-                    kill_group(pid, Some(fd), Signal::Kill, child);
-                    Wait::TimedOut
-                }
-                () = cancellation.cancelled() => {
-                    kill_group(pid, Some(fd), Signal::Terminate, child);
-                    let _ = with_timeout(grace, fd.wait_exit_unreaped()).await;
-                    kill_group(pid, Some(fd), Signal::Kill, child);
-                    Wait::Cancelled
-                }
-            };
-            return Waited {
-                // Reaped strictly after `Streams::drain` so PID/PGID stay pinned.
-                status: Err(std::io::Error::other("pending leader reap")),
-                how,
-            };
-        }
-    }
-    let _ = (pid, pidfd);
-    let (status, how) = tokio::select! {
-        status = child.wait() => (status, Wait::Exited),
-        () = bounded => (terminator.terminate(child, grace).await, Wait::TimedOut),
-        () = cancellation.cancelled() => (terminator.terminate(child, grace).await, Wait::Cancelled),
-    };
-    Waited { status, how }
 }

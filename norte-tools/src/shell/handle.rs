@@ -34,10 +34,11 @@ use super::{
 /// - On **Linux 5.3+**, a `pidfd` pins the leader in zombie state across group
 ///   `SIGKILL` and stream draining before reaping.
 /// - For **interactive PTYs**, closing the PTY master delivers kernel-atomic
-///   `SIGHUP` to the controlling terminal's session. POSIX provides no atomic
-///   race-free syscall to kill grandchildren that switched into a different
-///   process group (job control) or called `setsid()`; this handle is **not**
-///   an OS sandbox.
+///   `SIGHUP` to the controlling terminal's **foreground** process group.
+///   POSIX provides no atomic race-free syscall to kill grandchildren that
+///   moved into a separate background job-control process group (or called
+///   `setsid()`) and ignore `SIGHUP`; historical session IDs are never scanned
+///   via `/proc` or signalled after reap. This handle is **not** an OS sandbox.
 /// - On **non-Linux Unix** (or Linux kernels without `pidfd_open`), `SIGTERM`
 ///   and `SIGKILL` are issued only while the leader is unreaped.
 pub struct ShellHandle {

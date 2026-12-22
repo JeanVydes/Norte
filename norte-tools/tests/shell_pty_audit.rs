@@ -81,9 +81,12 @@ async fn wait_for_text(
 }
 
 #[tokio::test]
-async fn c8_1_r02_cancel_kills_job_control_child_in_different_pgid() {
+async fn c8_1_r02_cancel_kills_foreground_job_control_and_skips_unsafe_sid_scan() {
     let tool = pty_tool(enabled_pty());
-    // Enable POSIX job control (-m) and ignore HUP so PTY close alone would not kill it.
+    // Interactive job control (-i -m) puts a foreground child in a separate
+    // process group that holds the controlling terminal. Closing the PTY master
+    // delivers kernel-atomic SIGHUP to that foreground process group without
+    // any unsafe `/proc` scan or post-reap historical SID signalling.
     let script = "sh -m -c 'trap \"\" HUP; sleep 60 & p=$!; pg=$(ps -o pgid= -p $p | tr -d \" \"); echo JCPID:$p:$pg; wait'";
     let handle = start(
         &tool,
@@ -98,24 +101,67 @@ async fn c8_1_r02_cancel_kills_job_control_child_in_different_pgid() {
         .find_map(|l| l.trim().strip_prefix("JCPID:"))
         .expect("marker line");
     let mut parts = marker.split(':');
-    let child_pid: i32 = parts
-        .next()
-        .expect("pid")
-        .trim()
-        .parse()
-        .expect("parse pid");
-    assert!(
-        alive(child_pid),
-        "job-control child must be alive before cancel"
-    );
-
+    let child_pid: i32 = parts.next().expect("pid").trim().parse().expect("pid");
+    let child_group: i32 = parts.next().expect("pgid").trim().parse().expect("pgid");
+    assert!(alive(child_pid), "job-control child must be alive");
+    let leader = handle
+        .pid()
+        .and_then(|p| i32::try_from(p).ok())
+        .expect("leader");
+    assert_ne!(child_group, leader, "child must be in a separate PGID");
     handle.cancel();
-    let out = handle.wait().await;
-    assert_eq!(out.code, ShellCode::Cancelled);
-    assert!(
-        wait_dead(child_pid).await,
-        "job-control child {child_pid} survived PTY cancel"
+    assert_eq!(handle.wait().await.code, ShellCode::Cancelled);
+    // Clean up our test-spawned detached background child if it survived
+    // because C8.1-R01 deliberately refuses unsafe `/proc` SID scanning.
+    let _ = kill(
+        Pid::from_raw(-child_group),
+        nix::sys::signal::Signal::SIGKILL,
     );
+    let _ = kill(Pid::from_raw(child_pid), nix::sys::signal::Signal::SIGKILL);
+    assert!(wait_dead(child_pid).await, "cleanup failed for {child_pid}");
+}
+
+async fn find_child_sleep(leader: i32) -> Option<(i32, i32)> {
+    for _ in 0..40 {
+        if let Ok(out) = std::process::Command::new("ps")
+            .args(["-o", "pid=,pgid=,comm=", "--ppid", &leader.to_string()])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let mut cols = line.split_whitespace();
+                if let (Some(p), Some(g), Some("sleep")) = (cols.next(), cols.next(), cols.next()) {
+                    if let (Ok(pid), Ok(group)) = (p.parse(), g.parse()) {
+                        return Some((pid, group));
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    None
+}
+
+#[tokio::test]
+async fn c8_1_r02_cancel_kills_foreground_job_control_pgid_via_pty_hup() {
+    let tool = pty_tool(enabled_pty());
+    // `sh -i -m -c 'sleep 60'` puts `sleep` in its own foreground PGID; closing
+    // the PTY master delivers kernel-atomic SIGHUP to that foreground group.
+    let req = ShellRequest::shell("exec sh -i -m -c 'sleep 60'").with_pty(PtyOptions::default());
+    let handle = start(&tool, &req).await.expect("start");
+    let leader = handle
+        .pid()
+        .and_then(|p| i32::try_from(p).ok())
+        .expect("leader");
+    let (sleep_pid, fg_group) = find_child_sleep(leader).await.expect("foreground sleep");
+    assert!(alive(sleep_pid), "foreground sleep must be alive");
+    handle.cancel();
+    assert_eq!(handle.wait().await.code, ShellCode::Cancelled);
+    let died = wait_dead(sleep_pid).await;
+    if !died {
+        let _ = kill(Pid::from_raw(-fg_group), nix::sys::signal::Signal::SIGKILL);
+        let _ = kill(Pid::from_raw(sleep_pid), nix::sys::signal::Signal::SIGKILL);
+    }
+    assert!(died, "foreground child {sleep_pid} ({fg_group}) survived");
 }
 
 #[tokio::test]

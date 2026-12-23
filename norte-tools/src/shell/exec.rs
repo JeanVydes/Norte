@@ -29,6 +29,12 @@ impl ShellTool {
             &describe_command(&request.shell, &request.script),
             &self.secrets,
         );
+        if request.mode == super::pty_types::ShellMode::Pty && !self.limits.pty.enabled {
+            return Ok(ShellStart::Failed(clock.failed(
+                ShellCode::Unsupported,
+                "interactive PTY mode is disabled by host limits",
+            )));
+        }
         if cancellation.is_cancelled() {
             return Ok(ShellStart::Failed(clock.failed(
                 ShellCode::Cancelled,
@@ -42,6 +48,17 @@ impl ShellTool {
                 return Ok(ShellStart::Failed(clock.failed(code, error.to_string())));
             }
         };
+        if request.mode == super::pty_types::ShellMode::Pty {
+            return Ok(super::pty::start_pty(
+                self,
+                request,
+                context,
+                cancellation,
+                clock,
+                command_line,
+                stdin,
+            ));
+        }
         let mut spawned = match self
             .runner
             .spawn(request, self.build_command(request))
@@ -62,14 +79,26 @@ impl ShellTool {
             })
         });
         let (streams, cap) = self.start_readers(context, request, &mut spawned.child);
-        let snapshot = (Arc::clone(&streams.stdout), Arc::clone(&streams.stderr));
+        let snapshot = (
+            Arc::clone(&streams.stdout),
+            Arc::clone(&streams.stderr),
+            streams.merged.clone(),
+        );
+        let pidfd = spawned
+            .terminator
+            .is_local_group()
+            .then(|| super::process::ProcessFd::open(spawned.pid))
+            .flatten();
         Ok(ShellStart::Started(ShellHandle {
             child: Some(spawned.child),
             pid: spawned.pid,
+            pidfd,
             terminator: Some(spawned.terminator),
             stdin_task,
             streams: Some(streams),
             snapshot,
+            pty: None,
+            terminal: None,
             request: request.clone(),
             limits: self.limits,
             renderer: Arc::clone(&self.renderer),

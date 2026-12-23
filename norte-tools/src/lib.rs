@@ -42,9 +42,11 @@ pub use read::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use shell::{
-    CommandRunner, LocalRunner, PlainShellRenderer, ShellCode, ShellHandle, ShellLimits,
-    ShellOutput, ShellRenderer, ShellRequest, ShellSnapshot, ShellSnapshotReader, ShellStart,
-    ShellTool, Spawned, Terminator, shell_tool,
+    CommandRunner, LocalRunner, PlainShellRenderer, PtyLimits, PtyOptions, PtySize, ShellCode,
+    ShellControlKey, ShellHandle, ShellLimits, ShellMode, ShellOutput, ShellProjection,
+    ShellRenderer, ShellRequest, ShellSnapshot, ShellSnapshotReader, ShellStart, ShellTool,
+    Spawned, TerminalControl, TerminalControlError, TerminalReader, TerminalView, Terminator,
+    shell_tool,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use write::{WriteCode, WriteOutput, WriteRequest, WriteTool, write_tool};

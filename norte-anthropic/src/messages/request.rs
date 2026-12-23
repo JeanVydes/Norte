@@ -32,7 +32,9 @@ mod tests;
 use super::block::{TextKind, ToolUseBlock, ToolUseKind};
 pub(super) use cache::CacheControl;
 pub use cache::CacheTtl;
-use cache::{boundary_at, cache_control, cache_ttl, has_cache_control};
+use cache::{
+    boundary_at, cache_control, cache_ttl, cap_boundaries, has_cache_control, is_ttl_extension,
+};
 use calls::{CallIndex, call_index, vendor_call};
 use choice::{ToolChoiceBody, tool_choice};
 use content::{build_messages, system_blocks, text_block};
@@ -112,10 +114,10 @@ pub(crate) fn prepare(
     mode: Mode,
 ) -> Result<Prepared> {
     let omit_breakpoints = quirks.contains(&Quirk::NoPromptCacheBreakpoints);
-    let boundaries = if omit_breakpoints {
-        &[]
+    let capped = if omit_breakpoints {
+        Vec::new()
     } else {
-        request.cache_boundaries.as_slice()
+        cap_boundaries(&request.cache_boundaries)
     };
     let body = build_typed(
         model,
@@ -123,17 +125,17 @@ pub(crate) fn prepare(
         capabilities,
         request,
         mode,
-        boundaries,
+        capped.as_slice(),
         quirks,
     )?;
     let extension_keys = request
         .extensions
         .keys()
-        .filter(|key| key.family().map(norte_core::WireFamily::as_str) == Some(WIRE_MESSAGES));
+        .filter(|key| key.family().as_str() == WIRE_MESSAGES && !is_ttl_extension(key));
     if mode != Mode::Stream
         && extension_keys
             .clone()
-            .any(|key| key.path().and_then(|p| p.split('.').next()) == Some("stream"))
+            .any(|key| key.path().split('.').next() == Some("stream"))
     {
         return Err(Error::Capability {
             model: model.clone(),
@@ -146,7 +148,13 @@ pub(crate) fn prepare(
         let Value::Object(mut object) = serde_json::to_value(body)? else {
             return Err(Error::Codec("expected Messages object".into()));
         };
-        splice_vendor_extensions(model, WIRE_MESSAGES, &request.extensions, &mut object)?;
+        let forward: std::collections::BTreeMap<_, _> = request
+            .extensions
+            .iter()
+            .filter(|(key, _)| !is_ttl_extension(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        splice_vendor_extensions(model, WIRE_MESSAGES, &forward, &mut object)?;
         Prepared::Extended(object)
     };
     if omit_breakpoints && has_cache_control(&serde_json::to_value(&body)?) {

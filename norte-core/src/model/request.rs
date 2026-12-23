@@ -5,13 +5,13 @@ use serde_json::Value;
 
 use crate::capability::ReasoningRequest;
 use crate::domain::message::Message;
-use crate::id::{ModelRef, VendorExtensionKey};
+use crate::id::{CacheKey, ModelRef, VendorExtensionKey};
 use crate::model::{GenerationParams, StreamLimits};
 use crate::tool::ToolSpec;
 use std::collections::BTreeMap;
 
 /// Everything an adapter needs to produce one generation. Messages are the
-/// whole conversation, in order; the last one is what the model must answer.
+/// whole conversation, in order; the last one is what must be answered.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelRequest {
     /// The exact model that must answer.
@@ -33,6 +33,10 @@ pub struct ModelRequest {
     /// reconstruction and unchanged when a new turn is appended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cache_boundaries: Vec<u32>,
+    /// Optional provider-neutral stable key for prompt-cache routing (for
+    /// example `OpenAI`'s `prompt_cache_key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<CacheKey>,
     /// Vendor request extras, keyed `<wire-family>:<field>`; the adapter whose
     /// family matches splices them into its body (Section 12).
     pub extensions: BTreeMap<VendorExtensionKey, Value>,
@@ -51,7 +55,15 @@ impl ModelRequest {
             params: GenerationParams::default(),
             limits: StreamLimits::default(),
             cache_boundaries: Vec::new(),
+            cache_key: None,
             extensions: BTreeMap::new(),
         }
+    }
+
+    /// Sets the stable prompt-cache routing key on this request.
+    #[must_use]
+    pub fn with_cache_key(mut self, key: CacheKey) -> Self {
+        self.cache_key = Some(key);
+        self
     }
 }

@@ -66,6 +66,7 @@ pub(super) fn prepare(
                 model,
                 continuity,
                 &calls,
+                &request.messages,
                 conversation,
                 &Boundaries {
                     ends: boundaries,

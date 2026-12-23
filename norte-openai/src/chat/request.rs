@@ -5,9 +5,8 @@
 //! ([`messages`]), the tools and their choice ([`tools`]), the media blocks
 //! ([`media`]), the vendor call ids ([`calls`]) and the quirks ([`quirks`]).
 
-use norte_core::{Error, ModelRef, ModelRequest, Result, SESSION_EXTENSION};
+use norte_core::{Error, ModelRef, ModelRequest, Result};
 use norte_http::{Quirk, Quirks};
-use serde_json::Value;
 
 use super::types::{ChatBody, StreamOptions};
 use crate::WIRE_CHAT;
@@ -120,10 +119,9 @@ pub(super) fn prepare(
             None
         } else {
             request
-                .extensions
-                .get(&SESSION_EXTENSION)
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
+                .cache_key
+                .as_ref()
+                .map(|key| key.as_str().to_owned())
         },
     };
     crate::request_extensions::prepare(

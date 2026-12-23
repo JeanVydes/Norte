@@ -50,12 +50,37 @@ impl AnthropicContinuity {
         ))
     }
 
-    /// Decodes a token back into the vendor `JSON` it was built from.
+    /// Decodes a token back into the vendor `JSON` it was built from after
+    /// verifying its wire family, schema version, and scope match this adapter.
     ///
     /// # Errors
     ///
-    /// Returns a codec error when the payload is not valid `JSON`.
+    /// Returns a codec error when the token belongs to another wire, schema
+    /// version, or model scope, or when its payload is not valid `JSON`.
     pub fn decode(&self, token: &ContinuityToken) -> Result<Value> {
+        if token.family != self.family {
+            return Err(Error::Codec(format!(
+                "anthropic continuity: token belongs to wire `{}`, expected `{}`",
+                token.family, self.family
+            )));
+        }
+        if token.schema_version != SCHEMA_VERSION {
+            return Err(Error::Codec(format!(
+                "anthropic continuity: unsupported schema version {}",
+                token.schema_version
+            )));
+        }
+        let scope_ok = matches!(
+            &token.scope,
+            ContinuityScope::Any
+                | ContinuityScope::Exact(_) if matches!(&token.scope, ContinuityScope::Any)
+                    || matches!(&token.scope, ContinuityScope::Exact(m) if *m == self.model)
+        );
+        if !scope_ok {
+            return Err(Error::Codec(
+                "anthropic continuity: token scope does not match the bound model".to_owned(),
+            ));
+        }
         serde_json::from_slice(token.payload()).map_err(Error::from)
     }
 }

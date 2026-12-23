@@ -52,9 +52,7 @@ impl CacheTtl {
 /// express.
 pub(crate) fn cache_ttl(request: &ModelRequest) -> Result<Option<String>> {
     let requested: Option<&Value> = request.extensions.iter().find_map(|(key, value)| {
-        (key.family().map(norte_core::WireFamily::as_str) == Some(WIRE_CONVERSE)
-            && key.path() == Some(CACHE_TTL))
-        .then_some(value)
+        (key.family().as_str() == WIRE_CONVERSE && key.path() == CACHE_TTL).then_some(value)
     });
     let Some(value) = requested else {
         return Ok(None);

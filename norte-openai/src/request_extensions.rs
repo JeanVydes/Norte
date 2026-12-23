@@ -1,9 +1,7 @@
 //! Native request bodies stay typed unless the host explicitly supplies dotted wire extras.
 use std::collections::BTreeMap;
 
-use norte_core::{
-    Error, ModelRef, Result, VendorExtensionKey, WireFamily, splice_vendor_extensions,
-};
+use norte_core::{Error, ModelRef, Result, VendorExtensionKey, splice_vendor_extensions};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -24,11 +22,7 @@ pub(crate) fn prepare<T: Serialize>(
     named: Option<BTreeMap<String, norte_http::FieldValue>>,
     check: impl FnOnce(&Map<String, Value>) -> Result<()>,
 ) -> Result<Body<T>> {
-    if named.is_none()
-        && !extensions
-            .keys()
-            .any(|key| key.family().map(WireFamily::as_str) == Some(family))
-    {
+    if named.is_none() && !extensions.keys().any(|key| key.family().as_str() == family) {
         return Ok(Body::Native(native));
     }
     let Value::Object(mut fields) = serde_json::to_value(native)? else {
@@ -56,11 +50,8 @@ pub(crate) fn reject_stream_options(
     extensions: &Extensions,
 ) -> Result<()> {
     if extensions.keys().any(|key| {
-        key.family().map(WireFamily::as_str) == Some(family)
-            && key
-                .path()
-                .and_then(|p| p.split('.').next())
-                .is_some_and(is_stream_option)
+        key.family().as_str() == family
+            && key.path().split('.').next().is_some_and(is_stream_option)
     }) {
         return Err(Error::Capability {
             model: model.clone(),

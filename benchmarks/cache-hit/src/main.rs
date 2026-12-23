@@ -375,7 +375,12 @@ async fn ask(
         let mut stream = session.model.stream(request).await?;
         let mut accumulator = StreamAccumulator::new(StreamLimits::default());
         while let Some(event) = stream.next().await {
-            accumulator.apply(event?)?;
+            let event = event?;
+            if let norte_core::StreamEvent::Continuity { index, fragment } = event {
+                accumulator.merge_continuity(index, fragment, session.model.continuity())?;
+            } else {
+                accumulator.apply(event)?;
+            }
         }
         let finished = accumulator.finish()?;
         let message = Message::new(Role::Assistant, finished.parts);
@@ -577,7 +582,7 @@ impl Bench {
             lines.push((format!("request {}", index + 1), request.clone()));
         }
 
-        let mut previous: Option<(String, Vec<Value>)> = None;
+        let mut previous: Option<(String, RequestRecord)> = None;
         for (label, request) in lines {
             let messages = messages_of(&request.body);
             let bytes = request.bytes;
@@ -586,17 +591,27 @@ impl Bench {
                     println!("  {label}: {} message(s), {bytes} bytes", messages.len());
                     (None, None, None)
                 }
-                Some((before_label, previous_messages)) => {
-                    let shared = messages.len().min(previous_messages.len());
-                    let same = previous_messages.len() >= shared
-                        && messages[..shared] == previous_messages[..shared];
-                    let digest =
-                        Digest::of_json(&Value::Array(messages[..shared].to_vec())).to_string();
+                Some((before_label, prev)) => {
+                    let prev_messages = messages_of(&prev.body);
+                    let shared = messages.len().min(prev_messages.len());
+                    let envelope_same = prefix_envelope(&request.body) == prefix_envelope(&prev.body);
+                    let struct_same = envelope_same
+                        && prev_messages.len() >= shared
+                        && messages[..shared] == prev_messages[..shared];
+                    let curr_bytes = serde_json::to_vec(&messages[..shared]).unwrap_or_default();
+                    let prev_bytes = serde_json::to_vec(&prev_messages[..shared]).unwrap_or_default();
+                    let bytes_same = envelope_same && curr_bytes == prev_bytes;
+                    let same = struct_same && bytes_same;
+                    let digest = Digest::of(&curr_bytes).to_string();
+                    let verdict = match (struct_same, bytes_same) {
+                        (true, true) => "structural+byte-identical",
+                        (true, false) => "STRUCTURAL-ONLY (bytes drifted)",
+                        _ => "CHANGED",
+                    };
                     println!(
                         "  {label}: {} message(s), {bytes} bytes, {shared} shared with \
-                         {before_label} — {} ({digest})",
+                         {before_label} — {verdict} ({digest})",
                         messages.len(),
-                        if same { "byte-identical" } else { "CHANGED" }
                     );
                     (Some(shared), Some(same), Some(digest))
                 }
@@ -610,7 +625,7 @@ impl Bench {
                 same,
                 digest,
             });
-            previous = Some((label, messages));
+            previous = Some((label, request));
         }
     }
 
@@ -645,6 +660,17 @@ fn messages_of(request: &Value) -> Vec<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
+}
+
+fn prefix_envelope(request: &Value) -> Value {
+    serde_json::json!({
+        "model": request.get("model"),
+        "tools": request.get("tools"),
+        "prompt_cache_key": request.get("prompt_cache_key"),
+        "instructions": request.get("instructions"),
+        "system": request.get("system"),
+        "reasoning": request.get("reasoning"),
+    })
 }
 
 fn reported_cost(usage: &Usage) -> Option<f64> {

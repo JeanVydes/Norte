@@ -9,15 +9,11 @@ use crate::capability::GenerationCapabilities;
 use crate::domain::continuity::{ContinuityFragment, ContinuityToken, ReplayDecision};
 use crate::domain::message::Message;
 use crate::error::{Error, Result};
-use crate::id::{ModelRef, ToolName, VendorExtensionKey, WireFamily};
+use crate::id::{ModelRef, ToolName};
 use crate::stream::StreamEvent;
 
 /// The boxed event stream one model call returns.
 pub type ModelStream = Pin<Box<dyn Stream<Item = Result<StreamEvent>> + Send + 'static>>;
-
-/// Request extension key carrying the originating session id, so adapters can
-/// derive a stable provider cache key without inventing their own identity.
-pub const SESSION_EXTENSION: VendorExtensionKey = VendorExtensionKey::Session;
 
 /// Session-metadata key carrying the effective request options of the last turn
 /// (FR-EXP-7). This is a convention for hosts that persist turn options;

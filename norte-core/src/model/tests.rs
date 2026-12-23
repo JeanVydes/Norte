@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::id::{VendorExtensionKey, WireFamily};
 
 fn model() -> ModelRef {
     ModelRef::new(
@@ -118,7 +119,12 @@ fn turn_options_overlay_merges_extensions_per_key() {
 #[test]
 fn extension_keys_round_trip_as_map_keys_and_validate_paths() {
     let extensions = BTreeMap::from([
-        (VendorExtensionKey::Session, json!("session-1")),
+        (
+            "openai.chat:metadata.trace"
+                .parse()
+                .expect("vendor extension key"),
+            json!("trace-1"),
+        ),
         (
             "google.gemini:generationConfig.responseModalities"
                 .parse()
@@ -130,6 +136,7 @@ fn extension_keys_round_trip_as_map_keys_and_validate_paths() {
     let decoded: BTreeMap<VendorExtensionKey, Value> =
         serde_json::from_str(&encoded).expect("deserialize map");
     assert_eq!(decoded, extensions);
+    assert!("session".parse::<VendorExtensionKey>().is_err());
     assert!(
         "google.gemini:generationConfig..temperature"
             .parse::<VendorExtensionKey>()

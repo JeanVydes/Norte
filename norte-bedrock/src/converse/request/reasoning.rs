@@ -15,7 +15,9 @@
 //! block could be decoded, and a token the policy blocks is an error the host
 //! sees rather than a request that silently loses its reasoning.
 
-use norte_core::{ContinuityAdapter, Error, ModelRef, ReasoningPart, ReplayDecision, Result};
+use norte_core::{
+    ContinuityAdapter, Error, Message, ModelRef, ReasoningPart, ReplayDecision, Result,
+};
 
 use super::super::types::messages::ContentBlock;
 use super::super::types::tools::{ReasoningContent, ReasoningText};
@@ -29,12 +31,13 @@ use crate::continuity::{BedrockContinuity, BedrockContinuityPayload};
 pub(super) fn replay(
     model: &ModelRef,
     continuity: &BedrockContinuity,
+    history: &[Message],
     reasoning: &ReasoningPart,
 ) -> Result<Option<ContentBlock>> {
     let Some(token) = &reasoning.continuity else {
         return Ok(None);
     };
-    match continuity.replay(model, &[], token) {
+    match continuity.replay(model, history, token) {
         ReplayDecision::Replay => {}
         ReplayDecision::Block(reason) => return Err(Error::ContinuityBlocked(reason)),
         // A downgrade would have to say what the reasoning becomes when it

@@ -22,6 +22,13 @@ use super::media::media_block;
 
 /// The input items of `messages`, with a cache breakpoint after each boundary.
 ///
+/// `offset` is the count of leading instruction messages extracted into the
+/// top-level `instructions` field; `boundaries` are 1-based exclusive end
+/// indices into the full native conversation. Boundaries targeting extracted
+/// instructions (`<= offset`) or messages that emit no cacheable message
+/// content (such as bare `function_call` / `function_call_output` items) are
+/// omitted rather than misattributed to an unrelated turn.
+///
 /// # Errors
 ///
 /// Returns an error when a part cannot be expressed on this wire.
@@ -29,17 +36,17 @@ pub(super) fn build(
     continuity: &crate::continuity::OpenAiContinuity,
     calls: &CallIndex,
     messages: &[Message],
+    offset: usize,
     boundaries: &[u32],
 ) -> Result<Vec<InputItem>> {
     let mut items = Vec::new();
-    let mut last_content: Option<(usize, usize)> = None;
     for (position, message) in messages.iter().enumerate() {
         let start = items.len();
         push_message(continuity, calls, message, &mut items)?;
-        update_last_content(&items, start, &mut last_content);
-        let end = u32::try_from(position.saturating_add(1)).unwrap_or(u32::MAX);
+        let end =
+            u32::try_from(offset.saturating_add(position).saturating_add(1)).unwrap_or(u32::MAX);
         if boundaries.contains(&end) {
-            if let Some((item, block)) = last_content {
+            if let Some((item, block)) = last_content_in_slice(&items, start) {
                 set_breakpoint(&mut items, item, block);
             }
         }
@@ -245,19 +252,19 @@ fn tool_output_blocks(result: &ToolResultPart) -> Result<Vec<ContentBlock>> {
     Ok(blocks)
 }
 
-fn update_last_content(items: &[InputItem], start: usize, last: &mut Option<(usize, usize)>) {
-    let Some(tail) = items.get(start..) else {
-        return;
-    };
+fn last_content_in_slice(items: &[InputItem], start: usize) -> Option<(usize, usize)> {
+    let tail = items.get(start..)?;
+    let mut last = None;
     for (offset, item) in tail.iter().enumerate() {
         let InputItem::Message(message) = item else {
             continue;
         };
         if !message.content.is_empty() {
             let block = message.content.len().saturating_sub(1);
-            *last = Some((start.saturating_add(offset), block));
+            last = Some((start.saturating_add(offset), block));
         }
     }
+    last
 }
 
 /// Wraps content blocks as message entries, with no cache breakpoint yet: a

@@ -109,36 +109,82 @@ impl Part {
         }
     }
 
-    /// The same part with its continuity token removed, used when an adapter
-    /// decides the token cannot be replayed.
+    /// Whether this part or any nested `ToolResult` part carries a continuity
+    /// token.
     #[must_use]
-    pub fn without_continuity(self) -> Self {
-        match self {
-            Part::Text(mut part) => {
-                part.continuity = None;
-                Part::Text(part)
+    pub fn has_continuity(&self) -> bool {
+        let mut stack = vec![self];
+        while let Some(part) = stack.pop() {
+            if part.continuity().is_some() {
+                return true;
             }
-            Part::Reasoning(mut part) => {
-                part.continuity = None;
-                Part::Reasoning(part)
+            if let Part::ToolResult(result) = part {
+                stack.extend(result.parts.iter());
             }
-            Part::ToolCall(mut part) => {
-                part.continuity = None;
-                Part::ToolCall(part)
-            }
-            Part::ProviderToolCall(mut part) => {
-                part.continuity = None;
-                Part::ProviderToolCall(part)
-            }
-            Part::ProviderToolResult(mut part) => {
-                part.continuity = None;
-                Part::ProviderToolResult(part)
-            }
-            Part::Refusal(part) => Part::Refusal(part),
-            Part::ToolResult(part) => Part::ToolResult(part),
-            Part::Media(part) => Part::Media(part),
-            Part::Extension(part) => Part::Extension(part),
         }
+        false
+    }
+
+    /// Visits every continuity token carried by this part and any nested
+    /// `ToolResult` parts in pre-order, enforcing explicit depth and part
+    /// traversal bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::InvalidInput`] if nesting exceeds `max_depth`
+    /// or total visited parts exceed `max_parts`, or propagates any error from
+    /// `visit`.
+    pub fn try_visit_continuity<'a>(
+        &'a self,
+        max_depth: usize,
+        max_parts: usize,
+        visited_parts: &mut usize,
+        visit: &mut impl FnMut(&'a ContinuityToken) -> Result<(), crate::Error>,
+    ) -> Result<(), crate::Error> {
+        let mut stack = vec![(self, 0_usize)];
+        while let Some((part, depth)) = stack.pop() {
+            if depth > max_depth {
+                return Err(crate::Error::InvalidInput(
+                    "nested tool result parts exceed continuity traversal depth".to_owned(),
+                ));
+            }
+            *visited_parts = visited_parts.saturating_add(1);
+            if *visited_parts > max_parts {
+                return Err(crate::Error::InvalidInput(
+                    "parts exceed continuity traversal bound".to_owned(),
+                ));
+            }
+            if let Some(token) = part.continuity() {
+                visit(token)?;
+            }
+            if let Part::ToolResult(result) = part {
+                let next_depth = depth.saturating_add(1);
+                for nested in result.parts.iter().rev() {
+                    stack.push((nested, next_depth));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The same part with its continuity tokens removed, including any tokens
+    /// carried by nested `ToolResult` parts, used when an adapter or host
+    /// decides the tokens cannot be replayed.
+    #[must_use]
+    pub fn without_continuity(mut self) -> Self {
+        let mut stack = vec![&mut self];
+        while let Some(part) = stack.pop() {
+            match part {
+                Part::Text(text) => text.continuity = None,
+                Part::Reasoning(reasoning) => reasoning.continuity = None,
+                Part::ToolCall(call) => call.continuity = None,
+                Part::ProviderToolCall(call) => call.continuity = None,
+                Part::ProviderToolResult(result) => result.continuity = None,
+                Part::ToolResult(result) => stack.extend(result.parts.iter_mut()),
+                Part::Refusal(_) | Part::Media(_) | Part::Extension(_) => {}
+            }
+        }
+        self
     }
 
     /// Maps every inline media source through `f`, used when the engine

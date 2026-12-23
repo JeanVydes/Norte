@@ -1,10 +1,13 @@
 //! The `cache_control` breakpoints this wire places, and the TTL they carry.
 
-use norte_core::ModelRequest;
+use norte_core::{ModelRequest, VendorExtensionKey};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::WIRE_MESSAGES;
+
+/// Maximum explicit `cache_control` breakpoints Anthropic Messages accepts per request.
+const MAX_BREAKPOINTS: usize = 4;
 
 /// A cache breakpoint.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -78,6 +81,35 @@ pub(super) fn cache_control(ttl: CacheTtl) -> CacheControl {
     }
 }
 
+/// Whether `key` is the Anthropic-local `cache_control_ttl` knob consumed by
+/// the breakpoint encoder rather than forwarded as a top-level request field.
+pub(super) fn is_ttl_extension(key: &VendorExtensionKey) -> bool {
+    key.family().as_str() == WIRE_MESSAGES && key.path() == CACHE_CONTROL_TTL
+}
+
+/// Deduplicates, sorts, and caps breakpoints to Anthropic's 4-breakpoint wire
+/// ceiling, preserving the first (instruction) boundary plus the most recent
+/// trailing boundaries when more than 4 are requested.
+pub(super) fn cap_boundaries(boundaries: &[u32]) -> Vec<u32> {
+    let mut unique: Vec<u32> = boundaries.iter().copied().filter(|b| *b > 0).collect();
+    unique.sort_unstable();
+    unique.dedup();
+    if unique.len() <= MAX_BREAKPOINTS {
+        return unique;
+    }
+    let mut kept = Vec::with_capacity(MAX_BREAKPOINTS);
+    if let Some(&first) = unique.first() {
+        kept.push(first);
+    }
+    let tail_start = unique
+        .len()
+        .saturating_sub(MAX_BREAKPOINTS.saturating_sub(1));
+    if let Some(tail) = unique.get(tail_start..) {
+        kept.extend_from_slice(tail);
+    }
+    kept
+}
+
 /// The requested TTL, read from the request's vendor extensions.
 ///
 /// A value that is not one of the two TTLs is the default, not an error the
@@ -87,10 +119,9 @@ pub(super) fn cache_ttl(request: &ModelRequest) -> CacheTtl {
         .extensions
         .iter()
         .find_map(|(key, value)| {
-            (key.path() == Some(CACHE_CONTROL_TTL)
-                && key.family().map(norte_core::WireFamily::as_str) == Some(WIRE_MESSAGES))
-            .then(|| value.as_str().and_then(CacheTtl::from_str))
-            .flatten()
+            is_ttl_extension(key)
+                .then(|| value.as_str().and_then(CacheTtl::from_str))
+                .flatten()
         })
         .unwrap_or_default()
 }

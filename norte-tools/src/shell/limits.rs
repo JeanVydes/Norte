@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use super::pty_types::PtyLimits;
+
 /// The host's bounds for every invocation: the executor's answers to "how long
 /// may this run", "how much may it write" and "how long do I wait for the pipes
 /// once it is gone".
@@ -33,6 +35,8 @@ pub struct ShellLimits {
     /// Bytes of the *last* output kept for the summary's tail, whatever
     /// [`Self::max_output_bytes`] kept at the front.
     pub tail_bytes: usize,
+    /// Host bounds for interactive PTY sessions (disabled by default).
+    pub pty: PtyLimits,
 }
 
 impl Default for ShellLimits {
@@ -46,6 +50,7 @@ impl Default for ShellLimits {
             max_output_bytes: 1024 * 1024,
             max_model_bytes: 32 * 1024,
             tail_bytes: 64 * 1024,
+            pty: PtyLimits::default(),
         }
     }
 }

@@ -10,31 +10,37 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout as with_timeout;
 
 use super::process::{ProcessFd, reap_child};
-pub use super::snapshot::{ShellSnapshot, ShellSnapshotReader};
+use super::pty_control::PtyController;
+pub use super::snapshot::{ShellSnapshot, ShellSnapshotReader, ShellStart};
 use super::snapshot::{SnapshotSources, decode_snapshot};
+use super::terminal::TerminalReader;
 use super::waiting::{Streams, Wait, Waited, wait_owned};
 use super::{
     Clock, ShellCode, ShellLimits, ShellOutput, ShellRenderer, ShellRequest, Signal, Terminator,
     audit, kill_group, render,
 };
 
-/// Result of attempting to start a shell process via [`super::ShellTool::start`].
-#[allow(
-    clippy::large_enum_variant,
-    reason = "start returns either the owned handle or the complete failed ShellOutput without extra boxing"
-)]
-pub enum ShellStart {
-    /// The process and its supervised helper tasks started and belong to this handle.
-    Started(ShellHandle),
-    /// The process could not start (cancelled before spawn, bad stdin, or spawn failure).
-    Failed(ShellOutput),
-}
-
-/// Owned handle to one running shell process, its pipe readers, and its stdin writer.
+/// Owned handle to one running shell process, its pipe/PTY readers, and its writer.
 ///
 /// Unlike detached background spawns, the caller owns every task associated with
 /// the process. Dropping a `ShellHandle` — or dropping an in-flight [`Self::wait`]
-/// future — signals termination of the process group and aborts its helper tasks.
+/// future — signals termination of the unreaped process group and aborts its
+/// helper tasks.
+///
+/// # Identity & containment guarantees
+/// - Historical PIDs/PGIDs/SIDs are never signalled after `child.wait()` reaps
+///   the leader (`child.id().is_none()`). No blocking `/proc` scans run in
+///   async code or `Drop`.
+/// - On **Linux 5.3+**, a `pidfd` pins the leader in zombie state across group
+///   `SIGKILL` and stream draining before reaping.
+/// - For **interactive PTYs**, closing the PTY master delivers kernel-atomic
+///   `SIGHUP` to the controlling terminal's **foreground** process group.
+///   POSIX provides no atomic race-free syscall to kill grandchildren that
+///   moved into a separate background job-control process group (or called
+///   `setsid()`) and ignore `SIGHUP`; historical session IDs are never scanned
+///   via `/proc` or signalled after reap. This handle is **not** an OS sandbox.
+/// - On **non-Linux Unix** (or Linux kernels without `pidfd_open`), `SIGTERM`
+///   and `SIGKILL` are issued only while the leader is unreaped.
 pub struct ShellHandle {
     pub(super) child: Option<Child>,
     pub(super) pid: Option<u32>,
@@ -43,6 +49,8 @@ pub struct ShellHandle {
     pub(super) stdin_task: Option<JoinHandle<()>>,
     pub(super) streams: Option<Streams>,
     pub(super) snapshot: SnapshotSources,
+    pub(super) pty: Option<PtyController>,
+    pub(super) terminal: Option<TerminalReader>,
     pub(super) request: ShellRequest,
     pub(super) limits: ShellLimits,
     pub(super) renderer: Arc<dyn ShellRenderer>,
@@ -148,6 +156,9 @@ impl ShellHandle {
     /// all helper tasks.
     pub async fn wait(mut self) -> ShellOutput {
         let mut waited = self.wait_process().await;
+        if let Some(pty) = self.pty.take() {
+            pty.close();
+        }
         self.drain_stdin().await;
         let drained = match (
             self.streams.as_mut(),
@@ -175,8 +186,14 @@ impl ShellHandle {
                 );
             }
         };
-        // Reap the leader strictly after group cleanup and stream draining so
-        // its PID/PGID stayed pinned for every signal issued above.
+        if let Some(terminal) = self.terminal.as_ref() {
+            if !drained.complete {
+                terminal.mark_eof(true);
+            }
+            terminal.freeze();
+        }
+        // Reap the leader strictly after group cleanup, PTY master close
+        // (kernel SIGHUP), and stream draining so its PID/PGID stayed pinned.
         if let Some(child) = self.child.as_mut() {
             if child.id().is_some() {
                 waited.status = reap_child(child, self.limits.grace).await;
@@ -231,6 +248,13 @@ impl ShellHandle {
 
 impl Drop for ShellHandle {
     fn drop(&mut self) {
+        if let Some(terminal) = self.terminal.as_ref() {
+            terminal.mark_eof(true);
+            terminal.freeze();
+        }
+        if let Some(pty) = self.pty.take() {
+            pty.close();
+        }
         if let Some(mut child) = self.child.take() {
             if child.id().is_some() {
                 kill_group(self.pid, self.pidfd.as_ref(), Signal::Kill, &mut child);
@@ -242,9 +266,9 @@ impl Drop for ShellHandle {
         if let Some(stdin_task) = self.stdin_task.take() {
             stdin_task.abort();
         }
-        if let Some(streams) = self.streams.take() {
-            streams.stdout_task.abort();
-            streams.stderr_task.abort();
+        if let Some(s) = self.streams.take() {
+            s.stdout_task.abort();
+            s.stderr_task.abort();
         }
     }
 }

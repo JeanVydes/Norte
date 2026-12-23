@@ -44,18 +44,33 @@ mod capture;
 mod decode;
 mod exec;
 mod handle;
+mod handle_pty;
 mod redact;
 mod snapshot;
 mod waiting;
 
 mod limits;
+mod output;
+mod pty;
+mod pty_control;
+mod pty_io;
+mod pty_types;
 mod renderer;
+mod terminal;
+mod terminal_ring;
 mod types;
 
 pub use handle::{ShellHandle, ShellSnapshot, ShellSnapshotReader, ShellStart};
 pub use limits::ShellLimits;
+pub use output::{ShellCode, ShellOutput};
+pub use pty_control::TerminalControl;
+pub use pty_types::{
+    PtyLimits, PtyOptions, PtySize, ShellControlKey, ShellMode, ShellProjection,
+    TerminalControlError, TerminalView,
+};
 pub use renderer::{PlainShellRenderer, ShellRenderer};
-pub use types::{DEFAULT_SHELL, ShellCode, ShellOutput, ShellRequest};
+pub use terminal::TerminalReader;
+pub use types::{DEFAULT_SHELL, ShellRequest};
 mod audit;
 mod process;
 mod results;

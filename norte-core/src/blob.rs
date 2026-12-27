@@ -8,11 +8,15 @@
 //! Session and conversation storage are intentionally host-owned; this crate
 //! defines no session-store port.
 
+#[cfg(feature = "runtime")]
 use std::collections::HashMap;
 
+#[cfg(feature = "runtime")]
 use tokio::sync::RwLock;
 
-use crate::error::{Error, Result};
+#[cfg(feature = "runtime")]
+use crate::error::Error;
+use crate::error::Result;
 use crate::id::BlobId;
 
 /// Content-addressed byte storage.
@@ -29,11 +33,13 @@ pub trait BlobStore: Send + Sync {
 }
 
 /// A content-addressed in-memory [`BlobStore`]; puts are idempotent.
+#[cfg(feature = "runtime")]
 #[derive(Default)]
 pub struct InMemoryBlobStore {
     blobs: RwLock<HashMap<BlobId, Vec<u8>>>,
 }
 
+#[cfg(feature = "runtime")]
 impl InMemoryBlobStore {
     /// Creates an empty blob store.
     #[must_use]
@@ -52,6 +58,7 @@ impl InMemoryBlobStore {
     }
 }
 
+#[cfg(feature = "runtime")]
 #[async_trait::async_trait]
 impl BlobStore for InMemoryBlobStore {
     async fn put(&self, bytes: &[u8]) -> Result<BlobId> {
@@ -78,7 +85,7 @@ impl BlobStore for InMemoryBlobStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "runtime"))]
 mod tests {
     use super::*;
 

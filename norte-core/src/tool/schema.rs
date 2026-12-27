@@ -1,7 +1,11 @@
 //! Flattening a JSON Schema so a tool's declaration is self-contained.
 
+#[cfg(feature = "runtime")]
 use super::inline::inline_schema;
+#[cfg(feature = "runtime")]
 use super::{Debug, Error, ModelRef, Result, ToolContext, ToolKind, ToolName, ToolOutput, Value};
+#[cfg(not(feature = "runtime"))]
+use super::{Debug, Error, ModelRef, Result, ToolKind, ToolName, Value};
 use serde::de::DeserializeOwned;
 
 #[cfg(feature = "schema")]
@@ -65,6 +69,7 @@ impl ToolSpec {
 
 /// The erased view the registry and the engine use. Tool authors normally never
 /// implement this: declarations generated using the schema feature implement it.
+#[cfg(feature = "runtime")]
 #[async_trait::async_trait]
 pub trait AnyFunction: Send + Sync + Debug {
     /// The name the model calls.

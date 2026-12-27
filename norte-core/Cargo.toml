@@ -13,8 +13,13 @@ keywords = ["llm", "ai-agents", "streaming", "sessions", "tool-calling"]
 categories = ["asynchronous", "concurrency"]
 
 [features]
-default = []
-schema = ["dep:schemars", "norte-types/schema"]
+default = ["runtime"]
+# Async runtime primitives (`Cancellation`, `ToolContext`, `ProgressSink`,
+# `ToolMetadataProvider`, and `InMemoryBlobStore`). Disable default features
+# when only the pure message/stream/tool-output vocabulary is needed (for
+# example in WASM domain crates) so `tokio` and `tokio-util` are not pulled in.
+runtime = ["dep:tokio", "dep:tokio-util"]
+schema = ["dep:schemars", "norte-types/schema", "runtime"]
 # Image preprocessing needs the `image` crate; without it the core stays
 # free of image codecs.
 media = ["dep:image"]
@@ -38,16 +43,22 @@ futures-util = { workspace = true }
 tracing = { workspace = true }
 
 # Split by target: the workspace enables tokio's `process`, which pulls in
-# `mio` and does not build for wasm32. The core only uses `sync`, and
-# `macros`/`rt` for `#[tokio::test]`.
+# `mio` and does not build for wasm32. The core only uses `sync` under
+# `runtime`, and dev tests use `macros`/`rt` for `#[tokio::test]`.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { workspace = true }
-tokio-util = { workspace = true }
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-tokio = { version = "1", features = ["sync", "macros", "rt"] }
-tokio-util = { version = "0.7" }
+tokio = { version = "1", features = ["sync", "macros", "rt"], optional = true }
+tokio-util = { version = "0.7", optional = true }
 uuid = { version = "1", features = ["v4", "serde", "js"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { workspace = true, features = ["sync", "macros", "rt"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+tokio = { version = "1", features = ["sync", "macros", "rt"] }
 
 [lints]
 workspace = true

@@ -120,13 +120,16 @@ pub use operation::{
 };
 pub use preprocess::{MediaPayload, MediaPreprocessor};
 pub use stream::{Accumulated, StreamAccumulator, StreamEvent};
+#[cfg(feature = "runtime")]
 pub use tool::registry::ToolRegistry;
+#[cfg(feature = "runtime")]
 pub use tool::{
     AnyFunction, Cancellation, MetadataFuture, ProgressSink, ToolCallInfo, ToolContext,
-    ToolMetadata, ToolMetadataProvider, ToolOutput, ToolProgress, ToolSpec, ToolStream,
+    ToolMetadataProvider, ToolSignals,
 };
 #[cfg(feature = "schema")]
 pub use tool::{
     FnDeclarator, FnExecutor, FunctionDeclaration, ToolArgs, ToolDeclaration, ToolDeclarator,
     registry::FnTool,
 };
+pub use tool::{ToolMetadata, ToolOutput, ToolProgress, ToolSpec, ToolStream};

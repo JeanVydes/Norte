@@ -1,28 +1,34 @@
 /// Where declarations are collected and looked up by name.
+#[cfg(feature = "runtime")]
 pub mod registry;
 
-use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
+#[cfg(feature = "runtime")]
+use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 
 use serde_json::Value;
+#[cfg(feature = "runtime")]
 use tokio::sync::mpsc;
+#[cfg(feature = "runtime")]
 use tokio_util::sync::CancellationToken;
 
 use crate::capability::ToolKind;
 use crate::domain::media::MediaPart;
 use crate::domain::part::{Part, TextPart};
 use crate::error::{Error, Result};
-use crate::id::{CallId, CorrelationId, ModelRef, ToolName};
+#[cfg(feature = "runtime")]
+use crate::id::{CallId, CorrelationId};
+use crate::id::{ModelRef, ToolName};
 
+#[cfg(feature = "runtime")]
 mod context;
 #[cfg(feature = "schema")]
 mod declare;
+#[cfg(feature = "runtime")]
 mod inline;
 mod schema;
 
+#[cfg(feature = "runtime")]
 pub use context::{Cancellation, ProgressSink, ToolCallInfo, ToolContext, ToolSignals};
 pub use schema::*;
 
@@ -32,9 +38,11 @@ pub use schema::*;
 /// something before it answers (a journal row, a trace span): the engine calls
 /// it right before the executor from an async context, so the callback waits
 /// without blocking the runtime.
+#[cfg(feature = "runtime")]
 pub type MetadataFuture = Pin<Box<dyn Future<Output = BTreeMap<String, Value>> + Send>>;
 
 /// The host callback behind a [`ToolMetadataProvider`].
+#[cfg(feature = "runtime")]
 type MetadataFn = dyn Fn(&ToolCallInfo) -> MetadataFuture + Send + Sync;
 
 /// Supplies [`ToolContext::metadata`] for each execution.
@@ -43,9 +51,11 @@ type MetadataFn = dyn Fn(&ToolCallInfo) -> MetadataFuture + Send + Sync;
 /// attempt and when a parked call resumes, so host data (tenant, actor, trace
 /// id, a short-lived credential) reaches the tool without being written to the
 /// session, the graph or the wire (FR-TOOL-7).
+#[cfg(feature = "runtime")]
 #[derive(Clone)]
 pub struct ToolMetadataProvider(Arc<MetadataFn>);
 
+#[cfg(feature = "runtime")]
 impl ToolMetadataProvider {
     /// Wraps a host callback.
     #[must_use]
@@ -59,6 +69,7 @@ impl ToolMetadataProvider {
     }
 }
 
+#[cfg(feature = "runtime")]
 impl Debug for ToolMetadataProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ToolMetadataProvider(..)")

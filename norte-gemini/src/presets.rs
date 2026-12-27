@@ -3,7 +3,7 @@
 //! The preset fixes the `generateContent` wire's vendor data — base `URL`,
 //! provider id and the `x-goog-api-key` credential header — so the host supplies
 //! only its API key, the model id and the capability descriptor.
-//! [`GeminiGenerate`] stays available for proxies and
+//! [`GeminiGenerate`](crate::GeminiGenerate) stays available for proxies and
 //! self-hosted endpoints.
 
 use norte_core::{ProviderId, Result, WireFamily, operation::InferenceOperation as Op};

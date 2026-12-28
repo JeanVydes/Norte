@@ -140,3 +140,31 @@ fn parts_are_returned_in_index_order() {
         vec![Part::text("first"), Part::text("second")]
     );
 }
+
+#[test]
+fn invalid_tool_call_done_preserves_partial_on_retry() {
+    for (name, arguments) in [("echo", "{broken"), ("", "{}")] {
+        let call_id = CallId::new();
+        let mut accumulator = accumulator();
+        accumulator
+            .apply(StreamEvent::ToolCallStart {
+                index: 0,
+                call_id,
+                name: name.to_owned(),
+            })
+            .expect("start");
+        accumulator
+            .apply(StreamEvent::ToolCallDelta {
+                index: 0,
+                call_id,
+                name: None,
+                arguments: arguments.to_owned(),
+            })
+            .expect("delta");
+        let first = accumulator.apply(StreamEvent::ToolCallDone { index: 0 });
+        assert!(matches!(first, Err(Error::Codec(_))));
+        let retry = accumulator.apply(StreamEvent::ToolCallDone { index: 0 });
+        assert!(matches!(retry, Err(Error::Codec(_))));
+        assert!(matches!(accumulator.finish(), Err(Error::Codec(_))));
+    }
+}

@@ -2,7 +2,7 @@
 use super::batch_results::{inline, messages_from, reference};
 use super::preset_profile;
 use norte::{
-    FinishReason, GenerationCapabilities, MessageStatus, ModelRef, Result,
+    FinishReason, GenerationCapabilities, MessageStatus, ModelRef, Reasoning, Result,
     batch::{ItemOutcome, ResultLimits},
     gemini::{GeminiGenerate, batch::GeminiBatch, presets as gemini_presets},
     http::GenerationWire,
@@ -189,7 +189,9 @@ async fn reported_batch_signatures_survive_only_in_the_exact_followup_wire() -> 
             norte::http::ServiceBinding::builder(profile)
                 .build()?
                 .bind_reference(target.clone())?,
-            GenerationCapabilities::default(),
+            GenerationCapabilities::builder()
+                .reasoning(Reasoning::builder().supported(true).build()?)
+                .build()?,
         )?;
         adapter.request_body(&ModelRequest::new(
             target.clone(),

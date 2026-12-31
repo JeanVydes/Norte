@@ -71,7 +71,16 @@ async fn an_opaque_reasoning_block_is_replayed_in_the_next_request() {
             .expect("service")
             .bind_reference(model().expect("model"))
             .expect("binding"),
-        norte_core::GenerationCapabilities::default(),
+        norte_core::GenerationCapabilities::builder()
+            .reasoning(
+                norte_core::Reasoning::builder()
+                    .supported(true)
+                    .can_disable(true)
+                    .build()
+                    .expect("caps"),
+            )
+            .build()
+            .expect("caps"),
     )
     .expect("adapter")
     .request_body(&request)

@@ -6,19 +6,20 @@
 //! block of the message a boundary ends.
 
 use norte_core::{
-    ExtensionPart, Message, Part, ProviderToolCallPart, ProviderToolResultPart, ReasoningPart,
-    Result, Role, ToolCallPart, ToolResultPart,
+    ContinuityAdapter, ContinuityToken, Error, ExtensionPart, Message, ModelRef, Part,
+    ProviderToolCallPart, ProviderToolResultPart, ReasoningPart, ReplayDecision, Result, Role,
+    ToolCallPart, ToolResultPart,
 };
-use serde_json::Value;
 
 use super::super::types::{
-    CacheBreakpoint, CacheMode, ContentBlock, FunctionCallItem, FunctionCallKind,
-    FunctionCallOutputItem, FunctionCallOutputKind, InputItem, MessageBlock, MessageItem,
-    MessageKind, RoleName,
+    ContentBlock, FunctionCallItem, FunctionCallKind, FunctionCallOutputItem,
+    FunctionCallOutputKind, InputItem, MessageItem, MessageKind, RoleName,
 };
 use super::CallIndex;
 use super::calls::vendor_call;
-use super::media::media_block;
+use super::messages_helpers::{
+    content_blocks, last_content_in_slice, set_breakpoint, tool_output, wrap,
+};
 
 /// The input items of `messages`, with a cache breakpoint after each boundary.
 ///
@@ -32,17 +33,31 @@ use super::media::media_block;
 /// # Errors
 ///
 /// Returns an error when a part cannot be expressed on this wire.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and reasoning request"
+)]
 pub(super) fn build(
+    model: &ModelRef,
     continuity: &crate::continuity::OpenAiContinuity,
     calls: &CallIndex,
     messages: &[Message],
+    replay_reasoning: bool,
     offset: usize,
     boundaries: &[u32],
 ) -> Result<Vec<InputItem>> {
     let mut items = Vec::new();
     for (position, message) in messages.iter().enumerate() {
         let start = items.len();
-        push_message(continuity, calls, message, &mut items)?;
+        push_message(
+            model,
+            continuity,
+            calls,
+            messages,
+            replay_reasoning,
+            message,
+            &mut items,
+        )?;
         let end =
             u32::try_from(offset.saturating_add(position).saturating_add(1)).unwrap_or(u32::MAX);
         if boundaries.contains(&end) {
@@ -55,13 +70,24 @@ pub(super) fn build(
 }
 
 fn push_message(
+    model: &ModelRef,
     continuity: &crate::continuity::OpenAiContinuity,
     calls: &CallIndex,
+    history: &[Message],
+    replay_reasoning: bool,
     message: &Message,
     items: &mut Vec<InputItem>,
 ) -> Result<()> {
     match message.role {
-        Role::Assistant => push_assistant(continuity, calls, message, items)?,
+        Role::Assistant => push_assistant(
+            model,
+            continuity,
+            calls,
+            history,
+            replay_reasoning,
+            message,
+            items,
+        )?,
         other => push_content_message(message, other.into(), items)?,
     }
     push_tool_results(calls, message, items)
@@ -92,42 +118,88 @@ fn push_content_message(
     Ok(())
 }
 
-fn push_assistant(
+fn replay_vendor_item(
+    model: &ModelRef,
     continuity: &crate::continuity::OpenAiContinuity,
-    calls: &CallIndex,
-    message: &Message,
-    items: &mut Vec<InputItem>,
-) -> Result<()> {
-    let content = assistant_content_blocks(&message.parts);
-    if !content.is_empty() {
+    history: &[Message],
+    token: &ContinuityToken,
+) -> Result<Option<InputItem>> {
+    match continuity.replay(model, history, token) {
+        ReplayDecision::Replay => Ok(Some(InputItem::Vendor(super::super::types::vendor_record(
+            continuity.decode(token)?,
+        )?))),
+        ReplayDecision::Drop => Ok(None),
+        ReplayDecision::Block(reason) => Err(Error::ContinuityBlocked(reason)),
+        _ => Err(Error::ContinuityBlocked(
+            "openai responses continuity: unsupported replay decision".to_owned(),
+        )),
+    }
+}
+
+fn flush_assistant_content(pending: &mut Vec<ContentBlock>, items: &mut Vec<InputItem>) {
+    if !pending.is_empty() {
         items.push(InputItem::Message(MessageItem {
             kind: MessageKind::Message,
             role: RoleName::Assistant,
-            content: wrap(content),
+            content: wrap(std::mem::take(pending)),
         }));
     }
+}
+
+fn push_assistant(
+    model: &ModelRef,
+    continuity: &crate::continuity::OpenAiContinuity,
+    calls: &CallIndex,
+    history: &[Message],
+    replay_reasoning: bool,
+    message: &Message,
+    items: &mut Vec<InputItem>,
+) -> Result<()> {
+    let mut pending_content = Vec::new();
     for part in &message.parts {
         match part {
+            Part::Text(text) => pending_content.push(ContentBlock::Output(
+                super::super::types::OutputBlock::OutputText {
+                    text: text.text.clone(),
+                },
+            )),
+            Part::Refusal(refusal) => pending_content.push(ContentBlock::Output(
+                super::super::types::OutputBlock::Refusal {
+                    refusal: refusal.text.clone(),
+                },
+            )),
             Part::Reasoning(ReasoningPart {
                 continuity: Some(token),
                 ..
-            })
-            | Part::ProviderToolCall(ProviderToolCallPart {
+            }) => {
+                if replay_reasoning {
+                    if let Some(item) = replay_vendor_item(model, continuity, history, token)? {
+                        flush_assistant_content(&mut pending_content, items);
+                        items.push(item);
+                    }
+                }
+            }
+            Part::ProviderToolCall(ProviderToolCallPart {
                 continuity: Some(token),
                 ..
             })
             | Part::ProviderToolResult(ProviderToolResultPart {
                 continuity: Some(token),
                 ..
-            }) => items.push(InputItem::Vendor(super::super::types::vendor_record(
-                continuity.decode(token)?,
-            )?)),
+            }) => {
+                if let Some(item) = replay_vendor_item(model, continuity, history, token)? {
+                    flush_assistant_content(&mut pending_content, items);
+                    items.push(item);
+                }
+            }
             Part::ToolCall(call) => {
+                flush_assistant_content(&mut pending_content, items);
                 items.push(InputItem::FunctionCall(tool_call_item(calls, call)));
             }
             Part::Extension(ExtensionPart { namespace, data })
                 if namespace.starts_with("openai") =>
             {
+                flush_assistant_content(&mut pending_content, items);
                 items.push(InputItem::Vendor(super::super::types::vendor_record(
                     data.clone(),
                 )?));
@@ -135,6 +207,7 @@ fn push_assistant(
             _ => {}
         }
     }
+    flush_assistant_content(&mut pending_content, items);
     Ok(())
 }
 
@@ -169,125 +242,4 @@ fn tool_result_item(calls: &CallIndex, result: &ToolResultPart) -> Result<Functi
         call_id: vendor_call(calls, result.call_id),
         output: tool_output(result)?,
     })
-}
-
-fn tool_output(result: &ToolResultPart) -> Result<Value> {
-    if result.parts.iter().any(|part| part.as_media().is_some()) {
-        return Ok(serde_json::to_value(tool_output_blocks(result)?)?);
-    }
-    let carries_text = result.parts.iter().any(|part| part.as_text().is_some());
-    // Text is authoritative (FR-TOOL-BASH-3): the host renders the text the
-    // model reads, so structured data only answers for a result that carries no
-    // text at all.
-    if !carries_text {
-        if let Some(structured) = &result.structured {
-            return Ok(Value::String(structured.to_string()));
-        }
-    }
-    let text: String = result
-        .parts
-        .iter()
-        .filter_map(|part| part.as_text())
-        .collect();
-    Ok(Value::String(text))
-}
-
-fn content_blocks(parts: &[Part]) -> Result<Vec<ContentBlock>> {
-    let mut blocks = Vec::new();
-    for part in parts {
-        match part {
-            Part::Text(text) => blocks.push(ContentBlock::Input(
-                super::super::types::InputBlock::InputText {
-                    text: text.text.clone(),
-                },
-            )),
-            Part::Refusal(refusal) => {
-                blocks.push(ContentBlock::Input(
-                    super::super::types::InputBlock::InputText {
-                        text: refusal.text.clone(),
-                    },
-                ));
-            }
-            Part::Media(media) => blocks.push(media_block(media)?),
-            _ => {}
-        }
-    }
-    Ok(blocks)
-}
-
-fn assistant_content_blocks(parts: &[Part]) -> Vec<ContentBlock> {
-    parts
-        .iter()
-        .filter_map(|part| match part {
-            Part::Text(text) => Some(ContentBlock::Output(
-                super::super::types::OutputBlock::OutputText {
-                    text: text.text.clone(),
-                },
-            )),
-            Part::Refusal(refusal) => Some(ContentBlock::Output(
-                super::super::types::OutputBlock::Refusal {
-                    refusal: refusal.text.clone(),
-                },
-            )),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The content blocks of a tool result, with structured data answering for a
-/// result that carries no text at all (FR-TOOL-BASH-3).
-fn tool_output_blocks(result: &ToolResultPart) -> Result<Vec<ContentBlock>> {
-    let mut blocks = content_blocks(&result.parts)?;
-    let carries_text = result.parts.iter().any(|part| part.as_text().is_some());
-    if !carries_text {
-        if let Some(structured) = &result.structured {
-            blocks.insert(
-                0,
-                ContentBlock::Input(super::super::types::InputBlock::InputText {
-                    text: structured.to_string(),
-                }),
-            );
-        }
-    }
-    Ok(blocks)
-}
-
-fn last_content_in_slice(items: &[InputItem], start: usize) -> Option<(usize, usize)> {
-    let tail = items.get(start..)?;
-    let mut last = None;
-    for (offset, item) in tail.iter().enumerate() {
-        let InputItem::Message(message) = item else {
-            continue;
-        };
-        if !message.content.is_empty() {
-            let block = message.content.len().saturating_sub(1);
-            last = Some((start.saturating_add(offset), block));
-        }
-    }
-    last
-}
-
-/// Wraps content blocks as message entries, with no cache breakpoint yet: a
-/// boundary places one later, on the last block of the message it ends.
-fn wrap(content: Vec<ContentBlock>) -> Vec<MessageBlock> {
-    content
-        .into_iter()
-        .map(|block| MessageBlock {
-            block,
-            prompt_cache_breakpoint: None,
-        })
-        .collect()
-}
-
-fn set_breakpoint(items: &mut [InputItem], item: usize, block: usize) {
-    // Only a message can carry a breakpoint; a vendor item is not one, and
-    // saying so in the match is the type doing its job.
-    let Some(InputItem::Message(message)) = items.get_mut(item) else {
-        return;
-    };
-    if let Some(target) = message.content.get_mut(block) {
-        target.prompt_cache_breakpoint = Some(CacheBreakpoint {
-            mode: CacheMode::Explicit,
-        });
-    }
 }

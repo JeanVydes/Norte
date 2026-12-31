@@ -260,12 +260,15 @@ impl OpenAiResponses {
                 SupportedParam::MaxOutputTokens,
             ],
         )?;
+        let include_encrypted = self.capabilities.reasoning().supported()
+            && request.reasoning != norte_core::ReasoningRequest::Disabled;
         request::prepare(
             self.binding.reference(),
             &self.continuity,
             quirks,
             request,
             reasoning,
+            include_encrypted,
             mode,
         )
     }

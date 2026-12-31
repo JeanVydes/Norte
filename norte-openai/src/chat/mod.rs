@@ -252,11 +252,14 @@ impl OpenAiChat {
             }
             _ => request,
         };
+        let replay_reasoning = self.capabilities.reasoning().supported()
+            && request.reasoning != norte_core::ReasoningRequest::Disabled;
         request::prepare(
             self.binding.reference(),
             &self.continuity,
             quirks,
             request,
+            replay_reasoning,
             mode,
         )
     }

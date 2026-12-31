@@ -141,7 +141,10 @@ impl GenerationWire for GeminiGenerate {
                 SupportedParam::Seed,
             ],
         )?;
-        let reasoning = if self.capabilities.reasoning().supported() {
+        let supported = self.capabilities.reasoning().supported();
+        let replay_reasoning =
+            supported && request.reasoning != norte_core::ReasoningRequest::Disabled;
+        let reasoning = if supported {
             request.reasoning
         } else {
             norte_core::ReasoningRequest::Automatic
@@ -151,6 +154,7 @@ impl GenerationWire for GeminiGenerate {
             &self.continuity,
             request,
             reasoning,
+            replay_reasoning,
             quirks,
         )
     }

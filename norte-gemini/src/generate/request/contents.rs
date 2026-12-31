@@ -2,7 +2,10 @@
 //! parts continuity replay restores.
 
 use norte_core::wire::{base64_encode, opt_str};
-use norte_core::{CallId, Error, MediaPart, MediaSource, Message, ModelRef, Part, Result, Role};
+use norte_core::{
+    CallId, ContinuityAdapter, Error, MediaPart, MediaSource, Message, ModelRef, Part,
+    ReplayDecision, Result, Role,
+};
 use serde_json::Value;
 
 use crate::continuity::GeminiContinuity;
@@ -32,6 +35,7 @@ pub(super) fn build_contents(
     continuity: &GeminiContinuity,
     names: &CallNames,
     messages: &[Message],
+    replay_reasoning: bool,
 ) -> Result<Vec<Content<ContentRole, WirePart>>> {
     let mut out: Vec<Content<ContentRole, WirePart>> = Vec::new();
     for message in messages {
@@ -42,7 +46,15 @@ pub(super) fn build_contents(
         };
         let mut parts = Vec::new();
         for part in &message.parts {
-            push_part(model, continuity, names, part, &mut parts)?;
+            push_part(
+                model,
+                continuity,
+                messages,
+                replay_reasoning,
+                names,
+                part,
+                &mut parts,
+            )?;
         }
         push_content(role, parts, &mut out);
     }
@@ -69,16 +81,26 @@ fn push_content(
 fn push_part(
     model: &ModelRef,
     continuity: &GeminiContinuity,
+    history: &[Message],
+    replay_reasoning: bool,
     names: &CallNames,
     part: &norte_core::Part,
     out: &mut Vec<WirePart>,
 ) -> Result<()> {
     match part {
         norte_core::Part::Reasoning(reasoning) => {
-            replay(continuity, reasoning.continuity.as_ref(), out)?;
+            if replay_reasoning {
+                replay(
+                    model,
+                    continuity,
+                    history,
+                    reasoning.continuity.as_ref(),
+                    out,
+                )?;
+            }
         }
         norte_core::Part::Text(text) => {
-            if !replay(continuity, text.continuity.as_ref(), out)? {
+            if !replay(model, continuity, history, text.continuity.as_ref(), out)? {
                 out.push(WirePart::Text(TextPart {
                     text: text.text.clone(),
                 }));
@@ -89,7 +111,7 @@ fn push_part(
         })),
         norte_core::Part::Media(media) => out.push(media_part(media)?),
         norte_core::Part::ToolCall(call) => {
-            if !replay(continuity, call.continuity.as_ref(), out)? {
+            if !replay(model, continuity, history, call.continuity.as_ref(), out)? {
                 out.push(WirePart::FunctionCall(FunctionCallPart {
                     function_call: FunctionCall {
                         name: call.name.to_string(),
@@ -102,10 +124,10 @@ fn push_part(
         }
         norte_core::Part::ToolResult(result) => out.push(tool_response(model, names, result)?),
         norte_core::Part::ProviderToolCall(call) => {
-            replay(continuity, call.continuity.as_ref(), out)?;
+            replay(model, continuity, history, call.continuity.as_ref(), out)?;
         }
         norte_core::Part::ProviderToolResult(result) => {
-            replay(continuity, result.continuity.as_ref(), out)?;
+            replay(model, continuity, history, result.continuity.as_ref(), out)?;
         }
         norte_core::Part::Extension(extension) if extension.namespace.starts_with("google") => {
             out.push(WirePart::Vendor(extension.data.clone()));
@@ -115,22 +137,34 @@ fn push_part(
     Ok(())
 }
 
-/// Appends the vendor part a continuity token carries, telling the caller
-/// whether it did.
+/// Evaluates `continuity.replay()` and appends the vendor part only on
+/// [`ReplayDecision::Replay`], returning `true` when emitted.
 ///
 /// # Errors
 ///
-/// Returns a codec error when the payload is not valid `JSON`.
+/// Returns [`Error::ContinuityBlocked`] when the adapter blocks replay, or a
+/// codec error when an accepted payload is not valid `JSON`.
 fn replay(
+    model: &ModelRef,
     continuity: &GeminiContinuity,
+    history: &[Message],
     token: Option<&norte_core::ContinuityToken>,
     out: &mut Vec<WirePart>,
 ) -> Result<bool> {
     let Some(token) = token else {
         return Ok(false);
     };
-    out.push(WirePart::Vendor(continuity.decode(token)?));
-    Ok(true)
+    match continuity.replay(model, history, token) {
+        ReplayDecision::Replay => {
+            out.push(WirePart::Vendor(continuity.decode(token)?));
+            Ok(true)
+        }
+        ReplayDecision::Drop => Ok(false),
+        ReplayDecision::Block(reason) => Err(Error::ContinuityBlocked(reason)),
+        _ => Err(Error::ContinuityBlocked(
+            "gemini continuity: unsupported replay decision".to_owned(),
+        )),
+    }
 }
 
 pub(super) type CallNames = std::collections::BTreeMap<CallId, String>;
@@ -253,36 +287,5 @@ fn media_part(media: &MediaPart) -> Result<WirePart> {
 }
 
 #[cfg(test)]
-mod file_reference_tests {
-    use super::*;
-    use norte_core::{MediaFile, MediaKind, MimeType, ProviderFileRef, ProviderId};
-
-    #[test]
-    fn an_inference_request_uses_the_reported_uri_not_the_administrative_name() -> Result<()> {
-        let mut reference = ProviderFileRef::new(ProviderId::new("google")?, "files/abc");
-        let part = |reference| {
-            MediaPart::new(
-                MediaKind::Audio,
-                MediaSource::ProviderFile(MediaFile {
-                    reference,
-                    expires_at: None,
-                    blob: None,
-                }),
-                MimeType::new("audio/mpeg").expect("mime"),
-            )
-        };
-        assert!(matches!(
-            media_part(&part(reference.clone())),
-            Err(Error::InvalidInput(_))
-        ));
-        reference.inference_uri = Some("https://media.example/document/opaque".to_owned());
-        let WirePart::FileData(wire) = media_part(&part(reference))? else {
-            panic!("expected fileData");
-        };
-        assert_eq!(
-            wire.file_data.file_uri,
-            "https://media.example/document/opaque"
-        );
-        Ok(())
-    }
-}
+#[path = "contents_tests.rs"]
+mod file_reference_tests;

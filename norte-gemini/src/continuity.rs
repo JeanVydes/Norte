@@ -115,11 +115,12 @@ impl ContinuityAdapter for GeminiContinuity {
         history: &[Message],
         token: &ContinuityToken,
     ) -> ReplayDecision {
-        if token.family != self.family {
-            return ReplayDecision::Drop;
-        }
         match ReplayDecision::default_for(target, token) {
-            ReplayDecision::Replay => ReplayDecision::Replay,
+            ReplayDecision::Replay
+                if token.family == self.family && token.schema_version == SCHEMA_VERSION =>
+            {
+                ReplayDecision::Replay
+            }
             _ if mid_tool_loop(history) => ReplayDecision::Block(BLOCK_REASON.to_owned()),
             _ => ReplayDecision::Drop,
         }
@@ -244,5 +245,36 @@ mod tests {
             &token("google", "gemini-2.5-pro"),
         );
         assert_eq!(decision, ReplayDecision::Drop);
+    }
+
+    #[test]
+    fn a_foreign_family_or_schema_blocks_mid_tool_loop_and_drops_otherwise() {
+        let model = model_ref("google", "gemini-2.5-pro");
+        let foreign_family = ContinuityToken::new(
+            WireFamily::new("other.wire").expect("family"),
+            ContinuityScope::Exact(model.clone()),
+            SCHEMA_VERSION,
+            b"opaque".to_vec(),
+        );
+        let wrong_schema = ContinuityToken::new(
+            WireFamily::new(crate::WIRE_GENERATE).expect("family"),
+            ContinuityScope::Exact(model.clone()),
+            SCHEMA_VERSION + 1,
+            b"opaque".to_vec(),
+        );
+        let open_loop = vec![Message::tool(vec![ToolResultPart::text(
+            CallId::new(),
+            "ok",
+        )])];
+        for tok in [&foreign_family, &wrong_schema] {
+            assert_eq!(
+                continuity().replay(&model, &[Message::user("hi")], tok),
+                ReplayDecision::Drop
+            );
+            assert!(matches!(
+                continuity().replay(&model, &open_loop, tok),
+                ReplayDecision::Block(_)
+            ));
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! How a message's parts become this wire's content blocks.
 
+use norte_core::{ContinuityAdapter, ContinuityToken, Error, ModelRef, ReplayDecision};
 use norte_http::Quirks;
 
 use super::{
@@ -26,10 +27,16 @@ pub(super) fn system_blocks(messages: &[Message], boundaries: &[u32], ttl: Cache
         .collect()
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and cache context"
+)]
 pub(super) fn build_messages(
+    model: &ModelRef,
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
     messages: &[Message],
+    replay_reasoning: bool,
     offset: usize,
     boundaries: &[u32],
     ttl: CacheTtl,
@@ -38,7 +45,18 @@ pub(super) fn build_messages(
     let mut out = Vec::new();
     for (position, message) in messages.iter().enumerate() {
         let mark = boundary_at(boundaries, offset.saturating_add(position));
-        push_message(continuity, calls, message, mark, ttl, quirks, &mut out)?;
+        push_message(
+            model,
+            continuity,
+            calls,
+            messages,
+            replay_reasoning,
+            message,
+            mark,
+            ttl,
+            quirks,
+            &mut out,
+        )?;
     }
     Ok(out)
 }
@@ -50,9 +68,16 @@ pub(super) fn build_messages(
 /// `user` turn carrying the instruction text verbatim; consecutive same-role
 /// turns stay distinct so cache boundaries remain addressable. This is how a
 /// mid-run instruction update reaches the model.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and cache context"
+)]
 pub(super) fn push_message(
+    model: &ModelRef,
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
+    history: &[Message],
+    replay_reasoning: bool,
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
@@ -60,14 +85,49 @@ pub(super) fn push_message(
     out: &mut Vec<WireMessage>,
 ) -> Result<()> {
     match message.role {
-        Role::Assistant => push_assistant(continuity, calls, message, mark, ttl, quirks, out),
-        _ => push_user(continuity, calls, message, mark, ttl, quirks, out),
+        Role::Assistant => push_assistant(
+            model,
+            continuity,
+            calls,
+            history,
+            replay_reasoning,
+            message,
+            mark,
+            ttl,
+            quirks,
+            out,
+        ),
+        _ => push_user(
+            model, continuity, calls, history, message, mark, ttl, quirks, out,
+        ),
     }
 }
 
+fn replay_vendor_block(
+    model: &ModelRef,
+    continuity: &AnthropicContinuity,
+    history: &[Message],
+    token: &ContinuityToken,
+) -> Result<Option<Block>> {
+    match continuity.replay(model, history, token) {
+        ReplayDecision::Replay => Ok(Some(Block::Vendor(continuity.decode(token)?))),
+        ReplayDecision::Drop => Ok(None),
+        ReplayDecision::Block(reason) => Err(Error::ContinuityBlocked(reason)),
+        _ => Err(Error::ContinuityBlocked(
+            "anthropic continuity: unsupported replay decision".to_owned(),
+        )),
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and cache context"
+)]
 pub(super) fn push_user(
+    model: &ModelRef,
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
+    history: &[Message],
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
@@ -85,7 +145,9 @@ pub(super) fn push_user(
             }
             Part::ProviderToolResult(result) => {
                 if let Some(token) = &result.continuity {
-                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                    if let Some(block) = replay_vendor_block(model, continuity, history, token)? {
+                        blocks.push(block);
+                    }
                 }
             }
             Part::Extension(extension) if extension.namespace.starts_with("anthropic") => {
@@ -98,9 +160,16 @@ pub(super) fn push_user(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and cache context"
+)]
 pub(super) fn push_assistant(
+    model: &ModelRef,
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
+    history: &[Message],
+    replay_reasoning: bool,
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
@@ -111,8 +180,13 @@ pub(super) fn push_assistant(
     for part in &message.parts {
         match part {
             Part::Reasoning(reasoning) => {
-                if let Some(token) = &reasoning.continuity {
-                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                if replay_reasoning {
+                    if let Some(token) = &reasoning.continuity {
+                        if let Some(block) = replay_vendor_block(model, continuity, history, token)?
+                        {
+                            blocks.push(block);
+                        }
+                    }
                 }
             }
             Part::Text(text) => blocks.push(Block::Text(text_block(&text.text))),
@@ -127,12 +201,16 @@ pub(super) fn push_assistant(
             })),
             Part::ProviderToolCall(call) => {
                 if let Some(token) = &call.continuity {
-                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                    if let Some(block) = replay_vendor_block(model, continuity, history, token)? {
+                        blocks.push(block);
+                    }
                 }
             }
             Part::ProviderToolResult(result) => {
                 if let Some(token) = &result.continuity {
-                    blocks.push(Block::Vendor(continuity.decode(token)?));
+                    if let Some(block) = replay_vendor_block(model, continuity, history, token)? {
+                        blocks.push(block);
+                    }
                 }
             }
             Part::Extension(extension) if extension.namespace.starts_with("anthropic") => {

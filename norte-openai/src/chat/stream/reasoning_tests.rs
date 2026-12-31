@@ -28,11 +28,14 @@ fn structured_reasoning_keeps_the_visible_answer() {
     let mut reader = ReasoningReader::new(&with(ReasoningFormat::Structured {
         field: "reasoning_details".to_owned(),
     }));
+    let block = json!({ "type": "reasoning.text", "text": "why" });
     let reads = reader.read(&json!({
-        "reasoning_details": [{ "type": "reasoning.text", "text": "why" }],
+        "reasoning_details": [block.clone()],
         "content": "answer"
     }));
-    assert_eq!(reads.reasoning, vec!["why".to_owned()]);
+    assert_eq!(reads.reasoning.len(), 0);
+    assert_eq!(reads.opaque.len(), 0);
+    assert_eq!(reads.structured_text, vec![("why".to_owned(), block)]);
     assert_eq!(reads.text.as_deref(), Some("answer"));
 }
 

@@ -43,6 +43,7 @@ pub(crate) fn build(
         continuity,
         request,
         request.reasoning,
+        request.reasoning != ReasoningRequest::Disabled,
         &Quirks::new(),
     )
 }
@@ -57,9 +58,17 @@ pub(crate) fn build_with_quirks(
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     reasoning: ReasoningRequest,
+    replay_reasoning: bool,
     quirks: &Quirks,
 ) -> Result<Value> {
-    build_body(model, continuity, request, Some(reasoning), quirks)
+    build_body(
+        model,
+        continuity,
+        request,
+        Some(reasoning),
+        replay_reasoning,
+        quirks,
+    )
 }
 
 /// Count the actual native generation body, including the model, rather than a prompt approximation.
@@ -84,7 +93,7 @@ pub(crate) fn build_cache(
     request: &ModelRequest,
     ttl: &str,
 ) -> Result<Value> {
-    let mut cache = build_generate(model, continuity, request, None, &Quirks::new())?;
+    let mut cache = build_generate(model, continuity, request, None, false, &Quirks::new())?;
     cache.model = Some(qualified_model(model));
     cache.ttl = Some(ttl.to_owned());
     to_value(&cache)
@@ -105,9 +114,17 @@ fn build_body(
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     reasoning: Option<ReasoningRequest>,
+    replay_reasoning: bool,
     quirks: &Quirks,
 ) -> Result<Value> {
-    let body = build_generate(model, continuity, request, reasoning, quirks)?;
+    let body = build_generate(
+        model,
+        continuity,
+        request,
+        reasoning,
+        replay_reasoning,
+        quirks,
+    )?;
     let mut body = to_value(&body)?;
     let object = body
         .as_object_mut()
@@ -122,6 +139,7 @@ fn build_generate(
     continuity: &GeminiContinuity,
     request: &ModelRequest,
     reasoning: Option<ReasoningRequest>,
+    replay_reasoning: bool,
     quirks: &Quirks,
 ) -> Result<GenerateBody> {
     if reasoning.is_some() {
@@ -151,7 +169,7 @@ fn build_generate(
         model: None,
         ttl: None,
         system_instruction: system,
-        contents: build_contents(model, continuity, &names, rest)?,
+        contents: build_contents(model, continuity, &names, rest, replay_reasoning)?,
         tools: if request.tools.is_empty() {
             Vec::new()
         } else {

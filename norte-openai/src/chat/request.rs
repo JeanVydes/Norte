@@ -46,6 +46,7 @@ pub(super) fn prepare(
     continuity: &OpenAiContinuity,
     quirks: &Quirks,
     request: &ModelRequest,
+    replay_reasoning: bool,
     mode: Mode,
 ) -> Result<crate::request_extensions::Body<ChatBody>> {
     request.params.validate()?;
@@ -73,7 +74,13 @@ pub(super) fn prepare(
     };
     let body = ChatBody {
         model: model.model.as_str().to_owned(),
-        messages: messages::build(model, continuity, quirks, &request.messages)?,
+        messages: messages::build(
+            model,
+            continuity,
+            quirks,
+            &request.messages,
+            replay_reasoning,
+        )?,
         stream: (mode == Mode::Stream).then_some(true),
         stream_options: (mode == Mode::Stream && !quirks.contains(&Quirk::NoStreamUsage))
             .then_some(StreamOptions {

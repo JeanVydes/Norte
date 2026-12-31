@@ -35,10 +35,6 @@ const REFUSAL_INDEX: u32 = 2;
 const OPAQUE_BASE: u32 = 10_000;
 
 /// Maps the vendor `SSE` stream into core stream events.
-///
-/// The framing is already decoded when the events get here: a wire that sends
-/// newline-delimited `JSON` is opened through the same `SSE` shape by the HTTP
-/// layer, which reads the profile's own framing quirk.
 pub(crate) fn map(sse: SseStream, continuity: OpenAiContinuity, quirks: &Quirks) -> ModelStream {
     let termination = quirks.iter().find_map(|quirk| match quirk {
         Quirk::StreamTermination(termination) => Some(*termination),
@@ -150,6 +146,15 @@ impl Decoder {
             events.push(StreamEvent::ReasoningDelta {
                 index: REASONING_INDEX,
                 text,
+            });
+        }
+        for (text, block) in reads.structured_text {
+            let index = self.next_block_index();
+            self.start_reasoning(events, index, ReasoningVisibility::Full);
+            events.push(StreamEvent::ReasoningDelta { index, text });
+            events.push(StreamEvent::Continuity {
+                index,
+                fragment: self.continuity.fragment(&block)?,
             });
         }
         for block in reads.opaque {

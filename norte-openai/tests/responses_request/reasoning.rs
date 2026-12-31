@@ -129,3 +129,131 @@ fn provider_tool_items_are_replayed_verbatim() {
     assert_eq!(body["input"][0], call);
     assert_eq!(body["input"][1], result);
 }
+
+#[test]
+fn assistant_items_preserve_chronological_order_and_automatic_includes_encrypted() {
+    let item = serde_json::json!({
+        "type": "reasoning",
+        "id": "rs_order",
+        "encrypted_content": "enc",
+    });
+    let adapter = continuity().expect("continuity");
+    let token = adapter.build(&item).expect("token");
+    let assistant = Message::new(
+        Role::Assistant,
+        vec![
+            Part::Reasoning(ReasoningPart {
+                visibility: ReasoningVisibility::Redacted,
+                text: String::new(),
+                continuity: Some(token),
+            }),
+            Part::text("after reasoning"),
+        ],
+    );
+    let request = ModelRequest::new(
+        model().expect("model"),
+        vec![assistant, Message::user("next")],
+    );
+    let body = build(&model().expect("model"), &adapter, &request).expect("build");
+    assert_eq!(body["input"][0]["type"], "reasoning");
+    assert_eq!(body["input"][1]["type"], "message");
+    assert_eq!(body["input"][1]["content"][0]["text"], "after reasoning");
+    assert!(
+        body["include"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v == "reasoning.encrypted_content"))
+    );
+}
+
+#[test]
+fn foreign_reasoning_token_drops_outside_tool_loop_and_blocks_mid_loop() {
+    let other_model = ModelRef::new(
+        ProviderId::new("openai").expect("provider"),
+        ModelId::new("gpt-5-mini").expect("model"),
+    );
+    let foreign =
+        OpenAiContinuity::new(WireFamily::new(WIRE_RESPONSES).expect("wire"), other_model)
+            .build(&serde_json::json!({
+                "type": "reasoning",
+                "id": "rs_foreign",
+                "encrypted_content": "secret",
+            }))
+            .expect("token");
+    let assistant = Message::new(
+        Role::Assistant,
+        vec![
+            Part::Reasoning(ReasoningPart {
+                visibility: ReasoningVisibility::Redacted,
+                text: String::new(),
+                continuity: Some(foreign.clone()),
+            }),
+            Part::text("hello"),
+        ],
+    );
+    let dropped_req = ModelRequest::new(
+        model().expect("model"),
+        vec![assistant, Message::user("continue")],
+    );
+    let body = build(
+        &model().expect("model"),
+        &continuity().expect("continuity"),
+        &dropped_req,
+    )
+    .expect("dropped cleanly");
+    assert_eq!(body["input"][0]["type"], "message");
+
+    let pending_call = Message::new(
+        Role::Assistant,
+        vec![
+            Part::Reasoning(ReasoningPart {
+                visibility: ReasoningVisibility::Redacted,
+                text: String::new(),
+                continuity: Some(foreign),
+            }),
+            Part::ToolCall(norte_core::ToolCallPart {
+                call_id: CallId::new(),
+                name: ToolName::new("read").expect("name"),
+                arguments: serde_json::json!({}),
+                continuity: None,
+            }),
+        ],
+    );
+    let blocked_req = ModelRequest::new(model().expect("model"), vec![pending_call]);
+    let err = build(
+        &model().expect("model"),
+        &continuity().expect("continuity"),
+        &blocked_req,
+    )
+    .expect_err("mid-tool-loop foreign token must block");
+    assert!(matches!(err, norte_core::Error::ContinuityBlocked(_)));
+}
+
+#[test]
+fn disabled_reasoning_omits_same_model_reasoning_item() {
+    let item = serde_json::json!({
+        "type": "reasoning",
+        "id": "rs_disabled",
+        "encrypted_content": "enc",
+    });
+    let adapter = continuity().expect("continuity");
+    let token = adapter.build(&item).expect("token");
+    let assistant = Message::new(
+        Role::Assistant,
+        vec![
+            Part::Reasoning(ReasoningPart {
+                visibility: ReasoningVisibility::Redacted,
+                text: String::new(),
+                continuity: Some(token),
+            }),
+            Part::text("visible"),
+        ],
+    );
+    let mut request = ModelRequest::new(
+        model().expect("model"),
+        vec![assistant, Message::user("next")],
+    );
+    request.reasoning = ReasoningRequest::Disabled;
+    let body = build(&model().expect("model"), &adapter, &request).expect("build");
+    assert_eq!(body["input"][0]["type"], "message");
+    assert_eq!(body["input"][0]["content"][0]["text"], "visible");
+}

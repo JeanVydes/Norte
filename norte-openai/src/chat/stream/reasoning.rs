@@ -24,12 +24,19 @@ pub(super) struct Reads {
     /// encrypted signature, an id, a format): kept whole so a later turn can
     /// replay them instead of losing what they hold.
     pub opaque: Vec<Value>,
+    /// Paired `(text, raw_block)` entries for `Structured` reasoning blocks that
+    /// carry visible text alongside vendor continuity metadata, emitted as a
+    /// single `Full` reasoning part with continuity instead of duplicating.
+    pub structured_text: Vec<(String, Value)>,
 }
 
 impl Reads {
     /// Whether anything at all was read.
     pub(super) fn is_empty(&self) -> bool {
-        self.text.is_none() && self.reasoning.is_empty() && self.opaque.is_empty()
+        self.text.is_none()
+            && self.reasoning.is_empty()
+            && self.opaque.is_empty()
+            && self.structured_text.is_empty()
     }
 }
 
@@ -177,19 +184,22 @@ fn blocks(delta: &Value, format: Option<&ReasoningFormat>) -> Reads {
             ..Reads::default()
         },
         Some(ReasoningFormat::Structured { field }) => {
-            // Every block is kept whole: one with text carries ids and
-            // signatures too, and the text is read from it, not instead of it.
-            let blocks: Vec<Value> = entries(delta, field, |_| true).cloned().collect();
-            let reasoning = blocks
-                .iter()
-                .filter_map(|block| norte_core::wire::opt_str(block, "text"))
-                .filter(|part| !part.is_empty())
-                .map(ToOwned::to_owned)
-                .collect();
+            // Keep visible-text blocks paired with their raw JSON so the stream
+            // emits one `Full` reasoning part carrying its continuity token
+            // rather than duplicating it as a separate `Redacted` part.
+            let mut structured_text = Vec::new();
+            let mut opaque = Vec::new();
+            for block in entries(delta, field, |_| true) {
+                match norte_core::wire::opt_str(block, "text").filter(|part| !part.is_empty()) {
+                    Some(part) => structured_text.push((part.to_owned(), block.clone())),
+                    None => opaque.push(block.clone()),
+                }
+            }
             Reads {
                 text,
-                reasoning,
-                opaque: blocks,
+                reasoning: Vec::new(),
+                opaque,
+                structured_text,
             }
         }
         Some(ReasoningFormat::ContentBlocks { block_type }) => {

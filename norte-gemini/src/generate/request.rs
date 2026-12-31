@@ -151,7 +151,7 @@ fn build_generate(
         model: None,
         ttl: None,
         system_instruction: system,
-        contents: build_contents(model, continuity, &names, rest)?,
+        contents: build_contents(model, continuity, &names, rest, reasoning)?,
         tools: if request.tools.is_empty() {
             Vec::new()
         } else {

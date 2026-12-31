@@ -173,3 +173,85 @@ fn counting_preserves_the_same_budget_effort_and_schema_as_generation() {
         assert!(count.get("max_tokens").is_none());
     }
 }
+
+#[test]
+fn foreign_and_disabled_thinking_blocks_never_crash_or_leak() {
+    let foreign = continuity_for(&model_named("claude-opus-4-6"))
+        .build(&json!({
+            "type": "thinking",
+            "thinking": "opus thought",
+            "signature": "sig_opus",
+        }))
+        .expect("token");
+    let finished = vec![
+        Message::new(
+            Role::Assistant,
+            vec![
+                Part::Reasoning(ReasoningPart {
+                    visibility: ReasoningVisibility::Full,
+                    text: "opus thought".to_owned(),
+                    continuity: Some(foreign.clone()),
+                }),
+                Part::text("reply"),
+            ],
+        ),
+        Message::user("next"),
+    ];
+    let body = build(
+        &model(),
+        &continuity(),
+        &ModelRequest::new(model(), finished),
+    )
+    .expect("dropped outside loop");
+    assert_eq!(body["messages"][0]["content"][0]["type"], "text");
+
+    let blocked = ModelRequest::new(
+        model(),
+        vec![Message::new(
+            Role::Assistant,
+            vec![
+                Part::Reasoning(ReasoningPart {
+                    visibility: ReasoningVisibility::Full,
+                    text: "opus thought".to_owned(),
+                    continuity: Some(foreign),
+                }),
+                Part::ToolCall(ToolCallPart {
+                    call_id: CallId::new(),
+                    name: ToolName::new("read").expect("name"),
+                    arguments: json!({}),
+                    continuity: None,
+                }),
+            ],
+        )],
+    );
+    let err = build(&model(), &continuity(), &blocked).expect_err("mid-loop block");
+    assert!(matches!(err, norte_core::Error::ContinuityBlocked(_)));
+
+    let own = continuity()
+        .build(&json!({
+            "type": "thinking",
+            "thinking": "own thought",
+            "signature": "sig_own",
+        }))
+        .expect("token");
+    let mut disabled = ModelRequest::new(
+        model(),
+        vec![
+            Message::new(
+                Role::Assistant,
+                vec![
+                    Part::Reasoning(ReasoningPart {
+                        visibility: ReasoningVisibility::Full,
+                        text: "own thought".to_owned(),
+                        continuity: Some(own),
+                    }),
+                    Part::text("visible"),
+                ],
+            ),
+            Message::user("again"),
+        ],
+    );
+    disabled.reasoning = ReasoningRequest::Disabled;
+    let body = build(&model(), &continuity(), &disabled).expect("disabled build");
+    assert_eq!(body["messages"][0]["content"][0]["type"], "text");
+}

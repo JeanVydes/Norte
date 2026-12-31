@@ -214,9 +214,11 @@ fn build_typed(
         stream: (mode == Mode::Stream).then_some(true),
         system: system_blocks(leading, boundaries, ttl),
         messages: build_messages(
+            model,
             continuity,
             &calls,
             rest,
+            request.reasoning,
             instructions,
             boundaries,
             ttl,

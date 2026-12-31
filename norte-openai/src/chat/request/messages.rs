@@ -21,20 +21,14 @@ use crate::continuity::OpenAiContinuity;
 
 /// Renders the neutral conversation as the wire's message array.
 ///
-/// Most local chat templates accept a single system message at position 0,
-/// while the neutral conversation may carry several instructions. Coalesce the
-/// leading run; a mid-run instruction keeps its own system message, which the
-/// reference wire does accept.
-///
 /// # Errors
-///
-/// Returns a capability error when a message cannot be expressed on the chat
-/// wire, such as media inside a tool result.
+/// Returns a capability error when a message cannot be expressed on the chat wire.
 pub(super) fn build(
     model: &ModelRef,
     continuity: &OpenAiContinuity,
     quirks: &Quirks,
     messages: &[Message],
+    replay_reasoning: bool,
 ) -> Result<Vec<WireMessage>> {
     let calls = call_index(continuity, messages);
     let names = call_names(messages);
@@ -55,7 +49,17 @@ pub(super) fn build(
         }
     }
     for message in rest {
-        push(&calls, &names, model, quirks, continuity, message, &mut out)?;
+        push(
+            &calls,
+            &names,
+            model,
+            quirks,
+            continuity,
+            rest,
+            replay_reasoning,
+            message,
+            &mut out,
+        )?;
     }
     Ok(out)
 }
@@ -73,17 +77,32 @@ fn system(text: String) -> WireMessage {
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and reasoning request"
+)]
 fn push(
     calls: &CallIndex,
     names: &BTreeMap<CallId, String>,
     model: &ModelRef,
     quirks: &Quirks,
     continuity: &OpenAiContinuity,
+    history: &[Message],
+    replay_reasoning: bool,
     message: &Message,
     out: &mut Vec<WireMessage>,
 ) -> Result<()> {
     match message.role {
-        Role::Assistant => push_assistant(calls, quirks, continuity, message, out),
+        Role::Assistant => push_assistant(
+            calls,
+            model,
+            quirks,
+            continuity,
+            history,
+            replay_reasoning,
+            message,
+            out,
+        )?,
         Role::Tool => push_tool_results(calls, names, model, quirks, message, out)?,
         role => push_user(calls, names, model, quirks, role, message, out)?,
     }
@@ -128,13 +147,20 @@ fn chat_role(role: Role) -> RoleName {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal wire encoder passes model, history, and reasoning request"
+)]
 fn push_assistant(
     calls: &CallIndex,
+    model: &ModelRef,
     quirks: &Quirks,
     continuity: &OpenAiContinuity,
+    history: &[Message],
+    replay_reasoning: bool,
     message: &Message,
     out: &mut Vec<WireMessage>,
-) {
+) -> Result<()> {
     let text = message.text();
     let tool_calls = assistant_tool_calls(calls, message, quirks);
     let refusal: String = message
@@ -156,7 +182,14 @@ fn push_assistant(
     } else {
         Content::Text(text)
     };
-    let reasoning = assistant_reasoning(continuity, quirks, message);
+    let reasoning = assistant_reasoning(
+        model,
+        continuity,
+        quirks,
+        history,
+        replay_reasoning,
+        message,
+    )?;
     out.push(WireMessage::Chat(ChatMessage {
         role: RoleName::Assistant,
         content,
@@ -167,24 +200,10 @@ fn push_assistant(
         name: None,
         reasoning,
     }));
+    Ok(())
 }
 
-/// The reasoning of an assistant turn, replayed in the shape the wire reads.
-///
-/// A reasoning part carries the vendor's own block in its continuity token, and
-/// that block is what a wire that wants its reasoning back accepts: the text
-/// alone loses the signature. Whether a token is replayed at all is decided
-/// before the request is built ([`ReasoningReplay`](norte_http::ReasoningReplay)),
-/// so a part that still carries a token is one the wire may send.
-///
-/// A field format writes the text under the field it names; a structured one
-/// writes the blocks themselves, since they are what carries the id and the
-/// signature beside the text.
-/// The tool name of each call, by its neutral id, for a wire that repeats the
-/// name on the result.
-///
-/// The call lives in an earlier assistant turn than the result that answers it,
-/// so the index is built once over the whole conversation, not per message.
+/// The tool name of each call, keyed by its neutral id.
 pub(super) fn call_names(messages: &[Message]) -> BTreeMap<CallId, String> {
     messages
         .iter()
@@ -222,43 +241,43 @@ fn push_tool_results(
     Ok(())
 }
 
+fn visible_text(part: &Part) -> Option<&str> {
+    match part {
+        Part::Text(t) => Some(t.text.as_str()),
+        Part::Refusal(r) => Some(r.text.as_str()),
+        _ => None,
+    }
+}
+
 fn tool_content(model: &ModelRef, result: &ToolResultPart) -> Result<String> {
     if result.parts.iter().any(|part| part.as_media().is_some()) {
-        // A tool message on this wire carries text only. Refusing is the
-        // Section 12 rule: a feature the wire cannot express is a typed error,
-        // never a silent omission.
         return Err(norte_core::Error::Capability {
             model: model.clone(),
             feature: "media in a tool result on the chat completions wire".to_owned(),
         });
     }
-    let carries_text = result.parts.iter().any(|part| part.as_text().is_some());
-    // Text is authoritative (FR-TOOL-BASH-3): the host renders the text the
-    // model reads, so structured data only answers for a result that carries no
-    // text at all.
-    if !carries_text {
+    if !result.parts.iter().any(|part| visible_text(part).is_some()) {
         if let Some(structured) = &result.structured {
             return Ok(structured.to_string());
         }
     }
-    Ok(result.parts.iter().filter_map(Part::as_text).collect())
+    Ok(result.parts.iter().filter_map(visible_text).collect())
 }
 
 fn user_content(message: &Message, quirks: &Quirks) -> Result<Content> {
-    let has_media = message.parts.iter().any(|part| part.as_media().is_some());
-    if !has_media {
+    if !message.parts.iter().any(|part| part.as_media().is_some()) {
         return Ok(Content::Text(
-            message.parts.iter().filter_map(Part::as_text).collect(),
+            message.parts.iter().filter_map(visible_text).collect(),
         ));
     }
     let mut blocks = Vec::new();
     for part in &message.parts {
         match part {
-            Part::Text(text) => blocks.push(ContentBlock::Text {
-                text: text.text.clone(),
+            Part::Text(t) => blocks.push(ContentBlock::Text {
+                text: t.text.clone(),
             }),
-            Part::Refusal(refusal) => blocks.push(ContentBlock::Text {
-                text: refusal.text.clone(),
+            Part::Refusal(r) => blocks.push(ContentBlock::Text {
+                text: r.text.clone(),
             }),
             Part::Media(media) => blocks.push(media_block(media, quirks)?),
             _ => {}

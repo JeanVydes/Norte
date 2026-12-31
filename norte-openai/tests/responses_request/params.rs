@@ -104,6 +104,7 @@ fn a_vendor_extra_may_not_override_adapter_state() {
 fn logprobs_add_the_include_marker_and_the_count() {
     let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
     request.params.logprobs = Some(3);
+    request.reasoning = ReasoningRequest::Disabled;
     let body = build(
         &model().expect("model"),
         &continuity().expect("continuity"),
@@ -137,7 +138,8 @@ fn logprobs_join_the_reasoning_include_list() {
 
 #[test]
 fn logprobs_leave_the_request_untouched_when_unset() {
-    let request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
+    let mut request = ModelRequest::new(model().expect("model"), vec![Message::user("hi")]);
+    request.reasoning = ReasoningRequest::Disabled;
     let body = build(
         &model().expect("model"),
         &continuity().expect("continuity"),

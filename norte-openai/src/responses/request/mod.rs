@@ -14,6 +14,7 @@ use super::types::{
 mod calls;
 mod media;
 mod messages;
+mod messages_helpers;
 mod prepare;
 
 pub(super) use prepare::{Mode, Prepared};
@@ -27,6 +28,7 @@ pub(super) fn prepare<'a>(
     quirks: &Quirks,
     request: &ModelRequest,
     reasoning_request: ReasoningRequest,
+    include_encrypted: bool,
     mode: Mode<'a>,
 ) -> Result<Prepared<'a>> {
     request.params.validate()?;
@@ -58,16 +60,19 @@ pub(super) fn prepare<'a>(
         request.cache_boundaries.as_slice()
     };
     let input = build_input(
+        model,
         continuity,
         &calls,
         conversation,
+        reasoning_request,
         instruction_count,
         boundaries,
     )?;
 
     let mut include: Vec<Include> = Vec::new();
     let reasoning = build_reasoning(reasoning_request);
-    if reasoning.is_some() {
+    if include_encrypted || (reasoning_request != ReasoningRequest::Disabled && reasoning.is_some())
+    {
         include.push(Include::ReasoningEncryptedContent);
     }
     if request.params.logprobs.is_some() {

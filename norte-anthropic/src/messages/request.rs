@@ -208,6 +208,8 @@ fn build_typed(
         .messages
         .split_at(instructions.min(request.messages.len()));
 
+    let replay_reasoning = capabilities.reasoning().supported()
+        && request.reasoning != norte_core::ReasoningRequest::Disabled;
     let body = MessagesBody {
         model: model.model.as_str().to_owned(),
         max_tokens: generation.then_some(max_tokens),
@@ -218,7 +220,7 @@ fn build_typed(
             continuity,
             &calls,
             rest,
-            request.reasoning,
+            replay_reasoning,
             instructions,
             boundaries,
             ttl,

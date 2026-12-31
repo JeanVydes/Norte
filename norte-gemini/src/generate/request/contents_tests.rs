@@ -76,7 +76,7 @@ fn foreign_continuity_falls_back_on_text_and_tool_call_and_blocks_mid_loop() -> 
         Message::tool(vec![norte_core::ToolResultPart::text(call_id, "done")]),
     ];
     let names = super::call_names(&target_cont, &finished);
-    let contents = build_contents(&target, &target_cont, &names, &finished, None)?;
+    let contents = build_contents(&target, &target_cont, &names, &finished, true)?;
     assert!(matches!(contents[0].parts[0], WirePart::Text(_)));
     assert!(matches!(contents[0].parts[1], WirePart::FunctionCall(_)));
 
@@ -96,7 +96,7 @@ fn foreign_continuity_falls_back_on_text_and_tool_call_and_blocks_mid_loop() -> 
             }),
         ],
     )];
-    let err = build_contents(&target, &target_cont, &CallNames::new(), &open, None)
+    let err = build_contents(&target, &target_cont, &CallNames::new(), &open, true)
         .expect_err("mid-tool-loop foreign token must block");
     assert!(matches!(err, Error::ContinuityBlocked(_)));
     Ok(())

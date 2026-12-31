@@ -4,7 +4,7 @@
 use norte_core::wire::{base64_encode, opt_str};
 use norte_core::{
     CallId, ContinuityAdapter, Error, MediaPart, MediaSource, Message, ModelRef, Part,
-    ReasoningRequest, ReplayDecision, Result, Role,
+    ReplayDecision, Result, Role,
 };
 use serde_json::Value;
 
@@ -35,7 +35,7 @@ pub(super) fn build_contents(
     continuity: &GeminiContinuity,
     names: &CallNames,
     messages: &[Message],
-    reasoning_request: Option<ReasoningRequest>,
+    replay_reasoning: bool,
 ) -> Result<Vec<Content<ContentRole, WirePart>>> {
     let mut out: Vec<Content<ContentRole, WirePart>> = Vec::new();
     for message in messages {
@@ -50,7 +50,7 @@ pub(super) fn build_contents(
                 model,
                 continuity,
                 messages,
-                reasoning_request,
+                replay_reasoning,
                 names,
                 part,
                 &mut parts,
@@ -82,14 +82,14 @@ fn push_part(
     model: &ModelRef,
     continuity: &GeminiContinuity,
     history: &[Message],
-    reasoning_request: Option<ReasoningRequest>,
+    replay_reasoning: bool,
     names: &CallNames,
     part: &norte_core::Part,
     out: &mut Vec<WirePart>,
 ) -> Result<()> {
     match part {
         norte_core::Part::Reasoning(reasoning) => {
-            if reasoning_request != Some(ReasoningRequest::Disabled) {
+            if replay_reasoning {
                 replay(
                     model,
                     continuity,

@@ -7,8 +7,8 @@
 
 use norte_core::{
     ContinuityAdapter, ContinuityToken, Error, ExtensionPart, Message, ModelRef, Part,
-    ProviderToolCallPart, ProviderToolResultPart, ReasoningPart, ReasoningRequest, ReplayDecision,
-    Result, Role, ToolCallPart, ToolResultPart,
+    ProviderToolCallPart, ProviderToolResultPart, ReasoningPart, ReplayDecision, Result, Role,
+    ToolCallPart, ToolResultPart,
 };
 
 use super::super::types::{
@@ -42,7 +42,7 @@ pub(super) fn build(
     continuity: &crate::continuity::OpenAiContinuity,
     calls: &CallIndex,
     messages: &[Message],
-    reasoning_request: ReasoningRequest,
+    replay_reasoning: bool,
     offset: usize,
     boundaries: &[u32],
 ) -> Result<Vec<InputItem>> {
@@ -54,7 +54,7 @@ pub(super) fn build(
             continuity,
             calls,
             messages,
-            reasoning_request,
+            replay_reasoning,
             message,
             &mut items,
         )?;
@@ -74,7 +74,7 @@ fn push_message(
     continuity: &crate::continuity::OpenAiContinuity,
     calls: &CallIndex,
     history: &[Message],
-    reasoning_request: ReasoningRequest,
+    replay_reasoning: bool,
     message: &Message,
     items: &mut Vec<InputItem>,
 ) -> Result<()> {
@@ -84,7 +84,7 @@ fn push_message(
             continuity,
             calls,
             history,
-            reasoning_request,
+            replay_reasoning,
             message,
             items,
         )?,
@@ -151,7 +151,7 @@ fn push_assistant(
     continuity: &crate::continuity::OpenAiContinuity,
     calls: &CallIndex,
     history: &[Message],
-    reasoning_request: ReasoningRequest,
+    replay_reasoning: bool,
     message: &Message,
     items: &mut Vec<InputItem>,
 ) -> Result<()> {
@@ -172,7 +172,7 @@ fn push_assistant(
                 continuity: Some(token),
                 ..
             }) => {
-                if reasoning_request != ReasoningRequest::Disabled {
+                if replay_reasoning {
                     if let Some(item) = replay_vendor_item(model, continuity, history, token)? {
                         flush_assistant_content(&mut pending_content, items);
                         items.push(item);

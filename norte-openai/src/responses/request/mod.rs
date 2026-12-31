@@ -64,15 +64,14 @@ pub(super) fn prepare<'a>(
         continuity,
         &calls,
         conversation,
-        reasoning_request,
+        include_encrypted,
         instruction_count,
         boundaries,
     )?;
 
     let mut include: Vec<Include> = Vec::new();
     let reasoning = build_reasoning(reasoning_request);
-    if include_encrypted || (reasoning_request != ReasoningRequest::Disabled && reasoning.is_some())
-    {
+    if include_encrypted {
         include.push(Include::ReasoningEncryptedContent);
     }
     if request.params.logprobs.is_some() {

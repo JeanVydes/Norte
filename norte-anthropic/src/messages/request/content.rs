@@ -1,8 +1,6 @@
 //! How a message's parts become this wire's content blocks.
 
-use norte_core::{
-    ContinuityAdapter, ContinuityToken, Error, ModelRef, ReasoningRequest, ReplayDecision,
-};
+use norte_core::{ContinuityAdapter, ContinuityToken, Error, ModelRef, ReplayDecision};
 use norte_http::Quirks;
 
 use super::{
@@ -38,7 +36,7 @@ pub(super) fn build_messages(
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
     messages: &[Message],
-    reasoning: ReasoningRequest,
+    replay_reasoning: bool,
     offset: usize,
     boundaries: &[u32],
     ttl: CacheTtl,
@@ -48,7 +46,16 @@ pub(super) fn build_messages(
     for (position, message) in messages.iter().enumerate() {
         let mark = boundary_at(boundaries, offset.saturating_add(position));
         push_message(
-            model, continuity, calls, messages, reasoning, message, mark, ttl, quirks, &mut out,
+            model,
+            continuity,
+            calls,
+            messages,
+            replay_reasoning,
+            message,
+            mark,
+            ttl,
+            quirks,
+            &mut out,
         )?;
     }
     Ok(out)
@@ -70,7 +77,7 @@ pub(super) fn push_message(
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
     history: &[Message],
-    reasoning: ReasoningRequest,
+    replay_reasoning: bool,
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
@@ -79,7 +86,16 @@ pub(super) fn push_message(
 ) -> Result<()> {
     match message.role {
         Role::Assistant => push_assistant(
-            model, continuity, calls, history, reasoning, message, mark, ttl, quirks, out,
+            model,
+            continuity,
+            calls,
+            history,
+            replay_reasoning,
+            message,
+            mark,
+            ttl,
+            quirks,
+            out,
         ),
         _ => push_user(
             model, continuity, calls, history, message, mark, ttl, quirks, out,
@@ -153,7 +169,7 @@ pub(super) fn push_assistant(
     continuity: &AnthropicContinuity,
     calls: &CallIndex,
     history: &[Message],
-    reasoning_request: ReasoningRequest,
+    replay_reasoning: bool,
     message: &Message,
     mark: bool,
     ttl: CacheTtl,
@@ -164,7 +180,7 @@ pub(super) fn push_assistant(
     for part in &message.parts {
         match part {
             Part::Reasoning(reasoning) => {
-                if reasoning_request != ReasoningRequest::Disabled {
+                if replay_reasoning {
                     if let Some(token) = &reasoning.continuity {
                         if let Some(block) = replay_vendor_block(model, continuity, history, token)?
                         {

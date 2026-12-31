@@ -2,7 +2,8 @@
 
 use futures_util::TryStreamExt;
 use norte_core::{
-    GenerationCapabilities, Message, ModelRef, ModelRequest, Result, StreamEvent, ToolResultPart,
+    GenerationCapabilities, Message, ModelRef, ModelRequest, Reasoning, Result, StreamEvent,
+    ToolResultPart,
 };
 use norte_http::{AuthScheme, GenerationWire, ServiceBinding, VendorProfile};
 use norte_openai::{OpenAiResponses, ResponsesContinuation, ResponsesOptions, presets::responses};
@@ -10,6 +11,13 @@ use norte_testing::files_server::{Answer, Server};
 use serde_json::{Value, json};
 
 fn setup(server: &Server) -> Result<(OpenAiResponses, ModelRef)> {
+    setup_with_caps(server, GenerationCapabilities::default())
+}
+
+fn setup_with_caps(
+    server: &Server,
+    caps: GenerationCapabilities,
+) -> Result<(OpenAiResponses, ModelRef)> {
     let profile = VendorProfile::builder()
         .preset(responses()?)
         .auth(AuthScheme::bearer("fixture"))
@@ -17,10 +25,7 @@ fn setup(server: &Server) -> Result<(OpenAiResponses, ModelRef)> {
         .build()?;
     let model = ModelRef::new(profile.provider().clone(), "fixture-model".parse()?);
     let service = ServiceBinding::builder(profile).build()?;
-    let port = OpenAiResponses::new(
-        service.bind_reference(model.clone())?,
-        GenerationCapabilities::default(),
-    )?;
+    let port = OpenAiResponses::new(service.bind_reference(model.clone())?, caps)?;
     Ok((port, model))
 }
 
@@ -185,7 +190,10 @@ async fn accumulated_reasoning_and_tool_identifiers_survive_replay() -> Result<(
         r#"{"type":"response.completed","response":{"status":"completed"}}"#,
     ];
     let server = Server::start(vec![sse(&frames), sse(&frames[3..])]);
-    let (port, model) = setup(&server)?;
+    let caps = GenerationCapabilities::builder()
+        .reasoning(Reasoning::builder().supported(true).build()?)
+        .build()?;
+    let (port, model) = setup_with_caps(&server, caps.clone())?;
     let assistant = norte_core::stream::collect(
         &port,
         ModelRequest::new(model.clone(), vec![Message::user("look")]),
@@ -213,7 +221,7 @@ async fn accumulated_reasoning_and_tool_identifiers_survive_replay() -> Result<(
         ServiceBinding::builder(foreign_profile)
             .build()?
             .bind_reference(foreign.clone())?,
-        GenerationCapabilities::default(),
+        caps,
     )?;
     assert!(
         foreign_port

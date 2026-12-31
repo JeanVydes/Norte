@@ -177,12 +177,15 @@ impl StreamAccumulator {
     /// Closes the tool call at `index`, parsing its accumulated arguments, and
     /// returns the completed part (FR-STREAM-4).
     ///
+    /// Validation runs before removing the open partial so a failing close
+    /// leaves the accumulator unchanged.
+    ///
     /// # Errors
     ///
-    /// Returns a codec error when the index holds a non-tool part or the
-    /// accumulated arguments are not valid JSON.
+    /// Returns a codec error when the index holds a non-tool part, the tool
+    /// name is invalid, or the accumulated arguments are not valid JSON.
     pub(super) fn close_tool_call(&mut self, index: u32) -> Result<Option<Part>> {
-        let Some(partial) = self.partials.remove(&index) else {
+        let Some(partial) = self.partials.get(&index) else {
             return Ok(None);
         };
         let Partial::ToolCall {
@@ -191,15 +194,14 @@ impl StreamAccumulator {
             arguments,
         } = partial
         else {
-            self.partials.insert(index, partial);
             return Err(Error::Codec(format!(
                 "tool call done for a non-tool part at index {index}"
             )));
         };
         let part = Part::ToolCall(ToolCallPart {
-            call_id,
-            name: ToolName::new(name).map_err(|error| Error::Codec(error.to_string()))?,
-            arguments: parse_arguments(&arguments)?,
+            call_id: *call_id,
+            name: ToolName::new(name.clone()).map_err(|error| Error::Codec(error.to_string()))?,
+            arguments: parse_arguments(arguments)?,
             continuity: None,
         });
         self.complete(index, part).map(Some)
